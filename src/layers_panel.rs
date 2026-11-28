@@ -58,6 +58,57 @@ fn row_height(layer: &crate::document::Layer) -> f32 {
     }
 }
 
+/// Fastest the list scrolls while a drag waits at its edge, in points a second.
+const DRAG_SCROLL_MAX: f32 = 900.0;
+
+/// How fast the layer list scrolls while a dragged row is held at `y`, near
+/// the top or bottom of the visible `view`: positive scrolls up (egui's
+/// sign), zero away from the edges. It speeds up toward the edge and past
+/// it, so resting near the edge creeps and pushing against it travels.
+fn drag_scroll_speed(view: egui::Rangef, y: f32) -> f32 {
+    // A band a little over a row tall, smaller in a short list.
+    let zone = (view.span() * 0.2).clamp(16.0, 56.0);
+    let ease = |depth: f32| {
+        let t = (depth / zone).clamp(0.0, 1.0);
+        DRAG_SCROLL_MAX * t * t
+    };
+    if y < view.min + zone {
+        ease(view.min + zone - y)
+    } else if y > view.max - zone {
+        -ease(y - (view.max - zone))
+    } else {
+        0.0
+    }
+}
+
+/// While a layer or reference board is dragged, scrolls the list when the
+/// pointer is held near its top or bottom edge, so rows out of view can be
+/// reached without dropping and dragging again. Call inside the list's
+/// scroll area; `view` is its visible part.
+fn drag_auto_scroll(ui: &mut egui::Ui, view: egui::Rect) {
+    let ctx = ui.ctx().clone();
+    let dragging = egui::DragAndDrop::has_payload_of_type::<usize>(&ctx)
+        || egui::DragAndDrop::has_payload_of_type::<crate::reference_stack::ReferenceDrag>(&ctx);
+    if !dragging {
+        return;
+    }
+    let Some(pointer) = ctx.pointer_latest_pos() else {
+        return;
+    };
+    // Only over the list's column: a drag taken elsewhere leaves it alone.
+    if !view.x_range().expand(24.0).contains(pointer.x) {
+        return;
+    }
+    let speed = drag_scroll_speed(view.y_range(), pointer.y);
+    if speed == 0.0 {
+        return;
+    }
+    let dt = ui.input(|i| i.stable_dt).min(0.05);
+    ui.scroll_with_delta_animation(vec2(0.0, speed * dt), egui::style::ScrollAnimation::none());
+    // The pointer may rest at the edge, sending no events.
+    ctx.request_repaint();
+}
+
 enum RowAction {
     MultiSelect(usize, bool, bool),
     ReferencePosition {
@@ -745,6 +796,7 @@ impl Dudel {
                     self.reference_rows_at(ui, index);
                 }
                 self.layer_space_ui(ui);
+                drag_auto_scroll(ui, clip);
             });
         if let Some(from) = egui::DragAndDrop::payload::<usize>(ui.ctx())
             && let Some(pointer) = ui.ctx().pointer_interact_pos()
@@ -1779,6 +1831,25 @@ impl Dudel {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_drag_held_near_an_edge_scrolls_the_list_that_way() {
+        use super::{DRAG_SCROLL_MAX, drag_scroll_speed};
+        use crate::egui;
+        let view = egui::Rangef::new(100.0, 500.0);
+        // The middle stays still; the bands scroll up at the top and down
+        // at the bottom, faster toward the edge and capped past it.
+        assert_eq!(drag_scroll_speed(view, 300.0), 0.0);
+        let near_top = drag_scroll_speed(view, 140.0);
+        let at_top = drag_scroll_speed(view, 101.0);
+        assert!(0.0 < near_top && near_top < at_top);
+        assert_eq!(drag_scroll_speed(view, -400.0), DRAG_SCROLL_MAX);
+        assert!(drag_scroll_speed(view, 480.0) < 0.0);
+        assert_eq!(drag_scroll_speed(view, 900.0), -DRAG_SCROLL_MAX);
+        // A short list keeps a usable middle.
+        let short = egui::Rangef::new(0.0, 60.0);
+        assert_eq!(drag_scroll_speed(short, 30.0), 0.0);
+    }
+
     #[test]
     fn clipping_groups_find_their_base_and_join_their_rows() {
         use super::{clip_base, clip_joins, clipped_above};

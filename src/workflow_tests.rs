@@ -5749,3 +5749,67 @@ fn space_taps_play_and_pause_while_holding_space_still_pans_and_keys_step_frames
     assert!(w.app.animation_play.is_none(), "panning is not a tap");
     assert_ne!(w.app.pan, pan, "the canvas panned");
 }
+
+#[test]
+fn dragging_a_layer_to_the_edge_of_the_list_scrolls_to_rows_out_of_view() {
+    // Where `wanted` is drawn and the area it is clipped to, if visible.
+    fn shown(w: &Workspace, wanted: &str) -> Option<(egui::Pos2, egui::Rect)> {
+        fn find(shape: &egui::Shape, wanted: &str, clip: egui::Rect) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == wanted => {
+                    let rect = text.galley.rect.translate(text.pos.to_vec2());
+                    let visible = rect.intersect(clip);
+                    visible.is_positive().then(|| visible.center())
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, wanted, clip)),
+                _ => None,
+            }
+        }
+        w.output
+            .shapes
+            .iter()
+            .find_map(|s| find(&s.shape, wanted, s.clip_rect).map(|at| (at, s.clip_rect)))
+    }
+    let mut w = Workspace::sized([1280.0, 800.0]);
+    for _ in 0..39 {
+        w.app.doc.add_layer();
+    }
+    for (i, layer) in w.app.doc.layers.iter_mut().enumerate() {
+        layer.name = format!("Stack {i}");
+    }
+    w.app.inspector_override = Some(true);
+    w.settle();
+    let (from, _) = shown(&w, "Stack 39").expect("the top layer is in view");
+    // Rows clip their own text; the lowest one shown ends at the list's edge.
+    let list_bottom = (0..40)
+        .filter_map(|i| shown(&w, &format!("Stack {i}")))
+        .map(|(_, clip)| clip.bottom())
+        .fold(f32::MIN, f32::max);
+    assert!(
+        shown(&w, "Stack 0").is_none(),
+        "the bottom layer starts out of view"
+    );
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: Default::default(),
+    };
+    w.frame(vec![egui::Event::PointerMoved(from), button(from, true)]);
+    w.frame(vec![egui::Event::PointerMoved(
+        from + egui::vec2(0.0, 12.0),
+    )]);
+    // Held against the bottom edge of the list, with no further movement.
+    let edge = egui::pos2(from.x, list_bottom - 3.0);
+    w.frame(vec![egui::Event::PointerMoved(edge)]);
+    for _ in 0..120 {
+        w.frame(vec![]);
+    }
+    let (bottom, _) = shown(&w, "Stack 0").expect("the drag scrolled the bottom layer into view");
+    let target = bottom + egui::vec2(0.0, 14.0);
+    w.frame(vec![egui::Event::PointerMoved(target)]);
+    w.frame(vec![button(target, false)]);
+    w.settle();
+    assert_eq!(w.app.doc.layers[0].name, "Stack 39");
+    assert_eq!(w.app.doc.layers.len(), 40);
+}
