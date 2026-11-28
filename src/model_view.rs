@@ -1131,8 +1131,39 @@ impl Dudel {
             }
         }
         self.model_view.show("ball.glb".into(), ball);
+        // Something painted to wear: bands of color with a checker, as a
+        // texture painted on the canvas would be.
+        let (width, height) = (self.doc.width, self.doc.height);
+        let bands = [
+            [236, 112, 84],
+            [250, 214, 120],
+            [86, 170, 150],
+            [70, 104, 180],
+            [150, 96, 170],
+        ];
+        {
+            let mut writer = self.doc.layers[self.doc.active].pixels.writer();
+            for y in 0..height {
+                for x in 0..width {
+                    let [r, g, b] = bands[y * bands.len() / height.max(1)];
+                    let shade = if (x * 16 / width.max(1) + y * 8 / height.max(1)) % 2 == 0 {
+                        1.0
+                    } else {
+                        0.82
+                    };
+                    let c = [r, g, b].map(|v| (v as f32 * shade) as u8);
+                    writer
+                        .rgba_mut(y * width + x)
+                        .copy_from_slice(&[c[0], c[1], c[2], 255]);
+                }
+            }
+        }
+        self.changed();
+        self.model_view.note_damage(true, &Default::default());
         self.model_view.paint = true;
         self.model_view.show_layout = true;
+        self.model_view.layout_color =
+            Some(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 120));
         self.model_view.camera.yaw = std::f32::consts::PI;
         self.set_model_ruler(true);
     }

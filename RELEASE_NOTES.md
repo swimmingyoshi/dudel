@@ -4,6 +4,11 @@ Windows x64 is the supported platform; Linux builds are experimental. Each
 release is a portable ZIP: extract it and run `dudel.exe` (see the
 [README](README.md#download-and-install)).
 
+## Unreleased
+
+- **Brush Mode** is a list, with Liquify's warp in a second list beside it,
+  so a narrow tool panel shows every mode without hiding the settings below.
+
 ## 0.7.0 (2026-11-27)
 
 3D models to draw from and to paint textures for, Liquify, a Color sphere,

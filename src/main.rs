@@ -1526,7 +1526,7 @@ fn run() -> eframe::Result {
         .next()
         .and_then(|v| v.parse::<f32>().ok())
         .unwrap_or(1.0)
-        .clamp(1.0, 2.0);
+        .clamp(0.5, 2.0);
     let isolated = capture.is_some();
     let startup_error =
         |error: String| eframe::Error::AppCreation(Box::new(std::io::Error::other(error)));

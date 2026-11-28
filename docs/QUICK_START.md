@@ -490,7 +490,7 @@ The tool property's **Basic** page keeps Mode, Size, Opacity, Stabilizer and
 Follow visible. **Mode** turns any brush into a **Smudge** brush, which drags the
 paint under it along the stroke like a finger, or a **Blur** brush, which softens
 it, or a **Liquify** brush, which pushes, twirls, pinches or swells the pixels
-under it (choose under **Warp**); Opacity sets how strongly. The built-in
+under it (choose how in the list beside Mode); Opacity sets how strongly. The built-in
 **Smudge**, **Blur** and **Liquify** presets are ready-made ones. Both work on the layer's own paint, honor selections and Lock
 transparency, and ignore Taper out; the pen's eraser end still erases. Expand **Paint & pressure** for Flow, Hardness and pressure controls;
 use **Tip**, **Texture** and **Advanced** for detailed tuning.

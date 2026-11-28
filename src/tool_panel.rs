@@ -850,22 +850,33 @@ impl Dudel {
 
     /// Paint, Smudge or Blur.
     fn brush_blend_ui(&mut self, ui: &mut egui::Ui) {
+        // Five modes, and five warps for Liquify: a choice each, so a narrow
+        // panel keeps every option on one row without pushing the rest down.
         choice_row(ui, |ui| {
             ui.label("Mode");
-            for blend in crate::brush::Blend::ALL {
-                ui.selectable_value(&mut self.brush.blend, blend, blend.name())
-                    .on_hover_text(blend.hint());
+            egui::ComboBox::from_id_salt("brush mode")
+                .selected_text(self.brush.blend.name())
+                .show_ui(ui, |ui| {
+                    for blend in crate::brush::Blend::ALL {
+                        ui.selectable_value(&mut self.brush.blend, blend, blend.name())
+                            .on_hover_text(blend.hint());
+                    }
+                })
+                .response
+                .on_hover_text(self.brush.blend.hint());
+            if self.brush.blend == crate::brush::Blend::Liquify {
+                egui::ComboBox::from_id_salt("liquify warp")
+                    .selected_text(self.brush.warp.name())
+                    .show_ui(ui, |ui| {
+                        for warp in crate::brush::Warp::ALL {
+                            ui.selectable_value(&mut self.brush.warp, warp, warp.name())
+                                .on_hover_text(warp.hint());
+                        }
+                    })
+                    .response
+                    .on_hover_text(self.brush.warp.hint());
             }
         });
-        if self.brush.blend == crate::brush::Blend::Liquify {
-            choice_row(ui, |ui| {
-                ui.label("Warp");
-                for warp in crate::brush::Warp::ALL {
-                    ui.selectable_value(&mut self.brush.warp, warp, warp.name())
-                        .on_hover_text(warp.hint());
-                }
-            });
-        }
     }
 
     /// Water and pigment for Wet brushes.

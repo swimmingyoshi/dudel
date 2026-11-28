@@ -2,9 +2,10 @@
 
 **A pen-first drawing and painting app for Windows, written in Rust.**
 Pressure-sensitive brushes with stabilization, wet paint and material layers
-that behave like watercolor, pastel and thick paint, layers and masks,
-selections and transforms, and native project saving with crash recovery,
-built for illustrating on a pen display or tablet.
+that behave like watercolor, pastel and thick paint, liquify, pixel art and
+frame-by-frame animation, 3D models to draw from and paint textures for,
+layers and masks, selections and transforms, and native project saving with
+crash recovery, built for illustrating on a pen display or tablet.
 
 ![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)
 ![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078d4)
@@ -35,9 +36,12 @@ built for illustrating on a pen display or tablet.
   picker, symmetry (mirror and radial), rulers and guides with stroke snapping.
 
 **Painting**
-- **Wet, Smudge and Blur** brush modes: wet strokes blend into paint that is
-  still wet, keep spreading and dry over a few seconds; clear water re-wets
-  dried paint.
+- **Wet, Smudge, Blur and Liquify** brush modes: wet strokes blend into paint
+  that is still wet, keep spreading and dry over a few seconds; clear water
+  re-wets dried paint. **Liquify** pushes, twirls, pinches and swells the
+  pixels under the brush.
+- A **color sphere** beside the color wheel: the current color on a lit ball,
+  to pick shades from the highlight to the core shadow.
 - A **paper** for the canvas (hot-pressed, cold-pressed, rough, canvas, washi,
   pastel paper or your own) that breaks light strokes into grain.
 - **Material layers:** Watercolor (washes dry with darker rims and bloom), Dry
@@ -46,6 +50,13 @@ built for illustrating on a pen display or tablet.
   moves it).
 - On watercolor and thick paint, colors **mix like paint**: blue and yellow
   make green.
+
+**3D models**
+- Open a **GLB or OBJ** model to turn, light and draw from; place its view as a
+  layer, or keep a perspective ruler matched to it.
+- **Texture painting:** see the canvas on the model as its texture while you
+  paint, with the model's UV layout over the canvas. Each part of a model can
+  paint from its own layer folder: pick it in the list or click it on the model.
 
 **Pixel art and animation**
 - A **pixel pencil** with pixel-perfect lines, a pixel grid, small-canvas presets,
@@ -80,7 +91,8 @@ built for illustrating on a pen display or tablet.
 - Tabs for several projects, a separate preview window, reference images and
   boards that never become part of the artwork.
 - Per-canvas **timelapse** recording that plays back in the app and exports as GIF, MP4
-  or PNG frames; portable UI themes.
+  or PNG frames, with your recent recordings to view or continue; portable UI themes.
+- **What's new** after each update, and updates from inside the app.
 - PNG import/export; one **Export image** window for PNG, JPEG, lossless WebP,
   BMP and GIF with a preview and *Export again*; layered PSD export and SVG export
   of vector lines; [CSP and PSD import](docs/FORMAT_SUPPORT.md) with editable layers
@@ -95,10 +107,12 @@ built for illustrating on a pen display or tablet.
 | **Brush graphs**: nodes show their values for the pen input you set | **Material layers**: watercolor, dry media and thick paint on a paper |
 | ![A layer mask fading half of the artwork, with the mask thumbnail in the layer row](docs/images/layer-mask.png) | ![Free transform with scale, rotate, distort, perspective and mesh options](docs/images/free-transform.png) |
 | **Layer masks**: paint, fill, lasso and transform masks without touching pixels | **Free transform**: numeric fields, flips, quality and mirror-pair editing |
-| ![Reference boards grouped in a folder beside the layer list](docs/images/reference-boards.png) | ![The timelapse window with playback and GIF export](docs/images/timelapse.png) |
-| **References**: organize study images into boards; they never print or export | **Timelapse**: record a canvas and export a GIF or its PNG frames |
+| ![Reference boards grouped in a folder beside the layer list](docs/images/reference-boards.png) | ![The timelapse window with playback, speed and length, and export](docs/images/timelapse.png) |
+| **References**: organize study images into boards; they never print or export | **Timelapse**: record a canvas and export an MP4, a GIF or its PNG frames |
 | ![Pixel art on a small canvas with the pixel grid](docs/images/pixel-art.png) | ![The animation timeline with onion skin](docs/images/animation.png) |
 | **Pixel art**: whole-pixel brushes, grid and seamless tiles | **Animation**: layers as frames, with a timeline and onion skin |
+| ![The 3D model window beside its controls, a ball wearing the canvas as its texture, with the UV layout over the canvas](docs/images/3d-model.png) | ![A checkerboard pushed, twirled, pinched and swelled with the Liquify brush](docs/images/liquify.png) |
+| **3D models**: draw from a model and see the canvas on it as you paint | **Liquify**: push, twirl, pinch and swell with a brush |
 
 ## Download and install
 

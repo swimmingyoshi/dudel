@@ -80,6 +80,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-shortcut-conflict",
     "--capture-shortcuts",
     "--capture-smudge",
+    "--capture-liquify",
     "--capture-symmetry",
     "--capture-tabs",
     "--capture-theme-editor",
@@ -783,6 +784,9 @@ pub(crate) fn prepare(
                 },
             )));
         }
+    }
+    if mode == "--capture-liquify" {
+        app.liquify_capture_fixture();
     }
     if capture_smudge {
         app.smudge_capture_fixture();
