@@ -238,13 +238,17 @@ impl Dudel {
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
-                egui::ComboBox::from_label("Format")
-                    .selected_text(settings.format.name())
-                    .show_ui(ui, |ui| {
-                        for format in Format::ALL {
-                            ui.selectable_value(&mut settings.format, format, format.name());
-                        }
-                    });
+                // The label first, as in every other row here.
+                ui.horizontal(|ui| {
+                    ui.label("Format");
+                    egui::ComboBox::from_id_salt("export format")
+                        .selected_text(settings.format.name())
+                        .show_ui(ui, |ui| {
+                            for format in Format::ALL {
+                                ui.selectable_value(&mut settings.format, format, format.name());
+                            }
+                        });
+                });
                 ui.label(settings.format.description());
                 ui.add_space(4.0);
                 if settings.format.keeps_transparency() {

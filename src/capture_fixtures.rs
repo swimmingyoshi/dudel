@@ -842,9 +842,42 @@ pub(crate) fn prepare(
     }
     if capture_welcome {
         app.welcome_open = true;
-        app.recent = ["Portrait study.dudel", "Comic page 12.dudel"]
-            .map(PathBuf::from)
-            .to_vec();
+        // Real projects, so their cards show previews; the third is gone.
+        let folder = std::env::temp_dir().join("Dudel capture").join("Projects");
+        std::fs::create_dir_all(&folder)?;
+        let sample = |name: &str, size: [usize; 2], fill: [u8; 4], mark: [u8; 4]| {
+            let mut doc = crate::document::Document::new(size[0], size[1]);
+            let [w, h] = size;
+            let pixels: Vec<u8> = (0..w * h)
+                .flat_map(|i| {
+                    let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+                    let (dx, dy) = (x - 0.5, y - 0.45);
+                    if dx * dx + dy * dy < 0.06 { mark } else { fill }
+                })
+                .collect();
+            doc.layers[0]
+                .pixels
+                .writer()
+                .write_region(w, [0, 0, w, h], &pixels);
+            let path = folder.join(name);
+            crate::storage::save_project(&path, &doc).map(|_| path)
+        };
+        let saved = [
+            sample(
+                "Portrait study.dudel",
+                [300, 420],
+                [236, 226, 210, 255],
+                [196, 110, 84, 255],
+            ),
+            sample(
+                "Comic page 12.dudel",
+                [420, 300],
+                [250, 250, 250, 255],
+                [64, 96, 150, 255],
+            ),
+        ];
+        app.recent = saved.into_iter().filter_map(Result::ok).collect();
+        app.recent.push(folder.join("Old sketch.dudel"));
     }
     if capture_shortcuts || capture_shortcut_conflict {
         app.settings_open = true;

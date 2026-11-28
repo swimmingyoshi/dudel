@@ -202,8 +202,76 @@ fn save_preset_button(ui: &mut egui::Ui, form: &mut Form) -> bool {
 
 /// A small heading over each group of choices.
 fn group(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(2.0);
-    ui.weak(title);
+    ui.add_space(4.0);
+    crate::dialogs::section_label(ui, title);
+}
+
+/// A size choice drawn as a chip: a small outline of the canvas's shape,
+/// then its name, so portrait, landscape and square read at a glance.
+fn preset_chip(ui: &mut egui::Ui, selected: bool, label: &str, size: [usize; 2]) -> egui::Response {
+    const GLYPH: f32 = 14.0;
+    let padding = ui.spacing().button_padding;
+    let text = egui::WidgetText::from(label).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Button,
+    );
+    let wanted = egui::vec2(
+        padding.x * 2.0 + GLYPH + 6.0 + text.size().x,
+        (text.size().y + padding.y * 2.0).max(ui.spacing().interact_size.y),
+    );
+    let (rect, response) = ui.allocate_exact_size(wanted, egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            ui.is_enabled(),
+            selected,
+            label,
+        )
+    });
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact_selectable(&response, selected);
+        let radius = ui.visuals().widgets.inactive.corner_radius;
+        if selected || response.hovered() || response.has_focus() {
+            ui.painter().rect(
+                rect,
+                radius,
+                visuals.weak_bg_fill,
+                visuals.bg_stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        // The canvas's shape, fitted in the glyph's square.
+        let [w, h] = size.map(|side| side.max(1) as f32);
+        let fit = GLYPH / w.max(h);
+        let center = egui::pos2(rect.left() + padding.x + GLYPH / 2.0, rect.center().y);
+        // Solid, a sheet of paper, so a square does not read as a checkbox.
+        let shape = egui::Rect::from_center_size(
+            center,
+            egui::vec2(w * fit, h * fit).max(egui::vec2(3.0, 3.0)),
+        );
+        ui.painter()
+            .rect_filled(shape, 1.0, visuals.fg_stroke.color.gamma_multiply(0.7));
+        let text_pos = egui::pos2(
+            rect.left() + padding.x + GLYPH + 6.0,
+            rect.center().y - text.size().y / 2.0,
+        );
+        ui.painter().galley(text_pos, text, visuals.text_color());
+    }
+    response
+}
+
+/// A field's label in a column `width` wide, at the left like the others.
+fn field_label(ui: &mut egui::Ui, width: f32, label: &str) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 32.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_size(egui::vec2(width, 32.0));
+            ui.label(label);
+        },
+    );
 }
 
 impl Dudel {
@@ -246,7 +314,7 @@ impl Dudel {
                         for (label, width, height, dpi) in BUILT_IN {
                             let selected = form.dimensions() == Ok([width, height])
                                 && dpi.is_none_or(|dpi| form.resolution() == Ok(dpi));
-                            if ui.selectable_label(selected, label)
+                            if preset_chip(ui, selected, label, [width, height])
                                 .on_hover_text(format!("{width} × {height} px"))
                                 .clicked()
                             {
@@ -270,7 +338,7 @@ impl Dudel {
                         for (width, height) in PIXEL_ART {
                             let selected = form.pixel_art && form.dimensions() == Ok([width, height]);
                             if ui
-                                .selectable_label(selected, format!("{width} × {height}"))
+                                .add(|ui: &mut egui::Ui| preset_chip(ui, selected, &format!("{width} × {height}"), [width, height]))
                                 .on_hover_text("Turns on the pixel grid and picks the Pixel pencil")
                                 .clicked()
                             {
@@ -286,7 +354,7 @@ impl Dudel {
                     ui.horizontal_wrapped(|ui| {
                         for (index, preset) in form.prefs.presets.clone().into_iter().enumerate() {
                             let response = ui
-                                .push_id(("preset", index), |ui| ui.selectable_label(form.is(&preset), &preset.name))
+                                .push_id(("preset", index), |ui| preset_chip(ui, form.is(&preset), &preset.name, [preset.width, preset.height]))
                                 .inner
                                 .on_hover_text(format!("{} px · {} DPI · right-click to remove", preset.label(), preset.dpi));
                             if response.clicked() {
@@ -341,7 +409,7 @@ impl Dudel {
                         ui.horizontal_wrapped(|ui| {
                             for (index, recent) in form.prefs.recent.clone().into_iter().enumerate() {
                                 if ui
-                                    .push_id(("recent", index), |ui| ui.selectable_label(form.is(&recent), recent.label()))
+                                    .push_id(("recent", index), |ui| preset_chip(ui, form.is(&recent), &recent.label(), [recent.width, recent.height]))
                                     .inner
                                     .on_hover_text(format!("{} DPI", recent.dpi))
                                     .clicked()
@@ -370,7 +438,7 @@ impl Dudel {
                         ("Height (px)", "new canvas height", true),
                     ] {
                         ui.horizontal(|ui| {
-                            ui.add_sized([column, 32.0], egui::Label::new(label));
+                            field_label(ui, column, label);
                             let value = if height { &mut form.height } else { &mut form.width };
                             let edit = ui.add(
                                 egui::TextEdit::singleline(value)
@@ -388,7 +456,7 @@ impl Dudel {
                         });
                     }
                     ui.horizontal(|ui| {
-                        ui.add_sized([column, 32.0], egui::Label::new("DPI"));
+                        field_label(ui, column, "DPI");
                         ui.add(egui::TextEdit::singleline(&mut form.dpi).char_limit(16).desired_width(120.0));
                         if let (Ok([width, height]), Ok(dpi)) = (form.dimensions(), form.resolution()) {
                             let (w, h) = (width as f64 / dpi, height as f64 / dpi);
@@ -400,7 +468,7 @@ impl Dudel {
                     if let Err(error) = form.resolution() { ui.colored_label(ui.visuals().error_fg_color, error); }
                     if let Ok([width, height]) = form.dimensions() {
                         let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 128.0), egui::Sense::hover());
-                        let scale = ((area.width() - 84.0) / width as f32).min(88.0 / height as f32);
+                        let scale = ((area.width() - 140.0) / width as f32).min(88.0 / height as f32);
                         let canvas = egui::Rect::from_center_size(area.center() - egui::vec2(0.0, 8.0), egui::vec2(width as f32, height as f32) * scale);
                         let painter = ui.painter();
                         painter.rect_filled(area, 8.0, ui.visuals().faint_bg_color);
@@ -408,7 +476,7 @@ impl Dudel {
                         painter.rect_filled(canvas, 2.0, egui::Color32::WHITE);
                         painter.rect_stroke(canvas, 2.0, egui::Stroke::new(1.0_f32, ui.visuals().selection.stroke.color), egui::StrokeKind::Outside);
                         painter.text(egui::pos2(canvas.center().x, canvas.bottom() + 10.0), egui::Align2::CENTER_TOP, format!("{width} px"), egui::FontId::proportional(12.0), ui.visuals().text_color());
-                        painter.text(egui::pos2(canvas.right() + 8.0, canvas.center().y), egui::Align2::LEFT_CENTER, format!("{height}\npx"), egui::FontId::proportional(12.0), ui.visuals().text_color());
+                        painter.text(egui::pos2(canvas.right() + 8.0, canvas.center().y), egui::Align2::LEFT_CENTER, format!("{height} px"), egui::FontId::proportional(12.0), ui.visuals().text_color());
                         ui.add_space(4.0);
                         ui.weak(format!("{:.1} MP · {:.0} MiB per fully painted layer", width as f64 * height as f64 / 1_000_000.0, (width * height * 4) as f64 / (1024.0 * 1024.0)))
                             .on_hover_text("Empty areas use sparse storage. Undo, masks, display textures and timelapse use additional memory.");

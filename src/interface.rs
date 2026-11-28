@@ -274,7 +274,9 @@ impl Dudel {
                 }
             });
         }
-        ui.add_space(6.0);
+        ui.add_space(10.0);
+        // The cards above pick a whole style; these change one part of it.
+        crate::dialogs::section_label(ui, "Customize");
         egui::Grid::new("interface customize")
             .num_columns(2)
             .spacing(vec2(12.0, 8.0))

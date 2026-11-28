@@ -401,15 +401,23 @@ pub(crate) fn color_chips(
 
 impl Dudel {
     fn about_ui(&mut self, ctx: &egui::Context) {
-        egui::Window::new("About Dudel")
+        crate::dialogs::centered(ctx, "About Dudel", egui::Window::new("About Dudel"))
             .open(&mut self.about_window)
-            .default_width(330.0)
+            .collapsible(false)
+            .default_width(360.0)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.heading("Dudel");
-                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                // The same header as the welcome window.
+                ui.horizontal(|ui| {
+                    crate::dialogs::app_mark(ui, 44.0);
+                    ui.add_space(4.0);
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("Dudel").size(18.0).strong());
+                        ui.weak(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    });
+                });
                 ui.small(crate::development::origin());
-                ui.label("A native illustration application.");
+                ui.label("A drawing app made for pen tablets.");
                 ui.separator();
                 ui.label(format!("License: {}", env!("CARGO_PKG_LICENSE")));
                 ui.hyperlink_to("GNU General Public License v3", "https://www.gnu.org/licenses/gpl-3.0.html");

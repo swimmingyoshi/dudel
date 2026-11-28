@@ -13,6 +13,15 @@ mod header;
 
 /// Longest preview side; Explorer's largest icon view asks for 256.
 pub const SIDE: usize = header::MAX_SIDE as usize;
+/// How many bytes from the start of a project hold any preview it has.
+pub const PREFIX_LIMIT: usize = header::PREFIX_LIMIT;
+
+/// The PNG or JPEG preview in `prefix`, the first `PREFIX_LIMIT` bytes of a
+/// project (or all of a shorter one); None for any other file. For showing
+/// recent projects without opening them.
+pub fn stored_preview(prefix: &[u8]) -> Option<&[u8]> {
+    header::read(prefix)
+}
 /// Gzip XLEN is a u16 and the subfield header takes four bytes of it.
 const MAX_IMAGE: usize = u16::MAX as usize - 4;
 

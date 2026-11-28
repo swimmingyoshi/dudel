@@ -51,7 +51,9 @@ pub(crate) fn dialog_title(ui: &mut egui::Ui, title: &str) -> bool {
             close = close_button(ui).clicked();
         });
     });
-    ui.add_space(4.0);
+    // A rule under the title, as windows have under their title bar.
+    ui.separator();
+    ui.add_space(2.0);
     close
 }
 
