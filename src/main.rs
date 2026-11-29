@@ -158,6 +158,7 @@ mod tools;
 #[cfg(windows)]
 mod touch_keyboard;
 use dudel_ui as ui;
+mod extras;
 mod update;
 mod vector_layer;
 mod vector_pick;
@@ -485,6 +486,8 @@ struct Dudel {
     retired_adjustment: Option<snapshot_memory::SourceWorker<Result<Document, String>>>,
     recent: Vec<PathBuf>,
     recent_cards: welcome::RecentCards,
+    /// Optional features and whether each is on.
+    extras: extras::Extras,
     recovery_path: Option<PathBuf>,
     clipboard_backend: Option<arboard::Clipboard>,
     pending_clipboard: std::collections::BTreeMap<u64, clipboard::Action>,
@@ -779,6 +782,7 @@ impl Default for Dudel {
             retired_adjustment: None,
             recent: vec![],
             recent_cards: Default::default(),
+            extras: Default::default(),
             recovery_path: None,
             clipboard_backend: None,
             pending_clipboard: Default::default(),
@@ -996,6 +1000,7 @@ impl Dudel {
         self.brush_author = p.brush_author.chars().take(100).collect();
         self.brush_license = p.brush_license.chars().take(100).collect();
         self.recent = p.recent;
+        self.extras = p.extras;
         self.secondary = p.secondary;
         self.recent_colors = p.recent_colors;
         self.text_style = p.text;
@@ -1063,6 +1068,7 @@ impl Dudel {
             inspector_override: self.inspector_override,
             tool_panel_override: self.tool_panel_override,
             recent: self.recent.clone(),
+            extras: self.extras.clone(),
             secondary: self.secondary,
             recent_colors: self.recent_colors.clone(),
             text: self.text_style.clone(),

@@ -5813,3 +5813,46 @@ fn dragging_a_layer_to_the_edge_of_the_list_scrolls_to_rows_out_of_view() {
     assert_eq!(w.app.doc.layers[0].name, "Stack 39");
     assert_eq!(w.app.doc.layers.len(), 40);
 }
+
+#[test]
+fn a_dragged_layer_resting_on_a_closed_folder_opens_it_unless_turned_off() {
+    for enabled in [true, false] {
+        let mut w = Workspace::sized([1280.0, 800.0]);
+        w.app.doc = crate::document::Document::new(32, 32);
+        w.app.doc.group_active().unwrap();
+        w.app.doc.add_layer();
+        let top = w.app.doc.layers.len() - 1;
+        w.app.doc.layers[0].name = "Inside".into();
+        w.app.doc.layers[1].name = "Box folder".into();
+        w.app.doc.layers[1].collapsed = true;
+        w.app.doc.layers[top].name = "Mover".into();
+        w.app.inspector_override = Some(true);
+        w.app.extras.drag_opens_folders = enabled;
+        w.settle();
+        let from = w.text("Mover");
+        // The middle of the row, which drops into the folder; its name sits higher.
+        let folder = w.text("Box folder") + egui::vec2(0.0, 8.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: Default::default(),
+        };
+        w.frame(vec![egui::Event::PointerMoved(from), button(from, true)]);
+        w.frame(vec![egui::Event::PointerMoved(
+            from + egui::vec2(0.0, 12.0),
+        )]);
+        w.frame(vec![egui::Event::PointerMoved(folder)]);
+        // Under the wait, the folder stays closed.
+        for _ in 0..5 {
+            w.frame(vec![]);
+        }
+        assert!(w.app.doc.layers[1].collapsed);
+        for _ in 0..20 {
+            w.frame(vec![]);
+        }
+        assert_eq!(!w.app.doc.layers[1].collapsed, enabled);
+        w.frame(vec![button(folder, false)]);
+        w.settle();
+    }
+}

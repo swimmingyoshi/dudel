@@ -1658,6 +1658,46 @@ impl Dudel {
                         );
                     }
                 }
+                // Resting on a closed folder opens it, so the drag can go on
+                // to a place inside it.
+                let layer = &self.doc.layers[index];
+                if self.extras.drag_opens_folders
+                    && place == Drop::Into
+                    && layer.folder
+                    && layer.collapsed
+                {
+                    // The folder, when the rest began, and the last frame of it:
+                    // leaving the folder for a frame starts the wait again.
+                    type Rest = (crate::document::LayerId, f64, u64);
+                    let key = egui::Id::new("drag rests on folder");
+                    let now = ui.input(|i| i.time);
+                    let frame = ui.ctx().cumulative_frame_nr();
+                    let since = ui.ctx().data_mut(|d| {
+                        let rest =
+                            d.get_temp_mut_or_insert_with::<Rest>(key, || (layer.id, now, frame));
+                        if rest.0 != layer.id || rest.2 + 1 < frame {
+                            *rest = (layer.id, now, frame);
+                        }
+                        rest.2 = frame;
+                        rest.1
+                    });
+                    let waited = now - since;
+                    if waited >= crate::extras::FOLDER_OPEN_DELAY {
+                        ui.ctx().data_mut(|d| d.remove::<Rest>(key));
+                        if action.is_none() {
+                            *action = Some(RowAction::ToggleCollapsed(index));
+                        }
+                    } else {
+                        // A bar filling along the row's foot shows it is about to open.
+                        let share = (waited / crate::extras::FOLDER_OPEN_DELAY) as f32;
+                        let foot = egui::Rect::from_min_size(
+                            pos2(rect.left() + 4.0, rect.bottom() - 4.0),
+                            vec2((rect.width() - 8.0) * share, 2.0),
+                        );
+                        painter.rect_filled(foot, 1.0, accent);
+                        ui.ctx().request_repaint();
+                    }
+                }
             }
             if let Some(from) = response.dnd_release_payload::<usize>()
                 && *from != index

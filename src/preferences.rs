@@ -40,6 +40,9 @@ pub struct Preferences {
     #[serde(default)]
     pub tool_panel_override: Option<bool>,
     pub recent: Vec<PathBuf>,
+    /// Optional features turned on or off (Settings › Optional features).
+    #[serde(default)]
+    pub extras: crate::extras::Extras,
     #[serde(default = "default_secondary")]
     pub secondary: [u8; 3],
     #[serde(default)]
@@ -232,6 +235,10 @@ mod tests {
             inspector_override: None,
             tool_panel_override: Some(true),
             recent: vec!["painting.dudel".into()],
+            extras: crate::extras::Extras {
+                focus_mode: false,
+                ..Default::default()
+            },
             secondary: [1, 2, 3],
             recent_colors: vec![[9, 9, 9]],
             text: Default::default(),
@@ -286,6 +293,7 @@ mod tests {
         };
         let restored = Preferences::decode(&serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(restored.seen_version, p.seen_version);
+        assert_eq!(restored.extras, p.extras);
         assert_eq!(restored.theme, p.theme);
         assert_eq!(restored.interface, p.interface);
         assert_eq!(restored.brushes[0].size, 42.0);

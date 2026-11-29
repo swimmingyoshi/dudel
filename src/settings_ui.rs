@@ -10,11 +10,12 @@ pub(crate) mod page {
     pub(crate) const FILES: usize = 3;
     pub(crate) const DISPLAY: usize = 4;
     pub(crate) const EXTENSIONS: usize = 5;
+    pub(crate) const OPTIONAL: usize = 6;
 }
 
 /// Settings pages: sidebar name, heading, introduction and what resetting
 /// does (empty when there is nothing to reset).
-const PAGES: [(&str, &str, &str, &str); 6] = [
+const PAGES: [(&str, &str, &str, &str); 7] = [
     (
         "Interface",
         "Look and layout",
@@ -51,6 +52,12 @@ const PAGES: [(&str, &str, &str, &str); 6] = [
         "Filters, brushes and tools others have made, and your own.",
         "",
     ),
+    (
+        "Optional features",
+        "Optional features",
+        "Extra helpers. Each waits until you use it; turn off any you do not want and its menu entries go away.",
+        "Turn every optional feature back on.",
+    ),
 ];
 
 /// One setting; searching matches its label and extra keywords.
@@ -74,6 +81,7 @@ enum Item {
     Folders,
     #[cfg(windows)]
     Thumbnails,
+    Optional,
 }
 
 impl Item {
@@ -97,6 +105,7 @@ impl Item {
         Item::Graphics,
         Item::Performance,
         Item::Extensions,
+        Item::Optional,
     ];
     fn page(self) -> usize {
         match self {
@@ -114,6 +123,7 @@ impl Item {
             Item::Thumbnails => page::FILES,
             Item::Graphics | Item::Performance => page::DISPLAY,
             Item::Extensions => page::EXTENSIONS,
+            Item::Optional => page::OPTIONAL,
         }
     }
     /// Lowercase words a search can match.
@@ -147,6 +157,9 @@ impl Item {
             Item::Folders => "storage folders library documents recovery exports autosave location",
             #[cfg(windows)]
             Item::Thumbnails => "file explorer thumbnails previews windows shell",
+            Item::Optional => {
+                "optional features extras folders dragging value check grayscale squint blur history scrubber undo mixing palette pigment paint shading guide 3d light pressure curve fit resume left off focus mode hide interface"
+            }
         }
     }
     fn matches(self, query: &str) -> bool {
@@ -409,6 +422,15 @@ impl Dudel {
                     }
                 });
             }
+            Item::Optional => {
+                for (label, what, on) in self.extras.switches() {
+                    ui.checkbox(on, label);
+                    ui.indent(label, |ui| {
+                        ui.weak(what);
+                    });
+                    ui.add_space(4.0);
+                }
+            }
         }
     }
 
@@ -438,6 +460,7 @@ impl Dudel {
                 self.locations = Default::default();
             }
             page::DISPLAY => self.performance.open = false,
+            page::OPTIONAL => self.extras = Default::default(),
             _ => return,
         }
         self.status = format!("{} settings reset", PAGES[page.min(PAGES.len() - 1)].0);
@@ -471,6 +494,7 @@ mod tests {
         assert!(find("plugins").contains(&Item::Extensions));
         assert_eq!(find("atelier"), vec![Item::Interface]);
         assert_eq!(find("dock"), vec![Item::Palettes]);
+        assert_eq!(find("squint"), vec![Item::Optional]);
         assert!(find("nothing like this").is_empty());
     }
 
