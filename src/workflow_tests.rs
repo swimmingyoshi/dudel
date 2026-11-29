@@ -6081,3 +6081,50 @@ fn tool_windows_open_as_palettes_in_the_palette_styles_and_as_windows_in_classic
     assert!(w.app.model_view.open);
     w.text("Open model…");
 }
+
+#[test]
+fn the_timeline_closes_from_its_own_strip_and_keeps_every_layer() {
+    use dudel_ui::style::Layout;
+    for layout in [Layout::Classic, Layout::Slate] {
+        let mut w = Workspace::sized([1600.0, 1000.0]);
+        w.app.interface.layout = layout;
+        for _ in 0..12 {
+            w.frame(vec![]);
+        }
+        w.app.new_layer();
+        finish_jobs(&mut w.app);
+        w.app
+            .execute_command(crate::commands::Action::AnimationTimeline);
+        finish_jobs(&mut w.app);
+        w.settle();
+        assert!(w.app.doc.animation.is_some());
+        if layout == Layout::Slate {
+            // The owner's case: the Timeline palette closed, its bar left under
+            // the canvas.
+            w.app.show_palette(crate::dock::Palette::Timeline);
+            w.settle();
+            w.app.hide_palette(crate::dock::Palette::Timeline);
+            w.settle();
+            assert!(!w.app.palette_present(crate::dock::Palette::Timeline));
+        }
+        let layers = w.app.doc.layers.len();
+        w.click(w.text("Close timeline"));
+        finish_jobs(&mut w.app);
+        w.settle();
+        assert!(w.app.doc.animation.is_none(), "animation is off");
+        assert_eq!(w.app.doc.layers.len(), layers, "every layer stays");
+        let shown = |w: &Workspace, text: &str| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.text(text))).is_ok()
+        };
+        assert!(
+            !shown(&w, "+ Frame") && !shown(&w, "Close timeline"),
+            "the strip is gone"
+        );
+        // Undo brings the timeline back.
+        w.app.undo();
+        finish_jobs(&mut w.app);
+        w.settle();
+        assert!(w.app.doc.animation.is_some());
+        w.text("Close timeline");
+    }
+}

@@ -341,13 +341,10 @@ impl Dudel {
         };
         let current = self.current_frame(&self.doc, &animation, &frames);
         let playing = self.animation_play.is_some();
+        let mut close = false;
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            let play = if playing {
-                "\u{23f8} Pause"
-            } else {
-                "\u{25b6} Play"
-            };
+            let play = if playing { "Pause" } else { "\u{25b6} Play" };
             if ui
                 .button(play)
                 .on_hover_text(
@@ -449,7 +446,22 @@ impl Dudel {
                     self.set_hold(frame.entry, hold);
                 }
             }
+            // Leaving animation: the strip goes, every layer stays.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = ui
+                    .button("Close timeline")
+                    .on_hover_text(
+                        "Turn animation off for this canvas. Every layer stays as it is; \
+                         Undo or Canvas › Animation timeline brings the timeline back.",
+                    )
+                    .clicked();
+            });
         });
+        if close {
+            self.stop_playback();
+            self.toggle_animation();
+            return;
+        }
         self.set_animation(animation);
         let (background, foreground) = animation::fixed(&self.doc, &animation);
         egui::ScrollArea::horizontal()
