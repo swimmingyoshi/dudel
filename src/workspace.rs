@@ -513,6 +513,9 @@ impl Dudel {
             ui.separator();
             self.command_menu_item(ui, crate::commands::Action::Undo);
             self.command_menu_item(ui, crate::commands::Action::Redo);
+            if self.extras.history_scrubber {
+                self.command_menu_item(ui, crate::commands::Action::HistoryScrubber);
+            }
             ui.separator();
             let transforming = self.affine_preview.is_some();
             self.command_menu_item(ui, crate::commands::Action::Transform);
@@ -1986,6 +1989,8 @@ impl Dudel {
         self.import_report_ui(ctx);
         self.extension_panels_ui(ctx);
         self.settings_ui(ctx);
+        self.follow_history_scrub(ctx);
+        self.history_scrubber_ui(ctx);
         self.references_ui(ctx);
         self.model_view_ui(ctx);
         let mut input_settings = self.input_settings;

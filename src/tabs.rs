@@ -119,6 +119,7 @@ project_session! {
     dirty_region: crate::render_region::Damage,
     texture: crate::canvas_textures::CanvasTextures,
     value_view: crate::value_view::ValueView,
+    history_scrub: Option<usize>,
     layer_thumbnails: crate::Thumbnails,
     mask_thumbnails: crate::Thumbnails,
     thumbnail_revision: Option<u64>,
@@ -1475,7 +1476,7 @@ mod tests {
         display_settings display_active smoothing_clock brush_previews status pressure \
         show_panels inspector_override tool_panel_override scratchpad input_settings \
         pressure_seen brushes selected_brush brush_search brush_favorites_only \
-        recent_brushes new_canvas new_canvas_form recent recent_cards extras focus places clipboard_backend \
+        recent_brushes new_canvas new_canvas_form recent recent_cards extras focus places history_scrubber_open clipboard_backend \
         clipboard_shortcuts package_import experimental_indexed_storage unsaved_action \
         close_ready heap_compact_pending last_close_prompt_frame extensions \
         extension_errors extension_manager extension_panels show_transparency \

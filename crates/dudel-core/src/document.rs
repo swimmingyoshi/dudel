@@ -2599,6 +2599,10 @@ impl History {
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
+    /// Steps that can be undone and steps that can be redone.
+    pub fn steps(&self) -> (usize, usize) {
+        (self.undo.len(), self.redo.len())
+    }
     pub fn over_budget(&self) -> bool {
         self.bytes > self.budget
     }

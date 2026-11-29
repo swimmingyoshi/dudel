@@ -5893,3 +5893,44 @@ fn focus_mode_hides_the_interface_until_left_and_can_be_turned_off() {
             .is_some()
     );
 }
+
+#[test]
+fn the_history_scrubber_walks_back_and_forth_through_undo_steps() {
+    let mut w = Workspace::sized([1280.0, 800.0]);
+    for _ in 0..5 {
+        w.app.new_layer();
+        finish_jobs(&mut w.app);
+    }
+    w.settle();
+    let layers = w.app.doc.layers.len();
+    assert_eq!(w.app.history_position(), (5, 0));
+    w.app
+        .execute_command(crate::commands::Action::HistoryScrubber);
+    w.settle();
+    w.text("Step 5 of 5");
+    // As the slider would ask: back to the first step, then to the latest.
+    w.app.history_scrub = Some(1);
+    for _ in 0..10 {
+        w.frame(vec![]);
+        finish_jobs(&mut w.app);
+    }
+    assert_eq!(w.app.history_position(), (1, 4));
+    assert_eq!(w.app.doc.layers.len(), layers - 4);
+    assert!(w.app.history_scrub.is_none());
+    w.click(w.text("Latest"));
+    for _ in 0..10 {
+        w.frame(vec![]);
+        finish_jobs(&mut w.app);
+    }
+    assert_eq!(w.app.history_position(), (5, 0));
+    assert_eq!(w.app.doc.layers.len(), layers);
+    // Turned off, the window closes and the command is unavailable.
+    w.app.extras.history_scrubber = false;
+    w.settle();
+    assert!(!w.app.history_scrubber_open);
+    assert!(
+        w.app
+            .command_disabled(crate::commands::Action::HistoryScrubber)
+            .is_some()
+    );
+}

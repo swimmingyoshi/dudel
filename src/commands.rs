@@ -52,6 +52,7 @@ pub(crate) enum Action {
     ValueCheck,
     Squint,
     FocusMode,
+    HistoryScrubber,
     RevealLayer,
     Settings,
     Shortcuts,
@@ -335,6 +336,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Shift+Y",
         "blur big shapes masses composition values",
         Action::Squint
+    ),
+    command!(
+        "edit.history",
+        "History scrubber…",
+        "Ctrl+Shift+H",
+        "undo redo steps timeline rewind go back slider",
+        Action::HistoryScrubber
     ),
     command!(
         "view.focus",
@@ -643,6 +651,9 @@ impl Dudel {
             Action::ValueCheck | Action::Squint if !self.extras.value_views => {
                 Some("Turned off in Settings › Optional features")
             }
+            Action::HistoryScrubber if !self.extras.history_scrubber => {
+                Some("Turned off in Settings › Optional features")
+            }
             Action::FocusMode if !self.extras.focus_mode => {
                 Some("Turned off in Settings › Optional features")
             }
@@ -790,6 +801,7 @@ impl Dudel {
             Action::ValueCheck => self.value_view.gray = !self.value_view.gray,
             Action::Squint => self.value_view.squint = !self.value_view.squint,
             Action::FocusMode => self.toggle_focus(),
+            Action::HistoryScrubber => self.history_scrubber_open = true,
             Action::RevealLayer => self.reveal_active_layer(),
             Action::Settings => self.settings_open = true,
             Action::Shortcuts => self.shortcuts_window = true,

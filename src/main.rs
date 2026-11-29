@@ -160,6 +160,7 @@ mod touch_keyboard;
 use dudel_ui as ui;
 mod extras;
 mod focus;
+mod history_scrubber;
 mod pressure_fit;
 mod resume;
 mod update;
@@ -498,6 +499,10 @@ struct Dudel {
     focus: bool,
     /// Where recent saved projects were left, to resume them there.
     places: Vec<resume::Place>,
+    /// Edit › History scrubber is open.
+    history_scrubber_open: bool,
+    /// The history step the scrubber is moving the project to.
+    history_scrub: Option<usize>,
     recovery_path: Option<PathBuf>,
     clipboard_backend: Option<arboard::Clipboard>,
     pending_clipboard: std::collections::BTreeMap<u64, clipboard::Action>,
@@ -796,6 +801,8 @@ impl Default for Dudel {
             value_view: Default::default(),
             focus: false,
             places: Vec::new(),
+            history_scrubber_open: false,
+            history_scrub: None,
             recovery_path: None,
             clipboard_backend: None,
             pending_clipboard: Default::default(),
