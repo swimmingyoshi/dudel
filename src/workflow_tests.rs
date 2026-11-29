@@ -5856,3 +5856,40 @@ fn a_dragged_layer_resting_on_a_closed_folder_opens_it_unless_turned_off() {
         w.settle();
     }
 }
+
+#[test]
+fn focus_mode_hides_the_interface_until_left_and_can_be_turned_off() {
+    let mut w = Workspace::sized([1280.0, 800.0]);
+    w.text("File");
+    w.app.execute_command(crate::commands::Action::FocusMode);
+    w.settle();
+    let shown = |w: &Workspace, text: &str| {
+        w.output.shapes.iter().any(|s| {
+            fn has(shape: &egui::Shape, text: &str) -> bool {
+                match shape {
+                    egui::Shape::Text(t) => t.galley.text() == text,
+                    egui::Shape::Vec(v) => v.iter().any(|s| has(s, text)),
+                    _ => false,
+                }
+            }
+            has(&s.shape, text)
+        })
+    };
+    assert!(!shown(&w, "File") && !shown(&w, "Layers"));
+    // The island's Exit brings everything back.
+    w.click(w.text("Exit"));
+    w.settle();
+    assert!(!w.app.focus);
+    w.text("File");
+    // Turned off, the command does nothing and the menus stay.
+    w.app.extras.focus_mode = false;
+    w.app.focus = true;
+    w.settle();
+    w.text("File");
+    assert!(crate::commands::get(crate::commands::Action::FocusMode).label == "Focus mode");
+    assert!(
+        w.app
+            .command_disabled(crate::commands::Action::FocusMode)
+            .is_some()
+    );
+}

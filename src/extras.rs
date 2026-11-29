@@ -86,8 +86,9 @@ impl Extras {
             ),
             (
                 "Focus mode",
-                "View › Focus mode hides every panel and leaves a small tool island on the \
-                 canvas. Esc or the same key brings the interface back.",
+                "View › Focus mode (Ctrl+Shift+F) hides every bar and panel and leaves a small \
+                 island of drawing controls on the canvas. The same key or the island's Exit \
+                 brings the interface back.",
                 &mut self.focus_mode,
             ),
         ]

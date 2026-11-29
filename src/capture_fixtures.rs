@@ -89,6 +89,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-ui",
     "--capture-value-check",
     "--capture-squint",
+    "--capture-focus",
     "--capture-updates",
     "--capture-view-menu",
     "--capture-welcome",
@@ -844,6 +845,9 @@ pub(crate) fn prepare(
     }
     if mode == "--capture-value-check" {
         app.value_view.gray = true;
+    }
+    if mode == "--capture-focus" {
+        app.focus = true;
     }
     if mode == "--capture-squint" {
         app.value_view.squint = true;

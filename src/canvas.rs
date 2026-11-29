@@ -550,7 +550,9 @@ impl Dudel {
         }
         self.dry_tick(ctx);
         let studio_was_shown = self.studio_tab_shown();
-        self.tab_bar(ctx);
+        if !self.focused() {
+            self.tab_bar(ctx);
+        }
         if self.studio_tab_shown() {
             if !studio_was_shown {
                 self.close_input_gestures();
@@ -564,7 +566,13 @@ impl Dudel {
             self.quick_menu_ui(ctx);
             return;
         }
-        if self.docked() {
+        if self.focused() {
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::NONE.fill(crate::color_wheel::color32(self.canvas_background())),
+                )
+                .show(ctx, |ui| self.canvas_ui(ctx, ui, packets));
+        } else if self.docked() {
             // The canvas is the dock's centre tab, among the palettes.
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))

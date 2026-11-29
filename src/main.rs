@@ -159,6 +159,7 @@ mod tools;
 mod touch_keyboard;
 use dudel_ui as ui;
 mod extras;
+mod focus;
 mod update;
 mod value_view;
 mod vector_layer;
@@ -491,6 +492,8 @@ struct Dudel {
     extras: extras::Extras,
     /// View › Value check and Squint.
     value_view: value_view::ValueView,
+    /// View › Focus mode: only the canvas and a small island.
+    focus: bool,
     recovery_path: Option<PathBuf>,
     clipboard_backend: Option<arboard::Clipboard>,
     pending_clipboard: std::collections::BTreeMap<u64, clipboard::Action>,
@@ -787,6 +790,7 @@ impl Default for Dudel {
             recent_cards: Default::default(),
             extras: Default::default(),
             value_view: Default::default(),
+            focus: false,
             recovery_path: None,
             clipboard_backend: None,
             pending_clipboard: Default::default(),

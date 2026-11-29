@@ -51,6 +51,7 @@ pub(crate) enum Action {
     Panels,
     ValueCheck,
     Squint,
+    FocusMode,
     RevealLayer,
     Settings,
     Shortcuts,
@@ -336,6 +337,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         Action::Squint
     ),
     command!(
+        "view.focus",
+        "Focus mode",
+        "Ctrl+Shift+F",
+        "distraction free full screen hide interface zen canvas only",
+        Action::FocusMode
+    ),
+    command!(
         "view.panels",
         "Show / hide panels",
         "Tab",
@@ -617,6 +625,7 @@ impl Dudel {
                     Action::Transparency => self.show_transparency,
                     Action::ValueCheck => self.value_view.gray,
                     Action::Squint => self.value_view.squint,
+                    Action::FocusMode => self.focus,
                     Action::FlipView => self.mirror,
                     _ => false,
                 }),
@@ -632,6 +641,9 @@ impl Dudel {
     pub(crate) fn command_disabled(&self, action: Action) -> Option<&'static str> {
         match action {
             Action::ValueCheck | Action::Squint if !self.extras.value_views => {
+                Some("Turned off in Settings › Optional features")
+            }
+            Action::FocusMode if !self.extras.focus_mode => {
                 Some("Turned off in Settings › Optional features")
             }
             Action::Merge
@@ -777,6 +789,7 @@ impl Dudel {
             Action::Panels => self.show_panels = !self.show_panels,
             Action::ValueCheck => self.value_view.gray = !self.value_view.gray,
             Action::Squint => self.value_view.squint = !self.value_view.squint,
+            Action::FocusMode => self.toggle_focus(),
             Action::RevealLayer => self.reveal_active_layer(),
             Action::Settings => self.settings_open = true,
             Action::Shortcuts => self.shortcuts_window = true,

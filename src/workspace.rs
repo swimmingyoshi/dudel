@@ -839,6 +839,9 @@ impl Dudel {
             self.command_menu_item(ui, crate::commands::Action::Transparency);
             // Beside Flip view: other ways of looking at the artwork afresh.
             self.value_view_menu(ui);
+            if self.extras.focus_mode {
+                self.command_menu_item(ui, crate::commands::Action::FocusMode);
+            }
             ui.menu_button("Symmetry", |ui| self.symmetry_ui(ui));
             ui.menu_button("Grid and guides", |ui| self.guides_ui(ui));
             ui.separator();
@@ -1965,7 +1968,10 @@ impl Dudel {
         if self.show_panels {
             self.refresh_thumbnails(ctx);
         }
-        if self.interface.layout == crate::ui::style::Layout::Classic {
+        if self.focused() {
+            // Only the canvas; the island holds what drawing needs.
+            self.focus_island(ctx);
+        } else if self.interface.layout == crate::ui::style::Layout::Classic {
             self.classic_panels(ctx);
         } else {
             self.styled_panels(ctx);
