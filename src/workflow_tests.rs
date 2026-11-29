@@ -6127,6 +6127,24 @@ fn the_timeline_closes_from_its_own_strip_and_keeps_every_layer() {
             !shown(&w, "+ Frame") && !shown(&w, "Close timeline"),
             "the strip is gone"
         );
+        if layout == Layout::Slate {
+            // Opening an animated project shows its timeline.
+            let mut animated = w.app.doc.clone();
+            animated.animation = Some(Default::default());
+            w.app.hide_palette(crate::dock::Palette::Timeline);
+            w.settle();
+            w.app
+                .apply_action(crate::document_actions::Action::Replace {
+                    document: Box::new(animated),
+                    path: None,
+                    modified: false,
+                    status: "Opened",
+                });
+            w.settle();
+            assert!(w.app.palette_present(crate::dock::Palette::Timeline));
+            w.text("Close timeline");
+            continue;
+        }
         // Undo brings the timeline back.
         w.app.undo();
         finish_jobs(&mut w.app);
