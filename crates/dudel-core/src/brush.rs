@@ -526,7 +526,9 @@ impl Brush {
         let graph = self.graph_values(sample).unwrap_or_default();
         let taper = sample.taper.unwrap_or(1.0);
         Factors {
-            size: taper * graph.size.unwrap_or_else(|| self.plain_size(sample)),
+            size: taper
+                * sample.surface.unwrap_or(1.0)
+                * graph.size.unwrap_or_else(|| self.plain_size(sample)),
             opacity: taper * graph.opacity.unwrap_or_else(|| self.plain_opacity(sample)),
             flow: graph.flow.unwrap_or_else(|| self.plain_flow(sample)),
             spacing: graph.spacing.unwrap_or_else(|| self.plain_spacing(sample)),
@@ -603,7 +605,9 @@ impl Brush {
     }
     pub fn size_factor(&self, sample: &crate::stroke::Sample) -> f32 {
         let graph = self.graph_values(sample).and_then(|v| v.size);
-        sample.taper.unwrap_or(1.0) * graph.unwrap_or_else(|| self.plain_size(sample))
+        sample.taper.unwrap_or(1.0)
+            * sample.surface.unwrap_or(1.0)
+            * graph.unwrap_or_else(|| self.plain_size(sample))
     }
     /// Size from the pressure toggle or size dynamics, before taper.
     fn plain_size(&self, sample: &crate::stroke::Sample) -> f32 {

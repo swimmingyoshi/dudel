@@ -24,6 +24,10 @@ pub struct Sample {
     pub distance: f64,
     /// Stroke direction in degrees at this dab, for brush graphs that read it.
     pub heading: Option<f32>,
+    /// Size multiplier from the surface under the pen: painting on a 3D
+    /// model keeps the brush its size on screen wherever the texture layout
+    /// gives the model more or fewer pixels. Size only, never opacity.
+    pub surface: Option<f32>,
 }
 
 #[derive(Default)]

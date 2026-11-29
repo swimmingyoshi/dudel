@@ -580,6 +580,9 @@ impl Queue {
                 .any(|v| v.is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v)))
             || sample.spacing.is_some_and(|v| !v.is_finite() || v < 0.0)
             || sample
+                .surface
+                .is_some_and(|v| !v.is_finite() || !(0.0..=64.0).contains(&v) || v == 0.0)
+            || sample
                 .tilt
                 .is_some_and(|v| v.iter().any(|v| !v.is_finite()))
             || sample.twist.is_some_and(|v| !v.is_finite())

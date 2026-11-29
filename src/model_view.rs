@@ -20,13 +20,15 @@ use std::{
 
 /// Longest side of the picture in the window, in pixels.
 const MAX_PICTURE: f32 = 1600.0;
-/// Longest side of the canvas as a texture while painting, and when idle.
-const QUICK: usize = 512;
+/// Longest side of the canvas as a texture, and the least it is made
+/// however many parts' folders share the memory.
 const FINE: usize = 2048;
+const LEAST: usize = 512;
 /// The canvas counts as being painted for this long after a change.
 const SETTLE: Duration = Duration::from_millis(350);
-/// Least time between textures while painting, so dabs keep the cores.
-const INTERVAL: Duration = Duration::from_millis(90);
+/// Least time between texture updates while painting, so dabs keep the
+/// cores. An update recomposites only where the canvas changed.
+const INTERVAL: Duration = Duration::from_millis(30);
 /// More layout lines than this are drawn once as a picture instead.
 const MAX_LINES: usize = 3000;
 /// The layout's color until one is chosen, and the quick choices.
@@ -39,14 +41,21 @@ const LAYOUT_COLORS: [(&str, [u8; 3]); 5] = [
     ("White", [255, 255, 255]),
 ];
 
-/// What dragging on the model does.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+/// What dragging on the picture does to the view.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Drag {
-    #[default]
     Turn,
     Move,
     Light,
-    /// Paints the canvas where the pen is on the model.
+}
+
+/// Looking at the model, or painting it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// The pen turns the model: to draw from it.
+    #[default]
+    Look,
+    /// The pen paints the canvas through the model.
     Paint,
 }
 
@@ -68,19 +77,59 @@ struct ViewKey {
     placement: mesh_render::Placement,
     size: [usize; 2],
     samples: usize,
+    /// Keep which triangle each pixel shows, for painting on the model.
+    hits: bool,
 }
 
 struct Drawn {
     key: ViewKey,
     rgba: Vec<u8>,
+    hits: Vec<u32>,
     texture: Option<(TextureKey, Arc<Painted>)>,
+}
+
+/// Which triangle each pixel of the picture shows, and the view it was
+/// drawn from.
+struct HitBuffer {
+    camera: Camera,
+    size: [usize; 2],
+    ids: Vec<u32>,
+}
+
+/// Up to this many triangles, a point of the picture is found by trying
+/// every one when no hit buffer matches the view.
+const SLOW_HITS: usize = 60_000;
+
+/// The brush tip shown on the canvas where the pen is on the model.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ghost {
+    pub at: [f32; 2],
+    /// Canvas pixels for one of the brush's: its surface and pressure size.
+    pub factor: f32,
+    pub turn: f32,
+    pub frame: u64,
 }
 
 /// The canvas as the model's textures: one for every part, and one for each
 /// part with a folder of its own.
 struct Painted {
     base: Arc<Texture>,
+    /// Each part's folder and the texture it makes.
+    folders: Vec<(usize, Arc<Texture>)>,
     parts: Vec<(u16, Arc<Texture>)>,
+    /// Which folders belong to which parts, when made.
+    links_hash: u64,
+}
+
+/// The canvas to make textures from, and where it changed since the ones
+/// there are, to bring just that part up to date.
+struct Canvas {
+    doc: Document,
+    links: Vec<(u16, usize)>,
+    links_hash: u64,
+    /// Changed canvas pixels (left, top, right, bottom); None to make the
+    /// textures afresh.
+    patch: Option<[usize; 4]>,
 }
 
 /// A material's name for its folder: its own, or its number.
@@ -137,7 +186,21 @@ pub(crate) struct ModelView {
     model: Option<Model>,
     camera: Camera,
     look: Look,
-    drag: Drag,
+    mode: Mode,
+    /// The mode the panel was last shown in, to open its sections on a change.
+    shown_mode: Option<Mode>,
+    /// Ask what a newly opened model is for.
+    chooser: bool,
+    /// Brush sizes in canvas pixels on the model, instead of on screen.
+    pub(crate) texture_pixels: bool,
+    /// The pucks and the chooser over the picture, which the pen never
+    /// paints through.
+    pub(crate) controls: Vec<egui::Rect>,
+    /// Without palettes: where the window was before Side by side, and
+    /// where it is to go next frame.
+    side_before: Option<egui::Rect>,
+    place_window: Option<egui::Rect>,
+    window_rect: Option<egui::Rect>,
     /// Show the canvas as the model's texture.
     paint: bool,
     /// Keep whole pixels; by the canvas size until chosen.
@@ -182,8 +245,23 @@ pub(crate) struct ModelView {
     pub(crate) model_stroke: bool,
     /// Its last point on the canvas and the part it was on.
     pub(crate) model_last: Option<([f32; 2], u16)>,
-    /// Where the picture was last shown, on screen.
-    picture_rect: Option<egui::Rect>,
+    /// The pen's last packet on screen while it is down on the picture.
+    pub(crate) pen: Option<crate::stroke::Sample>,
+    /// The frame the picture last took pen packets.
+    pub(crate) pen_frame: u64,
+    /// Where the picture was last shown, on screen, and its layer.
+    pub(crate) picture_rect: Option<egui::Rect>,
+    pub(crate) picture_layer: Option<egui::LayerId>,
+    hits: Option<HitBuffer>,
+    /// The tip shown on the canvas while the pen is over the model.
+    pub(crate) ghost: Option<Ghost>,
+    /// Strokes on the far sides of seams the tip covers.
+    pub(crate) seams: Vec<crate::model_paint::SeamStroke>,
+    /// Canvas pixels changed since the textures were made, or all of them.
+    dirty: Option<[usize; 4]>,
+    dirty_whole: bool,
+    /// Screenshots: the pen hovers here, as a share of the picture.
+    pub(crate) capture_hover: Option<[f32; 2]>,
 }
 
 /// The model as it goes onto a layer, cut to its bounds.
@@ -234,35 +312,73 @@ fn step(canvas: [usize; 2], most: usize) -> usize {
 fn draw(
     mesh: &Mesh,
     key: ViewKey,
-    canvas: Option<(Document, Vec<(u16, usize)>)>,
+    canvas: Option<Canvas>,
     mut texture: Option<(TextureKey, Arc<Painted>)>,
 ) -> Result<Drawn, String> {
-    if let (Some((doc, links)), Some((wanted, _))) = (canvas, key.paint) {
-        // The canvas without these folders.
-        let without = |hidden: &[usize]| -> Result<Arc<Texture>, String> {
-            let mut doc = doc.clone();
+    if let (Some(canvas), Some((wanted, _))) = (canvas, key.paint) {
+        let step = wanted.1;
+        let before = texture
+            .as_ref()
+            .map(|(_, painted)| painted.clone())
+            .filter(|_| canvas.patch.is_some());
+        // The changed pixels on the reduced textures.
+        let region = canvas
+            .patch
+            .map(|[l, t, r, b]| [l / step, t / step, r.div_ceil(step), b.div_ceil(step)]);
+        // The canvas without these folders: brought up to date where it
+        // changed when there is a texture to patch, else made afresh.
+        let without = |hidden: &[usize], old: Option<&Arc<Texture>>| {
+            let mut doc = canvas.doc.clone();
             for &index in hidden {
                 if let Some(layer) = doc.layers.get_mut(index) {
                     layer.visible = false;
                 }
             }
-            let (rgba, size) = doc.composite_reduced(wanted.1, false, || Ok(()))?;
+            if let (Some(old), Some(region)) = (old, region) {
+                let [w, h] = old.size();
+                let rect = [
+                    region[0].min(w),
+                    region[1].min(h),
+                    region[2].min(w),
+                    region[3].min(h),
+                ];
+                if rect[0] >= rect[2] || rect[1] >= rect[3] {
+                    return Ok(old.clone());
+                }
+                let rgba = doc.composite_reduced_region(step, rect, false, || Ok(()))?;
+                if let Some(patched) = old.patched(rect, &rgba) {
+                    return Ok(Arc::new(patched));
+                }
+            }
+            let (rgba, size) = doc.composite_reduced(step, false, || Ok(()))?;
             let made = Texture::new(size, rgba).ok_or("The canvas could not be shown")?;
-            Ok(Arc::new(made))
+            Ok::<_, String>(Arc::new(made))
         };
         // Every part wears the layers outside the parts' folders; a part
         // with a folder wears its own folder too, and no other.
-        let all = folders(&links);
-        let base = without(&all)?;
+        let all = folders(&canvas.links);
+        let base = without(&all, before.as_ref().map(|p| &p.base))?;
+        let mut made = Vec::new();
         let mut parts = Vec::new();
         for &folder in &all {
             let others: Vec<usize> = all.iter().copied().filter(|f| *f != folder).collect();
-            let worn = without(&others)?;
-            for (material, _) in links.iter().filter(|(_, f)| *f == folder) {
+            let old = before
+                .as_ref()
+                .and_then(|p| p.folders.iter().find(|(f, _)| *f == folder))
+                .map(|(_, texture)| texture);
+            let worn = without(&others, old)?;
+            for (material, _) in canvas.links.iter().filter(|(_, f)| *f == folder) {
                 parts.push((*material, worn.clone()));
             }
+            made.push((folder, worn));
         }
-        texture = Some((wanted, Arc::new(Painted { base, parts })));
+        let painted = Painted {
+            base,
+            folders: made,
+            parts,
+            links_hash: canvas.links_hash,
+        };
+        texture = Some((wanted, Arc::new(painted)));
     }
     let look = Look {
         shading: key.shading,
@@ -280,8 +396,21 @@ fn draw(
             })
         }),
     };
-    let rgba = mesh_render::render(mesh, &key.camera, &look, key.size, key.samples, &|| Ok(()))?;
-    Ok(Drawn { key, rgba, texture })
+    let (rgba, hits) = mesh_render::render_hits(
+        mesh,
+        &key.camera,
+        &look,
+        key.size,
+        key.samples,
+        key.hits,
+        &|| Ok(()),
+    )?;
+    Ok(Drawn {
+        key,
+        rgba,
+        hits,
+        texture,
+    })
 }
 
 /// Cut a picture to what is not transparent; None when nothing is.
@@ -347,6 +476,19 @@ impl ModelView {
             self.stamp = self.stamp.wrapping_add(1);
             self.changed = Some(Instant::now());
         }
+        if full {
+            self.dirty_whole = true;
+        } else if let Some(bounds) = damage.bounds() {
+            self.dirty = Some(match self.dirty {
+                Some(was) => [
+                    was[0].min(bounds[0]),
+                    was[1].min(bounds[1]),
+                    was[2].max(bounds[2]),
+                    was[3].max(bounds[3]),
+                ],
+                None => bounds,
+            });
+        }
     }
     fn show(&mut self, name: String, mesh: Mesh) {
         *self = Self {
@@ -361,12 +503,204 @@ impl ModelView {
             stamp: self.stamp,
             ruler: self.ruler,
             wait: self.wait,
+            chooser: mesh.has_uv,
+            texture_pixels: self.texture_pixels,
+            side_before: self.side_before,
+            window_rect: self.window_rect,
+            // A stroke under way still ends as strokes do.
+            model_stroke: self.model_stroke,
+            pen_frame: self.pen_frame,
             model: Some(Model {
                 name,
                 mesh: Arc::new(mesh),
             }),
             ..Self::default()
         };
+    }
+    /// Dragging on the picture paints the model.
+    pub(crate) fn painting(&self) -> bool {
+        self.mode == Mode::Paint && self.paint && self.can_paint()
+    }
+    /// The surface under `pos` on screen, if the picture shows the model
+    /// there. Quick from the hit buffer when it matches the view.
+    pub(crate) fn surface(
+        &self,
+        pos: egui::Pos2,
+        canvas: [usize; 2],
+    ) -> Option<crate::model_paint::Surface> {
+        let mesh = &self.model.as_ref()?.mesh;
+        let rect = self.picture_rect?;
+        if !rect.contains(pos) || !mesh.has_uv {
+            return None;
+        }
+        let local = pos - rect.min;
+        let (hit, per_point) = match &self.hits {
+            Some(hits) if hits.camera == self.camera => {
+                let per_point = [
+                    hits.size[0] as f32 / rect.width().max(1.0),
+                    hits.size[1] as f32 / rect.height().max(1.0),
+                ];
+                let at = [local.x * per_point[0], local.y * per_point[1]];
+                let hit = mesh_render::hit_at(mesh, &self.camera, hits.size, &hits.ids, at)?;
+                (hit, per_point)
+            }
+            _ if mesh.triangles.len() <= SLOW_HITS => {
+                let size = [rect.width(), rect.height()].map(|v| v.max(1.0) as usize);
+                let hit = mesh_render::hit(mesh, &self.camera, size, [local.x, local.y])?;
+                (hit, [1.0, 1.0])
+            }
+            _ => return None,
+        };
+        Some(crate::model_paint::Surface::new(
+            &self.placement,
+            &hit,
+            per_point,
+            canvas,
+        ))
+    }
+    /// Where the tip at `pos` also lands across a seam: the surface under
+    /// it whose texture continues elsewhere on the canvas. Each triangle the
+    /// tip covers (from the hit buffer, on a ring around the pen) is followed
+    /// on its own plane to the pen; points far from `main` on the canvas are
+    /// another side of a seam, one dab each. `radius` is the tip's on screen.
+    fn across_seams(
+        &self,
+        pos: egui::Pos2,
+        main: &crate::model_paint::Surface,
+        radius: f32,
+        canvas: [usize; 2],
+    ) -> Vec<([f32; 2], f32)> {
+        let (Some(model), Some(rect), Some(hits)) = (&self.model, self.picture_rect, &self.hits)
+        else {
+            return Vec::new();
+        };
+        if hits.camera != self.camera || radius <= 0.0 {
+            return Vec::new();
+        }
+        let per_point = [
+            hits.size[0] as f32 / rect.width().max(1.0),
+            hits.size[1] as f32 / rect.height().max(1.0),
+        ];
+        let local = pos - rect.min;
+        let at = [local.x * per_point[0], local.y * per_point[1]];
+        let reach = (radius * per_point[0]).clamp(1.0, 256.0);
+        let mut triangles = Vec::new();
+        for ring in [reach, reach * 0.5] {
+            for index in 0..12 {
+                let (sin, cos) = (index as f32 * std::f32::consts::TAU / 12.0).sin_cos();
+                let [x, y] = [at[0] + cos * ring, at[1] + sin * ring];
+                if x < 0.0 || y < 0.0 || x >= hits.size[0] as f32 || y >= hits.size[1] as f32 {
+                    continue;
+                }
+                let found = hits.ids[y as usize * hits.size[0] + x as usize];
+                if found != mesh_render::NO_HIT
+                    && found != main.triangle
+                    && !triangles.contains(&found)
+                {
+                    triangles.push(found);
+                }
+            }
+        }
+        // Points closer than this on the canvas are the same side of a seam.
+        let apart = (2.0 * radius * main.stretches()[0]).max(6.0);
+        let mut found: Vec<([f32; 2], f32)> = Vec::new();
+        for triangle in triangles {
+            let Some(hit) = mesh_render::hit_on(&model.mesh, &self.camera, hits.size, triangle, at)
+            else {
+                continue;
+            };
+            let other = crate::model_paint::Surface::new(&self.placement, &hit, per_point, canvas);
+            if !other.paintable() {
+                continue;
+            }
+            let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) <= apart;
+            if near(other.at, main.at) || found.iter().any(|(at, _)| near(*at, other.at)) {
+                continue;
+            }
+            let spread = if self.texture_pixels {
+                1.0
+            } else {
+                other.spread()
+            };
+            found.push((other.at, spread));
+        }
+        found
+    }
+    /// The points a pen packet paints on the model: from the last packet to
+    /// this one in steps of at most `PEN_STEP` on screen, each where the
+    /// surface under it lands on the canvas. `tip` is the brush's size, to
+    /// find where it reaches across a seam.
+    pub(crate) fn pen_points(
+        &mut self,
+        sample: crate::stroke::Sample,
+        start: bool,
+        end: bool,
+        canvas: [usize; 2],
+        tip: f32,
+    ) -> Vec<crate::model_paint::ModelPoint> {
+        let from = if start { None } else { self.pen };
+        self.pen = Some(sample);
+        let (samples, step) = match from {
+            None => (vec![sample], 0.0),
+            Some(from) => {
+                let length = (sample.x - from.x).hypot(sample.y - from.y);
+                let count = (length / crate::model_paint::PEN_STEP)
+                    .ceil()
+                    .clamp(1.0, 256.0);
+                let along = (1..=count as usize)
+                    .map(|i| {
+                        let t = i as f32 / count;
+                        crate::stroke::Sample {
+                            x: from.x + (sample.x - from.x) * t,
+                            y: from.y + (sample.y - from.y) * t,
+                            pressure: from.pressure + (sample.pressure - from.pressure) * t,
+                            time: from
+                                .time
+                                .zip(sample.time)
+                                .map(|(a, b)| a + (b - a) * f64::from(t)),
+                            ..sample
+                        }
+                    })
+                    .collect();
+                (along, length / count)
+            }
+        };
+        let last = samples.len() - 1;
+        samples
+            .into_iter()
+            .enumerate()
+            .map(|(index, pen)| {
+                let surface = self
+                    .surface(egui::pos2(pen.x, pen.y), canvas)
+                    .filter(|s| s.paintable());
+                let [stretch, _] = surface.map_or([0.0; 2], |s| s.stretches());
+                // The tip's reach on screen: in texture pixels it is the
+                // brush's size on the canvas, seen through the surface.
+                let radius = match surface {
+                    Some(s) if self.texture_pixels => tip / 2.0 / s.spread(),
+                    _ => tip / 2.0,
+                };
+                let others = surface.map_or_else(Vec::new, |s| {
+                    self.across_seams(egui::pos2(pen.x, pen.y), &s, radius, canvas)
+                });
+                crate::model_paint::ModelPoint {
+                    others,
+                    at: surface.map(|s| s.at),
+                    material: surface.map(|s| s.material),
+                    start: start && index == 0,
+                    end: end && index == last,
+                    pen,
+                    // In texture pixels: the brush's own size on the canvas.
+                    spread: match surface {
+                        Some(_) if self.texture_pixels => 1.0,
+                        Some(s) => s.spread(),
+                        None => 0.0,
+                    },
+                    stretch,
+                    step,
+                }
+            })
+            .collect()
     }
     fn sharp(&self, canvas: [usize; 2]) -> bool {
         self.sharp.unwrap_or(canvas[0].max(canvas[1]) <= 256)
@@ -379,7 +713,7 @@ impl ModelView {
     /// so they take about the memory one would.
     fn fine(&self) -> usize {
         let textures = folders(&self.links).len() + 1;
-        ((FINE as f32 / (textures as f32).sqrt()) as usize).max(QUICK)
+        ((FINE as f32 / (textures as f32).sqrt()) as usize).max(LEAST)
     }
     fn focus(&self) -> Option<u16> {
         self.focus.filter(|_| !self.no_highlight)
@@ -387,13 +721,11 @@ impl ModelView {
     fn key(&self, canvas: [usize; 2], size: [usize; 2], moving: bool) -> ViewKey {
         let busy = self.changed.is_some_and(|at| at.elapsed() < SETTLE);
         let paint = self.paint.then(|| {
-            let side = if busy { QUICK } else { self.fine() };
-            let wanted = (self.texture_stamp(), step(canvas, side));
+            let wanted = (self.texture_stamp(), step(canvas, self.fine()));
+            // While painting, an update at most every `INTERVAL`.
             let recent = self.textured.is_some_and(|at| at.elapsed() < INTERVAL);
             let shown = match &self.texture {
-                Some((shown, _)) if recent || (shown.0 == wanted.0 && shown.1 <= wanted.1) => {
-                    *shown
-                }
+                Some((shown, _)) if recent && shown.1 == wanted.1 => *shown,
                 _ => wanted,
             };
             (shown, None)
@@ -409,12 +741,16 @@ impl ModelView {
             placement: self.placement,
             size,
             samples: if moving || (busy && self.paint) { 1 } else { 2 },
+            hits: self.painting(),
         }
     }
 }
 
 /// Width of the controls beside the picture.
-const PANEL: f32 = 340.0;
+const PANEL: f32 = 320.0;
+/// Side of the navigation pucks over the picture, and the gap around them.
+const PUCK: f32 = 28.0;
+const PUCK_GAP: f32 = 6.0;
 
 /// What the window asked for, done once it is closed over.
 #[derive(Default)]
@@ -426,8 +762,8 @@ struct Asked {
     ruler: Option<bool>,
     /// Paint this part, or the whole model.
     part: Option<Option<u16>>,
-    /// Points painted on the model this frame.
-    paint: Vec<crate::model_paint::ModelPoint>,
+    /// The canvas and the model side by side, or back as they were.
+    side_by_side: bool,
 }
 
 /// A model with parts that can each have a folder.
@@ -435,42 +771,90 @@ fn has_parts(mesh: &Mesh) -> bool {
     mesh.has_uv && mesh.materials.len() > 1
 }
 
-fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(6.0);
-    ui.label(egui::RichText::new(text).strong());
+/// What the model wears in the picture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wear {
+    /// Its own colors and textures.
+    Own,
+    /// The canvas, as its texture.
+    Canvas,
+    /// Plain gray, for light and form.
+    Clay,
 }
 
-fn controls_ui(
-    view: &mut ModelView,
-    ui: &mut egui::Ui,
-    mesh: &Mesh,
-    canvas: [usize; 2],
-    asked: &mut Asked,
-) {
-    heading(ui, "View");
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Dragging");
-        for (drag, label, hint) in [
-            (Drag::Turn, "turns it", "Dragging on the picture turns the model around"),
-            (Drag::Move, "moves it", "Dragging on the picture slides the model; the middle button always does"),
-            (Drag::Light, "moves the light", "Dragging on the picture moves where the light comes from; the right button always does"),
-        ] {
-            ui.selectable_value(&mut view.drag, drag, label).on_hover_text(hint);
+impl ModelView {
+    fn wear(&self) -> Wear {
+        if self.paint {
+            Wear::Canvas
+        } else if self.look.clay {
+            Wear::Clay
+        } else {
+            Wear::Own
         }
-        let can_paint = view.paint && mesh.has_uv;
+    }
+    fn set_wear(&mut self, wear: Wear) {
+        self.paint = wear == Wear::Canvas;
+        self.look.clay = wear == Wear::Clay;
+        // Painting needs the canvas on the model.
+        if wear != Wear::Canvas && self.mode == Mode::Paint {
+            self.mode = Mode::Look;
+        }
+    }
+    /// Look at the model, or paint it: painting puts the canvas on it.
+    pub(crate) fn set_mode(&mut self, mode: Mode) {
+        self.chooser = false;
+        if mode == Mode::Paint {
+            if !self.model.as_ref().is_some_and(|m| m.mesh.has_uv) {
+                return;
+            }
+            self.paint = true;
+            self.look.clay = false;
+        }
+        self.mode = mode;
+    }
+    /// Screenshots: ask again what the model is for.
+    pub(crate) fn reopen_chooser(&mut self) {
+        self.chooser = self.can_paint();
+        self.mode = Mode::Look;
+    }
+    pub(crate) fn mode(&self) -> Mode {
+        self.mode
+    }
+    /// A model with a texture layout is shown, so it can be painted.
+    pub(crate) fn can_paint(&self) -> bool {
+        self.model.as_ref().is_some_and(|m| m.mesh.has_uv)
+    }
+}
+
+/// The bar over the picture: Look or Paint, where to see it from, and what
+/// it wears.
+fn toolbar_ui(view: &mut ModelView, ui: &mut egui::Ui, mesh: &Mesh) {
+    ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(can_paint, egui::Button::selectable(view.drag == Drag::Paint, "paints it"))
-            .on_hover_text("Dragging on the model paints the canvas there, with the brush in hand")
-            .on_disabled_hover_text("Turn on Canvas on the model first")
+            .add(egui::Button::selectable(view.mode == Mode::Look, "Look"))
+            .on_hover_text(
+                "Dragging turns the model: to draw from it, light it and place it. \
+                 Switches with P.",
+            )
             .clicked()
         {
-            view.drag = Drag::Paint;
+            view.set_mode(Mode::Look);
         }
-        if !can_paint && view.drag == Drag::Paint {
-            view.drag = Drag::Turn;
+        if ui
+            .add_enabled(
+                mesh.has_uv,
+                egui::Button::selectable(view.mode == Mode::Paint, "Paint"),
+            )
+            .on_hover_text(
+                "Paint on the model with the brush in hand: the canvas is its texture. \
+                 Space or the right button turns it. Switches with P.",
+            )
+            .on_disabled_hover_text("This model has no texture layout, so it cannot be painted")
+            .clicked()
+        {
+            view.set_mode(Mode::Paint);
         }
-    });
-    ui.horizontal_wrapped(|ui| {
+        ui.separator();
         let quarter = std::f32::consts::FRAC_PI_2;
         for (label, yaw, pitch) in [
             ("Front", 0.0, 0.0),
@@ -478,7 +862,7 @@ fn controls_ui(
             ("Top", 0.0, 1.55),
         ] {
             if ui
-                .button(label)
+                .small_button(label)
                 .on_hover_text(format!("See the model from the {}", label.to_lowercase()))
                 .clicked()
             {
@@ -487,7 +871,7 @@ fn controls_ui(
             }
         }
         if ui
-            .button("Reset")
+            .small_button("Reset")
             .on_hover_text("The view as it was at first")
             .clicked()
         {
@@ -496,114 +880,199 @@ fn controls_ui(
                 ..Camera::default()
             };
         }
-    });
-    // A slider for pens, which have no wheel.
-    let mut near = 3.6 / view.camera.distance;
-    let zoom = egui::Slider::new(&mut near, 0.1..=20.0).logarithmic(true);
-    if ui.add(zoom.show_value(false).text("Zoom")).changed() {
-        view.camera.distance = (3.6 / near).clamp(0.05, 40.0);
-    }
-    egui::CollapsingHeader::new("Perspective and shading").show(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("model shading")
-                .selected_text(view.look.shading.name())
-                .show_ui(ui, |ui| {
-                    for shading in Shading::ALL {
-                        ui.selectable_value(&mut view.look.shading, shading, shading.name());
-                    }
-                });
-            ui.checkbox(&mut view.look.clay, "Plain gray")
-                .on_hover_text("Without the model's own colors and textures");
-        });
-        ui.checkbox(&mut view.camera.flat, "No perspective");
-        if !view.camera.flat {
-            let mut degrees = view.camera.field.to_degrees();
-            let field = egui::Slider::new(&mut degrees, 10.0..=100.0)
-                .integer()
-                .suffix("°");
+        ui.separator();
+        for (wear, label, hint) in [
+            (Wear::Own, "Own", "The model's own colors and textures"),
+            (
+                Wear::Canvas,
+                "Canvas",
+                "The canvas as the model's texture, updated while you paint",
+            ),
+            (Wear::Clay, "Clay", "Plain gray, to see light and form"),
+        ] {
+            let enabled = wear != Wear::Canvas || mesh.has_uv;
             if ui
-                .add(field.text("Field of view"))
-                .on_hover_text("Wide exaggerates perspective, narrow flattens it")
-                .changed()
+                .add_enabled(
+                    enabled,
+                    egui::Button::selectable(view.wear() == wear, label),
+                )
+                .on_hover_text(hint)
+                .on_disabled_hover_text("This model has no texture layout for the canvas")
+                .clicked()
             {
-                // The model keeps its size while the perspective changes.
-                let field = degrees.to_radians();
-                let ratio = (view.camera.field / 2.0).tan() / (field / 2.0).tan();
-                view.camera.distance = (view.camera.distance * ratio).clamp(0.05, 40.0);
-                view.camera.field = field;
+                view.set_wear(wear);
             }
         }
     });
+}
 
-    heading(ui, "Texture");
-    if !mesh.has_uv {
-        ui.weak("This model has no texture coordinates, so the canvas cannot go on it.");
-    }
-    ui.add_enabled_ui(mesh.has_uv, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut view.paint, "Canvas on the model")
-                .on_hover_text("The canvas as the model's texture, updated while you paint");
-            if view.paint {
-                let mut sharp = view.sharp(canvas);
-                if ui.checkbox(&mut sharp, "Sharp pixels").changed() {
-                    view.sharp = Some(sharp);
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut view.show_layout, "Layout on the canvas")
-                .on_hover_text(
-                    "The model's UV layout as lines over the canvas; never part of the artwork",
-                );
-        });
-        if view.show_layout {
-            ui.horizontal_wrapped(|ui| {
-                ui.add_space(ui.spacing().icon_width + ui.spacing().icon_spacing);
-                ui.label("Lines");
-                let current = view.layout_color.unwrap_or(LAYOUT_COLOR);
-                for (name, [r, g, b]) in LAYOUT_COLORS {
-                    let color = egui::Color32::from_rgba_unmultiplied(r, g, b, current.a());
-                    let chosen = current == color;
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
-                    ui.painter().rect_filled(
-                        rect.shrink(2.0),
-                        3.0,
-                        egui::Color32::from_rgb(r, g, b),
-                    );
-                    let outline = if chosen {
-                        ui.visuals().selection.stroke
-                    } else {
-                        ui.visuals().widgets.inactive.bg_stroke
-                    };
-                    ui.painter().rect_stroke(
-                        rect.shrink(1.0),
-                        4.0,
-                        outline,
-                        egui::StrokeKind::Inside,
-                    );
-                    if response.on_hover_text(format!("{name} lines")).clicked() {
-                        view.layout_color = Some(color);
-                    }
-                }
-                let mut color = current;
-                if ui
-                    .color_edit_button_srgba(&mut color)
-                    .on_hover_text("Any color and how strong the lines are")
-                    .changed()
-                {
-                    view.layout_color = Some(color);
-                }
-            });
-        }
-        ui.label("Layout placement");
-        crate::model_paint::placement_ui(ui, &mut view.placement, &mut view.arranging, canvas);
+/// A folding section of the panel. `open` opens or closes it this frame.
+fn section(
+    ui: &mut egui::Ui,
+    title: &str,
+    first_open: bool,
+    open: Option<bool>,
+    add: impl FnOnce(&mut egui::Ui),
+) {
+    egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+        .id_salt(("model section", title))
+        .default_open(first_open)
+        .open(open)
+        .show(ui, add);
+}
+
+/// The panel beside or under the picture, in four folding sections. The
+/// one the mode needs opens when the mode changes; each keeps how it was
+/// left otherwise.
+fn controls_ui(
+    view: &mut ModelView,
+    ui: &mut egui::Ui,
+    mesh: &Mesh,
+    canvas: [usize; 2],
+    asked: &mut Asked,
+) {
+    let painting = view.mode == Mode::Paint;
+    let changed = view.shown_mode.is_some_and(|m| m != view.mode);
+    view.shown_mode = Some(view.mode);
+    let when = |open: bool| changed.then_some(open);
+    section(ui, "Texture", painting, when(painting), |ui| {
+        texture_ui(view, ui, mesh, canvas);
     });
     if has_parts(mesh) {
-        parts_ui(view, ui, mesh, asked);
+        let title = format!("Parts ({})", mesh.materials.len());
+        section(ui, &title, true, None, |ui| parts_ui(view, ui, mesh, asked));
     }
+    section(ui, "Light & camera", false, None, |ui| camera_ui(view, ui));
+    section(ui, "Use in drawing", !painting, when(!painting), |ui| {
+        drawing_ui(view, ui, asked);
+    });
+}
 
-    heading(ui, "Draw from it");
+fn texture_ui(view: &mut ModelView, ui: &mut egui::Ui, mesh: &Mesh, canvas: [usize; 2]) {
+    if !mesh.has_uv {
+        ui.weak("This model has no texture coordinates, so the canvas cannot go on it.");
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Brush size");
+        if ui
+            .add(egui::Button::selectable(!view.texture_pixels, "On screen"))
+            .on_hover_text(
+                "The brush is as wide on the model as it looks on screen, wherever it paints",
+            )
+            .clicked()
+        {
+            view.texture_pixels = false;
+        }
+        if ui
+            .add(egui::Button::selectable(
+                view.texture_pixels,
+                "In texture pixels",
+            ))
+            .on_hover_text(
+                "The brush's size in canvas pixels, as on the canvas: for exact work on \
+                 small textures",
+            )
+            .clicked()
+        {
+            view.texture_pixels = true;
+        }
+    });
+    if view.paint {
+        let mut sharp = view.sharp(canvas);
+        if ui
+            .checkbox(&mut sharp, "Sharp pixels")
+            .on_hover_text("The texture's pixels stay square on the model, for pixel art")
+            .changed()
+        {
+            view.sharp = Some(sharp);
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut view.show_layout, "Layout on the canvas")
+            .on_hover_text(
+                "The model's UV layout as lines over the canvas; never part of the artwork",
+            );
+        if view.show_layout {
+            layout_colors_ui(view, ui);
+        }
+    });
+    egui::CollapsingHeader::new("Layout placement")
+        .id_salt("model layout placement")
+        .default_open(view.arranging || !view.placement.is_identity())
+        .show(ui, |ui| {
+            crate::model_paint::placement_ui(ui, &mut view.placement, &mut view.arranging, canvas);
+        });
+}
+
+fn layout_colors_ui(view: &mut ModelView, ui: &mut egui::Ui) {
+    let current = view.layout_color.unwrap_or(LAYOUT_COLOR);
+    for (name, [r, g, b]) in LAYOUT_COLORS {
+        let color = egui::Color32::from_rgba_unmultiplied(r, g, b, current.a());
+        let chosen = current == color;
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+        ui.painter()
+            .rect_filled(rect.shrink(2.0), 3.0, egui::Color32::from_rgb(r, g, b));
+        let outline = if chosen {
+            ui.visuals().selection.stroke
+        } else {
+            ui.visuals().widgets.inactive.bg_stroke
+        };
+        ui.painter()
+            .rect_stroke(rect.shrink(1.0), 4.0, outline, egui::StrokeKind::Inside);
+        if response.on_hover_text(format!("{name} lines")).clicked() {
+            view.layout_color = Some(color);
+        }
+    }
+    let mut color = current;
+    if ui
+        .color_edit_button_srgba(&mut color)
+        .on_hover_text("Any color and how strong the lines are")
+        .changed()
+    {
+        view.layout_color = Some(color);
+    }
+}
+
+fn camera_ui(view: &mut ModelView, ui: &mut egui::Ui) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Shading");
+        egui::ComboBox::from_id_salt("model shading")
+            .selected_text(view.look.shading.name())
+            .show_ui(ui, |ui| {
+                for shading in Shading::ALL {
+                    ui.selectable_value(&mut view.look.shading, shading, shading.name());
+                }
+            });
+    });
+    ui.checkbox(&mut view.camera.flat, "No perspective");
+    if !view.camera.flat {
+        let mut degrees = view.camera.field.to_degrees();
+        let field = egui::Slider::new(&mut degrees, 10.0..=100.0)
+            .integer()
+            .suffix("°");
+        if ui
+            .add(field.text("Field of view"))
+            .on_hover_text("Wide exaggerates perspective, narrow flattens it")
+            .changed()
+        {
+            // The model keeps its size while the perspective changes.
+            let field = degrees.to_radians();
+            let ratio = (view.camera.field / 2.0).tan() / (field / 2.0).tan();
+            view.camera.distance = (view.camera.distance * ratio).clamp(0.05, 40.0);
+            view.camera.field = field;
+        }
+    }
+    ui.label(
+        egui::RichText::new(
+            "Move the light with the sparkle at the picture's edge, or the right button in Look.",
+        )
+        .small()
+        .weak(),
+    );
+}
+
+fn drawing_ui(view: &mut ModelView, ui: &mut egui::Ui, asked: &mut Asked) {
     ui.horizontal_wrapped(|ui| {
         asked.place = ui
             .add_enabled(view.place.is_none(), egui::Button::new("Place as layer"))
@@ -611,69 +1080,131 @@ fn controls_ui(
             .clicked();
         if view.shading_guides {
             asked.guide = ui
-                .add_enabled(view.place.is_none(), egui::Button::new("Place shading guide"))
+                .add_enabled(
+                    view.place.is_none(),
+                    egui::Button::new("Place shading guide"),
+                )
                 .on_hover_text(
-                    "A layer of the shadows this light casts on the model, as see-through                      dark over the lit parts, to paint light and shadow from",
+                    "A layer of the shadows this light casts on the model, as see-through \
+                     dark over the lit parts, to paint light and shadow from",
                 )
                 .clicked();
         }
-        let mut follow = view.follow_ruler;
-        if ui
-            .add_enabled(
-                !view.camera.flat,
-                egui::Checkbox::new(&mut follow, "Draw in its perspective"),
-            )
-            .on_hover_text(
-                "A perspective ruler that matches this view while it is on, so lines \
-                 you draw around the model (a floor, a room, a building) share its \
-                 vanishing points. Turn it off to remove the ruler.",
-            )
-            .on_disabled_hover_text("Needs perspective: turn off No perspective")
-            .changed()
-        {
-            asked.ruler = Some(follow);
-        }
     });
+    let mut follow = view.follow_ruler;
+    if ui
+        .add_enabled(
+            !view.camera.flat,
+            egui::Checkbox::new(&mut follow, "Draw in its perspective"),
+        )
+        .on_hover_text(
+            "A perspective ruler that matches this view while it is on, so lines \
+             you draw around the model (a floor, a room, a building) share its \
+             vanishing points. Turn it off to remove the ruler.",
+        )
+        .on_disabled_hover_text("Needs perspective: turn off No perspective")
+        .changed()
+    {
+        asked.ruler = Some(follow);
+    }
+}
+
+/// One row of the parts list: a chip of the part's color, its name, and
+/// whether it has a folder yet.
+fn part_row(
+    ui: &mut egui::Ui,
+    selected: bool,
+    chip: Option<[u8; 3]>,
+    name: &str,
+    folder: Option<bool>,
+) -> egui::Response {
+    let height = 24.0;
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::click(),
+    );
+    let visuals = ui.style().interact_selectable(&response, selected);
+    let painter = ui.painter().with_clip_rect(rect);
+    if selected {
+        painter.rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
+    } else if response.hovered() {
+        painter.rect_filled(rect, 4.0, visuals.weak_bg_fill);
+    }
+    let ink = if selected {
+        ui.visuals().selection.stroke.color
+    } else {
+        visuals.text_color()
+    };
+    let mut x = rect.left() + 8.0;
+    if let Some([r, g, b]) = chip {
+        let square =
+            egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 6.0), egui::vec2(12.0, 12.0));
+        painter.rect_filled(square, 3.0, egui::Color32::from_rgb(r, g, b));
+        painter.rect_stroke(
+            square,
+            3.0,
+            egui::Stroke::new(1.0_f32, ink.gamma_multiply(0.5)),
+            egui::StrokeKind::Inside,
+        );
+        x += 20.0;
+    }
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    painter.text(
+        egui::pos2(x, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        name,
+        font,
+        ink,
+    );
+    if let Some(has) = folder {
+        let icon = if has {
+            crate::icons::Icon::Folder
+        } else {
+            crate::icons::Icon::Plus
+        };
+        let at = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 14.0, rect.center().y),
+            egui::vec2(14.0, 14.0),
+        );
+        crate::icons::paint(&painter, at, icon, ink.gamma_multiply(0.8));
+    }
+    response
 }
 
 /// Which part is being painted: the whole model, or one part alone in a
 /// folder of its name.
 fn parts_ui(view: &mut ModelView, ui: &mut egui::Ui, mesh: &Mesh, asked: &mut Asked) {
-    heading(ui, "Painting");
-    // Full-width rows, names at the left.
-    let list = egui::Layout::top_down_justified(egui::Align::Min);
-    ui.with_layout(list, |ui| {
-        if ui
-            .selectable_label(view.focus.is_none(), "Whole model")
-            .on_hover_text("Layers outside the parts' folders paint every part")
-            .clicked()
+    if part_row(ui, view.focus.is_none(), None, "Whole model", None)
+        .on_hover_text("Layers outside the parts' folders paint every part")
+        .clicked()
+    {
+        asked.part = Some(None);
+    }
+    for material in 0..mesh.materials.len() as u16 {
+        let name = part_name(mesh, material);
+        let linked = view.links.iter().any(|(m, _)| *m == material);
+        let hint = if linked {
+            format!("Selects the \"{name}\" folder in Layers: what is in it paints only this part")
+        } else {
+            format!(
+                "Makes a folder named \"{name}\" in Layers and selects it: what is in it \
+                 paints only this part"
+            )
+        };
+        let chip = mesh.materials[material as usize].color;
+        if part_row(
+            ui,
+            view.focus == Some(material),
+            Some(chip),
+            &name,
+            Some(linked),
+        )
+        .on_hover_text(hint)
+        .clicked()
         {
-            asked.part = Some(None);
+            asked.part = Some(Some(material));
         }
-        for material in 0..mesh.materials.len() as u16 {
-            let name = part_name(mesh, material);
-            let linked = view.links.iter().any(|(m, _)| *m == material);
-            let hint = if linked {
-                format!("Selects the \"{name}\" folder in Layers: what is in it paints only this part")
-            } else {
-                format!(
-                    "Makes a folder named \"{name}\" in Layers and selects it: what is in it paints only this part"
-                )
-            };
-            let text = if linked {
-                egui::RichText::new(name)
-            } else {
-                egui::RichText::new(format!("{name}  (no folder yet)"))
-            };
-            if ui
-                .selectable_label(view.focus == Some(material), text)
-                .on_hover_text(hint)
-                .clicked()
-            {
-                asked.part = Some(Some(material));
-            }
-        }
-    });
+    }
     let mut dim = !view.no_highlight;
     if ui
         .checkbox(&mut dim, "Dim the other parts")
@@ -684,11 +1215,124 @@ fn parts_ui(view: &mut ModelView, ui: &mut egui::Ui, mesh: &Mesh, asked: &mut As
     }
     ui.label(
         egui::RichText::new(
-            "Or click a part on the model. Each part paints from a folder of its name.",
+            "Or click a part on the model in Look. Each part paints from a folder of its name.",
         )
         .small()
         .weak(),
     );
+}
+
+/// The pucks at the picture's edge: turn, move, zoom and light by dragging
+/// them, so a pen alone needs no other button. Gives whether the view moved.
+fn pucks_ui(view: &mut ModelView, ui: &mut egui::Ui, rect: egui::Rect) -> bool {
+    use crate::icons::Icon;
+    let mut moved = false;
+    let x = rect.right() - PUCK - PUCK_GAP;
+    let mut y = rect.top() + PUCK_GAP;
+    let turn = std::f32::consts::PI / rect.size().min_elem().max(1.0);
+    let size = [rect.width(), rect.height()].map(|v| v.max(1.0) as usize);
+    for (index, (icon, hint)) in [
+        (Icon::RotateRight, "Drag to turn the model"),
+        (Icon::Move, "Drag to move the model"),
+        (Icon::ZoomIn, "Closer; or drag up and down"),
+        (Icon::ZoomOut, "Farther; or drag up and down"),
+        (Icon::Effects, "Drag to move the light"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(PUCK, PUCK));
+        y += PUCK + 4.0;
+        if !rect.contains_rect(at) || rect.width() < PUCK * 4.0 {
+            break;
+        }
+        view.controls.push(at);
+        let response = ui
+            .interact(
+                at,
+                ui.id().with(("model puck", index)),
+                egui::Sense::click_and_drag(),
+            )
+            .on_hover_text(hint);
+        let visuals = ui.style().interact(&response);
+        let fill = if response.hovered() || response.dragged() {
+            visuals.bg_fill
+        } else {
+            ui.visuals().window_fill.gamma_multiply(0.85)
+        };
+        ui.painter().rect_filled(at, 6.0, fill);
+        ui.painter().rect_stroke(
+            at,
+            6.0,
+            ui.visuals().widgets.noninteractive.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+        crate::icons::paint(ui.painter(), at.shrink(7.0), icon, visuals.fg_stroke.color);
+        let by = response.drag_delta();
+        match index {
+            0 if by != egui::Vec2::ZERO => {
+                view.camera.orbit([by.x * turn, by.y * turn]);
+                moved = true;
+            }
+            1 if by != egui::Vec2::ZERO => {
+                view.camera.pan([by.x, by.y], size);
+                moved = true;
+            }
+            2 | 3 => {
+                if response.clicked() {
+                    view.camera.zoom(if index == 2 { 1.25 } else { 0.8 });
+                }
+                if by.y != 0.0 {
+                    view.camera.zoom((-by.y * 0.01).exp());
+                    moved = true;
+                }
+            }
+            4 if by != egui::Vec2::ZERO => {
+                let [yaw, pitch] = &mut view.look.light;
+                *yaw = (*yaw + by.x * turn).rem_euclid(std::f32::consts::TAU);
+                *pitch = (*pitch - by.y * turn).clamp(-1.55, 1.55);
+            }
+            _ => {}
+        }
+    }
+    moved
+}
+
+/// Asked once when a model with a texture layout opens: what it is for.
+fn chooser_ui(view: &mut ModelView, ui: &mut egui::Ui, rect: egui::Rect) {
+    let size = egui::vec2((rect.width() - 24.0).min(320.0), 84.0);
+    if size.x < 160.0 || rect.height() < size.y + 24.0 {
+        return;
+    }
+    let at = egui::Rect::from_center_size(rect.center(), size);
+    view.controls.push(at);
+    // A child of its own, so the panel beside keeps its place.
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
+    {
+        let ui = &mut child;
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.set_width(size.x - 16.0);
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new("What is this model for?").strong());
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Draw from it")
+                        .on_hover_text("Turn it, light it, place it as a layer")
+                        .clicked()
+                    {
+                        view.set_mode(Mode::Look);
+                    }
+                    if ui
+                        .button("Paint its texture")
+                        .on_hover_text("The canvas becomes its texture; paint on it")
+                        .clicked()
+                    {
+                        view.set_mode(Mode::Paint);
+                    }
+                });
+            });
+        });
+    }
 }
 
 /// The model, in the canvas's shape within `area`: exactly what Place as
@@ -709,6 +1353,8 @@ fn picture_ui(
     ui.painter()
         .rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
     view.picture_rect = Some(rect);
+    view.picture_layer = Some(ui.layer_id());
+    view.controls.clear();
     let pixels = rect.size() * ui.ctx().pixels_per_point();
     let scale = (MAX_PICTURE / pixels.max_elem()).min(1.0);
     let size = [pixels.x, pixels.y].map(|v| ((v * scale).round() as usize).max(1));
@@ -717,66 +1363,48 @@ fn picture_ui(
         ui.painter()
             .image(texture.id(), rect, all, egui::Color32::WHITE);
     }
-    // Painting on the model: each pen position becomes the texture point
-    // under it, on the canvas.
-    let painting = view.drag == Drag::Paint && view.paint && mesh.has_uv;
-    let primary = |r: &egui::Response| r.dragged_by(egui::PointerButton::Primary);
-    if painting
-        && (response.drag_started_by(egui::PointerButton::Primary)
-            || primary(&response)
-            || response.drag_stopped_by(egui::PointerButton::Primary)
-            || response.clicked())
-    {
-        let pointer = response
-            .interact_pointer_pos()
-            .or_else(|| ui.input(|i| i.pointer.latest_pos()));
-        let size = [
-            rect.width().max(1.0) as usize,
-            rect.height().max(1.0) as usize,
-        ];
-        let hit = pointer.and_then(|p| {
-            let at = p - rect.min;
-            mesh_render::hit(mesh, &view.camera, size, [at.x, at.y])
-        });
-        let tap = response.clicked();
-        asked.paint.push(crate::model_paint::ModelPoint {
-            at: hit.map(|h| crate::model_paint::canvas_point(&view.placement, h.uv, canvas)),
-            material: hit.map(|h| h.material),
-            start: response.drag_started_by(egui::PointerButton::Primary) || tap,
-            end: response.drag_stopped_by(egui::PointerButton::Primary) || tap,
-        });
-    }
+    // Painting on the model takes the pen's packets (`Dudel::model_pen`);
+    // here only the view moves. In Look the pen turns the model, the middle
+    // button moves it and the right one moves the light. In Paint, Space or
+    // Alt with the pen, or the right button, turns it.
+    let painting = view.painting();
+    let (space, alt) = ui.input(|i| (i.key_down(egui::Key::Space), i.modifiers.alt));
+    let space = space && !ui.ctx().wants_keyboard_input();
+    let free = view.pen.is_none() && !view.model_stroke;
     let by = response.drag_delta();
+    let mut moved = false;
     if by != egui::Vec2::ZERO {
         let drag = if response.dragged_by(egui::PointerButton::Middle) {
-            Drag::Move
+            Some(Drag::Move)
         } else if response.dragged_by(egui::PointerButton::Secondary) {
-            Drag::Light
+            Some(if painting { Drag::Turn } else { Drag::Light })
+        } else if !painting || ((space || alt) && free) {
+            Some(Drag::Turn)
         } else {
-            view.drag
+            None
         };
+        moved = drag.is_some();
         // Across the picture is half a turn.
         let turn = std::f32::consts::PI / rect.size().min_elem().max(1.0);
         match drag {
-            Drag::Turn => view.camera.orbit([by.x * turn, by.y * turn]),
-            Drag::Move => view.camera.pan(
+            Some(Drag::Turn) => view.camera.orbit([by.x * turn, by.y * turn]),
+            Some(Drag::Move) => view.camera.pan(
                 [by.x, by.y],
                 [
                     rect.width().max(1.0) as usize,
                     rect.height().max(1.0) as usize,
                 ],
             ),
-            Drag::Light => {
+            Some(Drag::Light) => {
                 let [yaw, pitch] = &mut view.look.light;
                 *yaw = (*yaw + by.x * turn).rem_euclid(std::f32::consts::TAU);
                 *pitch = (*pitch - by.y * turn).clamp(-1.55, 1.55);
             }
-            Drag::Paint => {}
+            None => {}
         }
     }
-    let parts = has_parts(mesh);
     // A click picks the part under it to paint.
-    if parts
+    if has_parts(mesh)
         && !painting
         && response.clicked()
         && let Some(at) = response.interact_pointer_pos()
@@ -797,21 +1425,11 @@ fn picture_ui(
             view.camera.zoom(factor);
         }
     }
-    let hint = if painting {
-        "Paint on the model with the brush in hand\nMiddle button: move · right button: light · scroll or pinch: zoom"
-    } else if parts {
-        "Click a part to paint it\nMiddle button: move · right button: light · scroll or pinch: zoom"
-    } else {
-        "Middle button: move · right button: light · scroll or pinch: zoom"
-    };
-    ui.painter().text(
-        rect.left_bottom() + egui::vec2(6.0, -6.0),
-        egui::Align2::LEFT_BOTTOM,
-        hint,
-        egui::FontId::proportional(11.0),
-        ui.visuals().weak_text_color(),
-    );
-    (size, response.dragged())
+    moved |= pucks_ui(view, ui, rect);
+    if view.chooser {
+        chooser_ui(view, ui, rect);
+    }
+    (size, moved)
 }
 
 impl Dudel {
@@ -867,6 +1485,11 @@ impl Dudel {
                         view.textured = Some(Instant::now());
                     }
                     view.texture = drawn.texture;
+                    view.hits = drawn.key.hits.then_some(HitBuffer {
+                        camera: drawn.key.camera,
+                        size: drawn.key.size,
+                        ids: drawn.hits,
+                    });
                 }
                 Err(error) => view.error = Some(error),
             }
@@ -998,10 +1621,36 @@ impl Dudel {
         if view.draw.is_none() && view.error.is_none() && shown != Some(key) {
             let mesh = model.mesh.clone();
             let texture = view.texture.clone();
-            let fresh = key.paint.is_some_and(|(wanted, _)| {
-                texture.as_ref().is_none_or(|(have, _)| *have != wanted)
+            let fresh = key.paint.and_then(|(wanted, _)| {
+                texture
+                    .as_ref()
+                    .is_none_or(|(have, _)| *have != wanted)
+                    .then_some(wanted)
             });
-            let doc = fresh.then(|| (self.doc.clone(), view.links.clone()));
+            let doc = fresh.map(|wanted| {
+                // Only canvas pixels changed, on textures of the same size
+                // and folders: just those pixels are made again. Effects
+                // reach past what changed, so they make it all.
+                let patch = match (&texture, view.dirty) {
+                    (Some((have, painted)), Some(rect))
+                        if !view.dirty_whole
+                            && have.1 == wanted.1
+                            && painted.links_hash == view.links_hash
+                            && !self.doc.needs_expansion() =>
+                    {
+                        Some(rect)
+                    }
+                    _ => None,
+                };
+                view.dirty = None;
+                view.dirty_whole = false;
+                Canvas {
+                    doc: self.doc.clone(),
+                    links: view.links.clone(),
+                    links_hash: view.links_hash,
+                    patch,
+                }
+            });
             let repaint = ctx.clone();
             view.draw = Some(background::spawn(move || {
                 let drawn = draw(&mesh, key, doc, texture);
@@ -1009,7 +1658,7 @@ impl Dudel {
                 drawn
             }));
         }
-        // Painting leaves a quick texture: come back for the fine one.
+        // While painting, come back for the next update.
         if view.paint && view.changed.is_some_and(|at| at.elapsed() < SETTLE) {
             ctx.request_repaint_after(INTERVAL);
         }
@@ -1036,6 +1685,7 @@ impl Dudel {
     /// The texture layout over the canvas.
     pub(crate) fn paint_model_layout(&self, painter: &egui::Painter, view: crate::view::View) {
         self.paint_model_arrange(painter, view);
+        self.paint_model_ghost(painter, view, painter.ctx().cumulative_frame_nr());
         let model = &self.model_view;
         if !self.model_shown() || !model.show_layout {
             return;
@@ -1097,6 +1747,7 @@ impl Dudel {
         key.clay = true;
         key.paint = None;
         key.focus = None;
+        key.hits = false;
         view.placing_guide = true;
         view.place = Some(background::spawn(move || {
             let mut drawn = draw(&mesh, key, None, None)?;
@@ -1125,7 +1776,14 @@ impl Dudel {
         }
         // Placed as it looks, without one part dimmed.
         key.focus = None;
-        let doc = key.paint.map(|_| (self.doc.clone(), view.links.clone()));
+        key.hits = false;
+        // Made afresh: the placed layer never wears a texture mid-update.
+        let doc = key.paint.map(|_| Canvas {
+            doc: self.doc.clone(),
+            links: view.links.clone(),
+            links_hash: view.links_hash,
+            patch: None,
+        });
         view.place = Some(background::spawn(move || {
             let drawn = draw(&mesh, key, doc, None)?;
             cut(&drawn.rgba, canvas).ok_or_else(|| "The model is out of view".into())
@@ -1140,7 +1798,7 @@ impl Dudel {
     }
 
     /// Turns the ruler that follows the model's view on or off.
-    fn set_model_ruler(&mut self, on: bool) {
+    pub(crate) fn set_model_ruler(&mut self, on: bool) {
         if on {
             if self.rulers.len() >= crate::rulers::MAX_RULERS {
                 self.status = format!("At most {} rulers", crate::rulers::MAX_RULERS);
@@ -1198,6 +1856,7 @@ impl Dudel {
 
     pub(crate) fn model_view_ui(&mut self, ctx: &egui::Context) {
         self.poll_model(ctx);
+        self.end_stale_model_stroke(ctx);
         // With palettes, the 3D model is one of them.
         if self.docked() {
             if std::mem::take(&mut self.model_view.open) {
@@ -1209,35 +1868,123 @@ impl Dudel {
             return;
         }
         let mut open = true;
-        egui::Window::new("3D model")
+        let mut window = egui::Window::new("3D model")
             .open(&mut open)
             .default_width(780.0)
             .default_height(560.0)
-            .min_width(300.0)
-            .show(ctx, |ui| self.model_view_contents(ctx, ui));
+            .min_width(300.0);
+        // Side by side, or back: placed once, then the artist's again.
+        if let Some(rect) = self.model_view.place_window.take() {
+            window = window.current_pos(rect.min).fixed_size(rect.size());
+            ctx.request_repaint();
+        }
+        let shown = window.show(ctx, |ui| self.model_view_contents(ctx, ui));
+        self.model_view.window_rect = shown.map(|s| s.response.rect);
         self.model_view.open = open;
+    }
+
+    /// Whether the canvas and the model are side by side.
+    pub(crate) fn model_side_by_side(&self) -> bool {
+        if self.docked() {
+            self.ui_layout.docks.side_by_side(self.interface.layout)
+        } else {
+            self.model_view.side_before.is_some()
+        }
+    }
+
+    /// The canvas and the 3D model as two halves, the model on the right;
+    /// again, everything back as it was.
+    pub(crate) fn toggle_model_side_by_side(&mut self) {
+        let on = !self.model_side_by_side();
+        if self.docked() {
+            self.ui_layout
+                .docks
+                .set_side_by_side(self.interface.layout, on);
+        } else if on {
+            let area = self.canvas_area;
+            if area.width() < 200.0 {
+                return;
+            }
+            let view = &mut self.model_view;
+            view.open = true;
+            view.side_before = Some(view.window_rect.unwrap_or(egui::Rect::from_min_size(
+                area.center(),
+                egui::vec2(780.0, 560.0),
+            )));
+            // The canvas's right half. The window is placed by its outer
+            // corner and sized by its contents: less its title and margins.
+            let half = egui::Rect::from_min_max(egui::pos2(area.center().x, area.top()), area.max)
+                .shrink(8.0);
+            let frame = egui::vec2(28.0, 76.0);
+            view.place_window = Some(egui::Rect::from_min_size(
+                half.min,
+                (half.size() - frame).max(egui::vec2(300.0, 200.0)),
+            ));
+        } else {
+            self.model_view.place_window = self.model_view.side_before.take();
+        }
+        self.status = if on {
+            "The canvas and the 3D model side by side"
+        } else {
+            "The 3D model back where it was"
+        }
+        .into();
+    }
+
+    /// P: look at the model, or paint it.
+    pub(crate) fn toggle_model_mode(&mut self) {
+        let view = &mut self.model_view;
+        let mode = match view.mode() {
+            Mode::Look => Mode::Paint,
+            Mode::Paint => Mode::Look,
+        };
+        view.set_mode(mode);
+        self.status = match mode {
+            Mode::Paint => "3D model: Paint — the pen paints the model",
+            Mode::Look => "3D model: Look — the pen turns the model",
+        }
+        .into();
     }
 
     /// The 3D model window's or palette's contents, and what they asked for.
     pub(crate) fn model_view_contents(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         self.model_view.shading_guides = self.extras.shading_guide;
+        let side_by_side = self.model_side_by_side();
         let mut asked = Asked::default();
         let canvas = [self.doc.width, self.doc.height];
         let mut picture = None;
         (|| {
             {
                 let view = &mut self.model_view;
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
                     asked.open = ui
                         .button("Open model…")
                         .on_hover_text("A .glb or .obj file")
                         .clicked();
-                    if let Some((name, _)) = &view.load {
-                        ui.spinner();
-                        ui.label(format!("Opening {name}…"));
-                    } else if let Some(model) = &view.model {
-                        ui.add(egui::Label::new(&model.name).truncate());
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let more =
+                            crate::icons::button(ui, crate::icons::Icon::More, 24.0, false, true)
+                                .on_hover_text("Side by side with the canvas");
+                        egui::Popup::menu(&more).show(|ui| {
+                            let mut on = side_by_side;
+                            if ui
+                                .checkbox(&mut on, "Side by side")
+                                .on_hover_text(
+                                    "The canvas and the model as two halves, the model on the \
+                                     right. Again to put everything back.",
+                                )
+                                .clicked()
+                            {
+                                asked.side_by_side = true;
+                            }
+                        });
+                        if let Some((name, _)) = &view.load {
+                            ui.spinner();
+                            ui.label(format!("Opening {name}…"));
+                        } else if let Some(model) = &view.model {
+                            ui.add(egui::Label::new(&model.name).truncate());
+                        }
+                    });
                 });
                 if let Some(error) = &view.error {
                     ui.colored_label(ui.visuals().warn_fg_color, error);
@@ -1249,9 +1996,10 @@ impl Dudel {
                     return;
                 };
                 let mesh = model.mesh.clone();
+                toolbar_ui(view, ui, &mesh);
                 // The picture beside the controls when there is room, else
-                // below them.
-                let wide = ui.available_width() >= PANEL + 220.0;
+                // the controls under it.
+                let wide = ui.available_width() >= PANEL + 240.0;
                 if wide {
                     let height = ui.available_height().max(240.0);
                     ui.horizontal_top(|ui| {
@@ -1267,24 +2015,37 @@ impl Dudel {
                         ui.vertical(|ui| {
                             ui.set_width(PANEL);
                             egui::ScrollArea::vertical()
+                                .id_salt("model controls")
                                 .max_height(height)
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| controls_ui(view, ui, &mesh, canvas, &mut asked));
                         });
                     });
                 } else {
-                    controls_ui(view, ui, &mesh, canvas, &mut asked);
-                    let area = ui.available_size().max(egui::vec2(120.0, 160.0));
+                    let height = (ui.available_height() * 0.6).max(160.0);
+                    let area = egui::vec2(ui.available_width().max(120.0), height);
                     picture = Some(picture_ui(view, ui, &mesh, canvas, area, &mut asked));
+                    egui::ScrollArea::vertical()
+                        .id_salt("model controls")
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| controls_ui(view, ui, &mesh, canvas, &mut asked));
                 }
             }
         })();
         if let Some((size, moving)) = picture {
+            self.model_pen(ctx);
+            self.paint_model_tip(ctx);
             self.pump_model(ctx, size, moving);
             self.pump_layout(ctx);
+        } else {
+            self.model_view.picture_rect = None;
+            self.model_view.ghost = None;
         }
         if asked.open {
             self.ask_for_model();
+        }
+        if asked.side_by_side {
+            self.toggle_model_side_by_side();
         }
         if asked.place {
             self.place_model();
@@ -1300,14 +2061,21 @@ impl Dudel {
         } else {
             self.follow_model_ruler();
         }
-        if !asked.paint.is_empty() {
-            self.model_paint(std::mem::take(&mut asked.paint));
-        }
     }
 
     /// A ball in two parts wearing the canvas, for screenshots.
     /// The model fixture with its layout placed on part of the canvas, being
     /// arranged, and the picture ready to paint on.
+    /// The model fixture ready to paint on, the pen hovering on the ball
+    /// where it turns away, so the tip lies on the surface.
+    pub(crate) fn model_paint_capture_fixture(&mut self) {
+        self.model_capture_fixture();
+        self.set_model_ruler(false);
+        self.model_view.set_mode(Mode::Paint);
+        self.model_view.capture_hover = Some([0.36, 0.42]);
+        self.brush.size = 48.0;
+    }
+
     pub(crate) fn model_arrange_capture_fixture(&mut self) {
         self.model_capture_fixture();
         self.model_view.show_layout = true;
@@ -1318,7 +2086,7 @@ impl Dudel {
             mirror: false,
         };
         self.model_view.arranging = true;
-        self.model_view.drag = Drag::Paint;
+        self.model_view.set_mode(Mode::Paint);
     }
 
     /// The model fixture with a shading guide placed from it.
@@ -1338,6 +2106,7 @@ impl Dudel {
             }
         }
         self.model_view.show("ball.glb".into(), ball);
+        self.model_view.chooser = false;
         // Something painted to wear: bands of color with a checker, as a
         // texture painted on the canvas would be.
         let (width, height) = (self.doc.width, self.doc.height);
@@ -1411,9 +2180,11 @@ mod tests {
                 egui::vec2(1200.0, 900.0),
             )),
             time: Some(time),
-            events,
+            events: events.clone(),
             ..Default::default()
         };
+        // The pen's packets for the frame, as the app makes them.
+        app.frame_packets = app.input.packets(&events);
         let _ = ctx.run(input, |ctx| {
             crate::workspace::theme(ctx);
             app.model_view_ui(ctx);
@@ -1426,7 +2197,7 @@ mod tests {
         app.doc = Document::new(256, 256);
         app.model_view.open = true;
         app.model_view.paint = true;
-        app.model_view.drag = Drag::Paint;
+        app.model_view.set_mode(Mode::Paint);
         app.color = [20, 120, 220];
         app.brush.size = 6.0;
         let ctx = egui::Context::default();
@@ -1508,6 +2279,7 @@ mod tests {
             material: Some(0),
             start,
             end,
+            ..Default::default()
         };
         // Two short runs at either side of the canvas, joined on the model
         // across a seam: the gap between them stays bare.
@@ -1531,12 +2303,7 @@ mod tests {
         app.model_paint(vec![
             point(10.0, true, false),
             point(30.0, false, false),
-            ModelPoint {
-                at: None,
-                material: None,
-                start: false,
-                end: false,
-            },
+            ModelPoint::default(),
             point(90.0, false, false),
             point(100.0, false, true),
         ]);
@@ -1549,11 +2316,473 @@ mod tests {
         assert!(!app.history.can_undo(), "one stroke, one undo step");
     }
 
+    /// A ball ready to paint on a square canvas, its picture shown.
+    fn painting_ball(side: usize) -> (Dudel, egui::Context, f64) {
+        let mut app = with_ball();
+        app.doc = Document::new(side, side);
+        app.model_view.open = true;
+        app.model_view.paint = true;
+        app.model_view.set_mode(Mode::Paint);
+        app.brush.pressure_size = false;
+        app.brush.size = 24.0;
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        for _ in 0..6 {
+            time += 0.05;
+            frame_with(&mut app, &ctx, vec![], time);
+        }
+        (app, ctx, time)
+    }
+
+    /// A mouse stroke across the picture, `by` points from its middle.
+    fn stroke_from_middle(app: &mut Dudel, ctx: &egui::Context, time: &mut f64, by: egui::Vec2) {
+        let center = app.model_view.picture_rect.unwrap().center();
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let events = [
+            vec![egui::Event::PointerMoved(center), button(center, true)],
+            vec![egui::Event::PointerMoved(center + by)],
+            vec![button(center + by, false)],
+        ];
+        for events in events {
+            *time += 0.05;
+            frame_with(app, ctx, events, *time);
+        }
+        crate::workflow_tests::finish_jobs(app);
+    }
+
+    #[test]
+    fn the_brush_keeps_its_size_on_screen_however_large_the_texture() {
+        let mut widths = Vec::new();
+        for side in [512, 1024] {
+            let (mut app, ctx, mut time) = painting_ball(side);
+            assert!(
+                app.model_view.hits.is_some(),
+                "the picture keeps a hit buffer"
+            );
+            let center = app.model_view.picture_rect.unwrap().center();
+            let surface = app
+                .model_view
+                .surface(center, [side, side])
+                .expect("the ball is under the middle");
+            stroke_from_middle(&mut app, &ctx, &mut time, egui::vec2(16.0, 0.0));
+            assert!(!app.model_view.model_stroke && !app.stroking);
+            // Across the line, at the middle's column on the canvas.
+            let [x, y] = surface.at.map(|v| v as usize);
+            let layer = &app.doc.layers[app.doc.active];
+            let painted = |y: usize| layer.pixels.rgba(y * side + x)[3] > 0;
+            assert!(painted(y), "paint under the pen");
+            let mut width = 1;
+            while y >= width && painted(y - width) {
+                width += 1;
+            }
+            let mut below = 1;
+            while y + below < side && painted(y + below) {
+                below += 1;
+            }
+            let width = (width + below - 1) as f32;
+            // About the brush's 24 points on screen.
+            let on_screen = width / surface.spread();
+            assert!(
+                (20.0..=28.0).contains(&on_screen),
+                "{on_screen} points wide"
+            );
+            widths.push(width);
+        }
+        // Twice the texture, twice the canvas pixels for the same line.
+        let ratio = widths[1] / widths[0];
+        assert!((1.6..=2.4).contains(&ratio), "{widths:?}");
+    }
+
+    #[test]
+    fn a_dab_on_a_seam_paints_both_sides_of_it() {
+        let (mut app, ctx, mut time) = painting_ball(512);
+        // Facing the ball's seam: its texture's left and right edges meet
+        // down the middle of the picture.
+        app.model_view.camera.yaw = 0.0;
+        app.model_view.camera.pitch = 0.0;
+        for _ in 0..4 {
+            time += 0.05;
+            frame_with(&mut app, &ctx, vec![], time);
+        }
+        let center = app.model_view.picture_rect.unwrap().center();
+        let main = app.model_view.surface(center, [512, 512]).unwrap();
+        let points = app.model_view.pen_points(
+            crate::stroke::Sample {
+                x: center.x,
+                y: center.y,
+                pressure: 1.0,
+                ..Default::default()
+            },
+            true,
+            true,
+            [512, 512],
+            24.0,
+        );
+        assert_eq!(
+            points[0].others.len(),
+            1,
+            "one other side: {:?}",
+            points[0].others
+        );
+        let other = points[0].others[0].0;
+        assert!(
+            (other[0] - main.at[0]).abs() > 400.0 && (other[1] - main.at[1]).abs() < 8.0,
+            "the other edge of the canvas, the same row: {other:?} {:?}",
+            main.at
+        );
+        app.model_view.pen = None;
+        // A tap on the seam: both edges of the canvas get paint, and the
+        // middle of the canvas none.
+        app.model_paint(points);
+        crate::workflow_tests::finish_jobs(&mut app);
+        let y = main.at[1] as usize;
+        let layer = &app.doc.layers[app.doc.active];
+        let alpha = |x: usize| layer.pixels.rgba(y * 512 + x)[3];
+        assert!(
+            alpha(1) > 0 && alpha(510) > 0,
+            "{} {}",
+            alpha(1),
+            alpha(510)
+        );
+        assert_eq!(alpha(256), 0);
+        assert!(app.history.can_undo());
+        app.undo();
+        crate::workflow_tests::finish_jobs(&mut app);
+        assert!(!app.history.can_undo(), "one stroke, one undo step");
+    }
+
+    #[test]
+    fn a_quick_pen_movement_follows_the_surface_in_short_steps() {
+        let (mut app, _ctx, _) = painting_ball(256);
+        let center = app.model_view.picture_rect.unwrap().center();
+        let sample = |x: f32| crate::stroke::Sample {
+            x,
+            y: center.y,
+            pressure: 0.5,
+            pressure_known: true,
+            ..Default::default()
+        };
+        let first =
+            app.model_view
+                .pen_points(sample(center.x - 20.0), true, false, [256, 256], 8.0);
+        assert_eq!(first.len(), 1);
+        assert!(first[0].start && first[0].at.is_some() && first[0].spread > 0.0);
+        // 40 points in one packet: twenty steps of two, each on the surface.
+        let next = app
+            .model_view
+            .pen_points(sample(center.x + 20.0), false, true, [256, 256], 8.0);
+        assert_eq!(next.len(), 20);
+        assert!(
+            next.iter()
+                .all(|p| p.at.is_some() && (p.step - 2.0).abs() < 1e-4)
+        );
+        assert!(next.last().unwrap().end && !next[0].end);
+        assert!(next.iter().all(|p| p.pen.pressure_known));
+    }
+
+    #[test]
+    fn space_turns_the_model_instead_of_painting() {
+        let (mut app, ctx, mut time) = painting_ball(256);
+        let yaw = app.model_view.camera.yaw;
+        let center = app.model_view.picture_rect.unwrap().center();
+        let space = |pressed| egui::Event::Key {
+            key: egui::Key::Space,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let frames = [
+            vec![
+                space(true),
+                egui::Event::PointerMoved(center),
+                button(center, true),
+            ],
+            vec![egui::Event::PointerMoved(center + egui::vec2(20.0, 0.0))],
+            vec![egui::Event::PointerMoved(center + egui::vec2(40.0, 0.0))],
+            vec![button(center + egui::vec2(40.0, 0.0), false), space(false)],
+        ];
+        for events in frames {
+            time += 0.05;
+            frame_with(&mut app, &ctx, events, time);
+        }
+        crate::workflow_tests::finish_jobs(&mut app);
+        assert_ne!(app.model_view.camera.yaw, yaw, "the model turned");
+        assert!(!app.history.can_undo(), "nothing was painted");
+        assert!(app.model_view.pen.is_none() && !app.model_view.model_stroke);
+    }
+
+    #[test]
+    fn a_new_model_asks_what_it_is_for_and_p_paints_it_at_once() {
+        let mut app = with_ball();
+        app.doc = Document::new(256, 256);
+        app.model_view.open = true;
+        assert!(app.model_view.chooser, "a model with a layout asks");
+        assert_eq!(app.model_view.mode(), Mode::Look);
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        for _ in 0..4 {
+            time += 0.05;
+            frame_with(&mut app, &ctx, vec![], time);
+        }
+        // P: nothing else to turn on first.
+        app.execute_command(crate::commands::Action::ModelMode);
+        assert_eq!(app.model_view.mode(), Mode::Paint);
+        assert!(app.model_view.paint && !app.model_view.chooser);
+        for _ in 0..4 {
+            time += 0.05;
+            frame_with(&mut app, &ctx, vec![], time);
+        }
+        stroke_from_middle(&mut app, &ctx, &mut time, egui::vec2(12.0, 0.0));
+        assert!(app.history.can_undo(), "the stroke painted");
+        // Wearing its own look again goes back to Look.
+        app.model_view.set_wear(Wear::Own);
+        assert_eq!(app.model_view.mode(), Mode::Look);
+        assert!(!app.model_view.paint);
+        // A model without a layout cannot be painted.
+        let mut flat = mesh::sphere(8);
+        flat.has_uv = false;
+        app.model_view.show("flat.obj".into(), flat);
+        assert!(!app.model_view.chooser);
+        app.model_view.set_mode(Mode::Paint);
+        assert_eq!(app.model_view.mode(), Mode::Look);
+        assert!(
+            app.command_disabled(crate::commands::Action::ModelMode)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn the_turn_puck_turns_the_model_while_painting_and_paints_nothing() {
+        let (mut app, ctx, mut time) = painting_ball(256);
+        let puck = *app
+            .model_view
+            .controls
+            .first()
+            .expect("pucks over the picture");
+        let yaw = app.model_view.camera.yaw;
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let at = puck.center();
+        let frames = [
+            vec![egui::Event::PointerMoved(at), button(at, true)],
+            vec![egui::Event::PointerMoved(at + egui::vec2(-20.0, 0.0))],
+            vec![egui::Event::PointerMoved(at + egui::vec2(-40.0, 0.0))],
+            vec![button(at + egui::vec2(-40.0, 0.0), false)],
+        ];
+        for events in frames {
+            time += 0.05;
+            frame_with(&mut app, &ctx, events, time);
+        }
+        crate::workflow_tests::finish_jobs(&mut app);
+        assert_ne!(app.model_view.camera.yaw, yaw, "the model turned");
+        assert!(!app.history.can_undo(), "nothing was painted");
+    }
+
+    #[test]
+    fn in_texture_pixels_the_brush_keeps_its_canvas_size() {
+        let (mut app, _ctx, _) = painting_ball(1024);
+        let center = app.model_view.picture_rect.unwrap().center();
+        let pen = crate::stroke::Sample {
+            x: center.x,
+            y: center.y,
+            pressure: 1.0,
+            ..Default::default()
+        };
+        let on_screen = app
+            .model_view
+            .pen_points(pen, true, false, [1024, 1024], 8.0)
+            .remove(0);
+        assert!(on_screen.spread > 0.0 && on_screen.spread != 1.0);
+        app.model_view.texture_pixels = true;
+        let in_texture = app
+            .model_view
+            .pen_points(pen, true, false, [1024, 1024], 8.0)
+            .remove(0);
+        assert_eq!(in_texture.spread, 1.0);
+        assert_eq!(in_texture.at, on_screen.at);
+    }
+
+    #[test]
+    fn side_by_side_puts_the_model_beside_the_canvas_and_back() {
+        use crate::{dock::Palette, ui::style::Layout};
+        let mut docks = crate::dock::Docks::default();
+        docks.set_arrangement(Layout::Slate, crate::dock::preset(Layout::Slate));
+        let before = docks
+            .arrangement(Layout::Slate)
+            .map(|s| crate::dock::encode(&s));
+        assert!(before.is_some());
+        docks.set_side_by_side(Layout::Slate, true);
+        assert!(docks.side_by_side(Layout::Slate));
+        let state = docks.arrangement(Layout::Slate).unwrap();
+        let (surface, _, _) = state
+            .find_tab(&Palette::Model)
+            .expect("the model is docked");
+        assert_eq!(
+            surface,
+            egui_dock::SurfaceIndex::main(),
+            "beside the canvas, not floating"
+        );
+        assert!(state.find_main_surface_tab(&Palette::Canvas).is_some());
+        docks.set_side_by_side(Layout::Slate, false);
+        assert!(!docks.side_by_side(Layout::Slate));
+        let after = docks
+            .arrangement(Layout::Slate)
+            .map(|s| crate::dock::encode(&s));
+        if before.is_some() {
+            assert_eq!(after, before, "everything back as it was");
+        }
+        assert!(
+            docks
+                .arrangement(Layout::Slate)
+                .is_none_or(|s| s.find_tab(&Palette::Model).is_none())
+        );
+    }
+
     fn with_ball() -> Dudel {
         let mut app = Dudel::default();
         app.model_view.wait = true;
         app.model_view.show("ball.glb".into(), mesh::sphere(12));
         app
+    }
+
+    #[test]
+    #[ignore = "timing; run with --ignored --nocapture"]
+    fn cost_of_a_texture_update_while_painting() {
+        let mesh = mesh::sphere(224);
+        let mut doc = Document::new(2048, 2048);
+        {
+            let mut pixels = doc.layers[0].pixels.writer();
+            for index in (0..2048 * 2048).step_by(7) {
+                pixels.rgba_mut(index).copy_from_slice(&[90, 140, 200, 255]);
+            }
+        }
+        let key = ViewKey {
+            camera: Camera::default(),
+            shading: Shading::Smooth,
+            light: [0.2, 0.8],
+            sharp: false,
+            clay: false,
+            focus: None,
+            paint: Some(((1, 1), None)),
+            placement: Default::default(),
+            size: [800, 800],
+            samples: 1,
+            hits: true,
+        };
+        let canvas = |patch| {
+            Some(Canvas {
+                doc: doc.clone(),
+                links: Vec::new(),
+                links_hash: 0,
+                patch,
+            })
+        };
+        let first = draw(&mesh, key, canvas(None), None).unwrap();
+        let texture = first.texture.clone();
+        let time = |patch: Option<[usize; 4]>| {
+            let mut times: Vec<f64> = (0..9)
+                .map(|_| {
+                    let start = Instant::now();
+                    std::hint::black_box(draw(&mesh, key, canvas(patch), texture.clone()).unwrap());
+                    start.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            times[4]
+        };
+        let only_draw = {
+            let mut times: Vec<f64> = (0..9)
+                .map(|_| {
+                    let start = Instant::now();
+                    std::hint::black_box(draw(&mesh, key, None, texture.clone()).unwrap());
+                    start.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            times[4]
+        };
+        println!(
+            "{} triangles, 2048 px canvas, 800 px picture: model alone {only_draw:.1} ms; \
+             texture made afresh + model {:.1} ms; a 64 px dab's patch + model {:.1} ms; \
+             a 400 px stroke's patch + model {:.1} ms",
+            mesh.triangles.len(),
+            time(None),
+            time(Some([1000, 1000, 1064, 1064])),
+            time(Some([800, 900, 1200, 1100])),
+        );
+    }
+
+    #[test]
+    fn a_change_to_the_canvas_redoes_only_that_part_of_the_texture() {
+        let mut app = with_ball();
+        app.doc = Document::new(300, 200);
+        app.model_view.paint = true;
+        let ctx = egui::Context::default();
+        for _ in 0..6 {
+            frame(&mut app, &ctx);
+        }
+        assert!(app.model_view.texture.is_some());
+        let paint = |app: &mut Dudel, rect: [usize; 4], color: [u8; 4]| {
+            let mut pixels = app.doc.layers[0].pixels.writer();
+            for y in rect[1]..rect[3] {
+                for x in rect[0]..rect[2] {
+                    pixels.rgba_mut(y * 300 + x).copy_from_slice(&color);
+                }
+            }
+        };
+        // Two changes, only one of them told: the texture takes just that.
+        let told = [20, 30, 60, 50];
+        paint(&mut app, told, [200, 10, 10, 255]);
+        paint(&mut app, [200, 100, 220, 120], [10, 10, 200, 255]);
+        let mut damage = crate::render_region::Damage::default();
+        damage.include(told);
+        app.model_view.note_damage(false, &damage);
+        app.model_view.textured = Some(Instant::now() - INTERVAL);
+        for _ in 0..6 {
+            frame(&mut app, &ctx);
+        }
+        let (_, painted) = app.model_view.texture.clone().unwrap();
+        let texel = |x, y| painted.base.texel(x, y);
+        assert_eq!(
+            texel(40, 40),
+            [200, 10, 10, 255],
+            "the change told is there"
+        );
+        assert_ne!(
+            texel(210, 110),
+            [10, 10, 200, 255],
+            "only that part was made again"
+        );
+        // What was made is what making it all would give, where it changed.
+        let (whole, _) = app.doc.composite_reduced(1, false, || Ok(())).unwrap();
+        for (x, y) in [(20, 30), (59, 49), (19, 29), (60, 50), (5, 5)] {
+            let at = (y * 300 + x) * 4;
+            assert_eq!(texel(x, y).to_vec(), whole[at..at + 4].to_vec(), "{x} {y}");
+        }
+        // A change to the whole canvas makes it all.
+        app.model_view.note_damage(true, &Default::default());
+        app.model_view.textured = Some(Instant::now() - INTERVAL);
+        for _ in 0..6 {
+            frame(&mut app, &ctx);
+        }
+        let (_, painted) = app.model_view.texture.clone().unwrap();
+        assert_eq!(painted.base.texel(210, 110), [10, 10, 200, 255]);
     }
 
     #[test]
@@ -1696,28 +2925,27 @@ mod tests {
     }
 
     #[test]
-    fn painting_uses_a_quick_texture_and_resting_the_fine_one() {
+    fn painting_keeps_the_full_texture_and_settles_to_smooth_edges() {
         let mut app = with_ball();
         app.model_view.paint = true;
         let canvas = [4096, 2048];
         app.model_view.note_damage(true, &Default::default());
         let busy = app.model_view.key(canvas, [100, 100], false);
-        assert_eq!(busy.paint.unwrap().0.1, 8);
+        assert_eq!(busy.paint.unwrap().0.1, 2, "never a blurry stand-in");
         assert_eq!(busy.samples, 1);
         app.model_view.changed = Some(Instant::now() - SETTLE);
         let idle = app.model_view.key(canvas, [100, 100], false);
         assert_eq!(idle.paint.unwrap().0.1, 2);
         assert_eq!(idle.samples, 2);
-        // A fine texture is not replaced by a coarser one of the same canvas.
-        let texture = Texture::new([1, 1], vec![255; 4]).unwrap();
-        let painted = Painted {
-            base: Arc::new(texture),
-            parts: Vec::new(),
-        };
-        app.model_view.texture = Some(((app.model_view.stamp, 2), Arc::new(painted)));
-        app.model_view.changed = Some(Instant::now());
-        let again = app.model_view.key(canvas, [100, 100], false);
-        assert_eq!(again.paint.unwrap().0.1, 2);
+        // Changes are kept as one box until the textures take them.
+        let mut damage = crate::render_region::Damage::default();
+        damage.include([10, 20, 30, 40]);
+        app.model_view.dirty_whole = false;
+        app.model_view.note_damage(false, &damage);
+        let mut more = crate::render_region::Damage::default();
+        more.include([100, 5, 110, 25]);
+        app.model_view.note_damage(false, &more);
+        assert_eq!(app.model_view.dirty, Some([10, 5, 110, 40]));
     }
 
     #[test]

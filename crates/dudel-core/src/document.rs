@@ -1324,6 +1324,36 @@ impl Document {
         )?;
         Ok((rgba, size))
     }
+    /// The pixels `rect` (left, top, right, bottom) of `composite_reduced`'s
+    /// picture at `step`, exactly as the whole picture has them: to bring
+    /// part of a reduced picture up to date.
+    pub fn composite_reduced_region(
+        &self,
+        step: usize,
+        rect: [usize; 4],
+        transparent: bool,
+        check: impl Fn() -> Result<(), String> + Sync,
+    ) -> Result<Vec<u8>, String> {
+        check()?;
+        if self.needs_expansion() {
+            let expanded = crate::layer_effects::expand(self, false, &|| check().is_err())?;
+            return expanded.composite_reduced_region(step, rect, transparent, check);
+        }
+        let step = step.max(1);
+        let samples = |from: usize, to: usize, side: usize| -> Vec<usize> {
+            (from..to.min(side.div_ceil(step)))
+                .map(|i| (i * step + step / 2).min(side - 1))
+                .collect()
+        };
+        let xs = samples(rect[0], rect[2], self.width);
+        let ys = samples(rect[1], rect[3], self.height);
+        let (Some(&x0), Some(&x1), Some(&y0), Some(&y1)) =
+            (xs.first(), xs.last(), ys.first(), ys.last())
+        else {
+            return Ok(Vec::new());
+        };
+        self.composite_samples([x0, y0, x1 + 1, y1 + 1], &xs, &ys, transparent, &check)
+    }
     fn composite_grid(
         &self,
         rect: [usize; 4],
@@ -2618,6 +2648,48 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn part_of_a_reduced_picture_is_that_part_of_the_whole() {
+        let mut doc = Document::new(301, 157);
+        {
+            let mut writer = doc.layers[0].pixels.writer();
+            for y in 0..157 {
+                for x in 0..301 {
+                    let v = ((x * 7 + y * 13) % 256) as u8;
+                    writer.rgba_mut(y * 301 + x).copy_from_slice(&[
+                        v,
+                        255 - v,
+                        (x % 256) as u8,
+                        255,
+                    ]);
+                }
+            }
+        }
+        for step in [1, 3, 8] {
+            let (whole, size) = doc.composite_reduced(step, false, || Ok(())).unwrap();
+            for rect in [
+                [0, 0, size[0], size[1]],
+                [2, 1, 7, 9],
+                [size[0] - 3, 0, size[0], 4],
+            ] {
+                let part = doc
+                    .composite_reduced_region(step, rect, false, || Ok(()))
+                    .unwrap();
+                let expected: Vec<u8> = (rect[1]..rect[3])
+                    .flat_map(|y| {
+                        whole[(y * size[0] + rect[0]) * 4..(y * size[0] + rect[2]) * 4].to_vec()
+                    })
+                    .collect();
+                assert_eq!(part, expected, "step {step} {rect:?}");
+            }
+            // Past the picture's edge: only what is in it.
+            let past = doc
+                .composite_reduced_region(step, [size[0] - 1, 0, size[0] + 5, 1], false, || Ok(()))
+                .unwrap();
+            assert_eq!(past.len(), 4);
+        }
+    }
     #[test]
     fn sparse_composite_matches_reading_every_layer() {
         use crate::blend::BlendMode;

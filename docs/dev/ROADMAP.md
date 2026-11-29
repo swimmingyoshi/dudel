@@ -222,6 +222,22 @@ and starts on, since each waits until used.
       the pen, breaking at seams) and place the UV layout on the canvas
       (move, scale from corners, turn, mirror; `src/model_paint.rs`).
 - [ ] The owner's pen pass on all of the above.
+- [x] 3D painting, phase 1 of `docs/dev/3D_WORKFLOW_PLAN.md` (2026-11-29):
+      the brush tip on the model's surface and as a ghost on the canvas,
+      the pen's full packets (pressure, tilt, timing, eraser end) followed
+      over the surface, brush size kept on screen, Space or the right button
+      turns the model while painting, a per-pixel hit buffer for the pen.
+- [x] 3D painting, phase 2 (2026-11-29): Look / Paint (P) and Own / Canvas /
+      Clay on the picture's bar, a first-open chooser, pucks to turn, move,
+      zoom and light with a pen, four folding sections, parts with color
+      chips, Side by side.
+- [x] 3D painting, phase 3 (2026-11-29): a tip over a seam paints every
+      side it covers, each side its own stroke; the model's texture is
+      patched where the canvas changed instead of made again (100,000
+      triangles, 2048 px canvas: about 20 ms per update with the model's
+      redraw, against 92-108 ms made afresh), so no blurry stand-in while
+      painting.
+- [ ] 3D painting, phase 4: everyday extras.
 
 0.8: 3D layers (editable camera, saved in the project). Painting directly on
 the model is decided after that; posable figures are not planned.

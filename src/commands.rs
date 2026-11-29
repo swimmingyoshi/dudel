@@ -66,6 +66,8 @@ pub(crate) enum Action {
     LineDrag(LineDrag),
     Tool(Tool),
     AnimationTimeline,
+    /// The 3D model: look at it, or paint it.
+    ModelMode,
     PlayAnimation,
     PreviousFrame,
     NextFrame,
@@ -93,6 +95,13 @@ macro_rules! command {
 }
 
 pub(crate) const COMMANDS: &[Command] = &[
+    command!(
+        "view.model_mode",
+        "3D model: Look / Paint",
+        "P",
+        "3d model texture paint on model turn orbit look switch",
+        Action::ModelMode
+    ),
     command!(
         "animation.timeline",
         "Animation timeline",
@@ -748,6 +757,9 @@ impl Dudel {
             Action::LineDrag(_) if self.vector_target().is_none() => {
                 Some("Select a vector layer first")
             }
+            Action::ModelMode if !self.model_shown() || !self.model_view.can_paint() => {
+                Some("Open a 3D model with a texture layout first (View › 3D model)")
+            }
             Action::PlayAnimation
             | Action::PreviousFrame
             | Action::NextFrame
@@ -837,6 +849,7 @@ impl Dudel {
             }
             Action::Tool(tool) => self.select_tool(tool),
             Action::AnimationTimeline => self.toggle_animation(),
+            Action::ModelMode => self.toggle_model_mode(),
             Action::PlayAnimation => self.toggle_playback(),
             Action::PreviousFrame => self.step_frame(false),
             Action::NextFrame => self.step_frame(true),

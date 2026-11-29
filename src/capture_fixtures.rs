@@ -65,6 +65,10 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-model",
     "--capture-model-palette",
     "--capture-model-arrange",
+    "--capture-model-paint",
+    "--capture-model-side",
+    "--capture-model-side-classic",
+    "--capture-model-chooser",
     "--capture-new-canvas",
     "--capture-new-canvas-invalid",
     "--capture-new-canvas-presets",
@@ -863,6 +867,27 @@ pub(crate) fn prepare(
     }
     if mode == "--capture-model-arrange" {
         app.model_arrange_capture_fixture();
+    }
+    if mode == "--capture-model-paint" {
+        app.model_paint_capture_fixture();
+    }
+    if mode == "--capture-model-side" {
+        app.interface = crate::ui::style::Interface::preset(crate::ui::style::Layout::Slate);
+        app.model_paint_capture_fixture();
+        app.model_view.capture_hover = None;
+        app.toggle_model_side_by_side();
+    }
+    if mode == "--capture-model-side-classic" {
+        app.model_paint_capture_fixture();
+        app.model_view.capture_hover = None;
+        app.canvas_area =
+            egui::Rect::from_min_max(egui::pos2(58.0, 90.0), egui::pos2(990.0, 765.0));
+        app.toggle_model_side_by_side();
+    }
+    if mode == "--capture-model-chooser" {
+        app.model_capture_fixture();
+        app.set_model_ruler(false);
+        app.model_view.reopen_chooser();
     }
     if mode == "--capture-model-palette" {
         app.interface = crate::ui::style::Interface::preset(crate::ui::style::Layout::Slate);

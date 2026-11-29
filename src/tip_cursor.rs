@@ -39,7 +39,7 @@ pub(crate) struct Placement {
 impl Dudel {
     /// The brush the cursor shows: the stroke being drawn, the eraser while
     /// the pen hovers flipped, otherwise the current brush.
-    fn cursor_brush(&self) -> std::borrow::Cow<'_, Brush> {
+    pub(crate) fn cursor_brush(&self) -> std::borrow::Cow<'_, Brush> {
         use std::borrow::Cow;
         if self.stroking
             && let Some(settings) = &self.stroke_settings
@@ -122,11 +122,35 @@ impl Dudel {
         at: &Placement,
     ) {
         let (sin, cos) = at.turn.to_radians().sin_cos();
-        let to_screen = |[x, y]: [f32; 2]| {
+        let to_offset = |[x, y]: [f32; 2]| {
             let (x, y) = (x * at.scale, y * at.scale);
-            at.center + view.offset_to_screen(vec2(x * cos - y * sin, x * sin + y * cos))
+            view.offset_to_screen(vec2(x * cos - y * sin, x * sin + y * cos))
         };
-        let outline: Vec<Pos2> = brush.outline().into_iter().map(to_screen).collect();
+        self.paint_tip_shape(painter, brush, at.center, at.erasing, &to_offset);
+    }
+
+    /// The tip's outline (or image) around `center`, each point of the
+    /// brush's outline placed on screen by `to_offset`: the canvas view's
+    /// zoom and turn, or the surface of a 3D model under the pen.
+    pub(crate) fn paint_tip_shape(
+        &self,
+        painter: &egui::Painter,
+        brush: &Brush,
+        center: Pos2,
+        erasing: bool,
+        to_offset: &dyn Fn([f32; 2]) -> egui::Vec2,
+    ) {
+        let at = Placement {
+            center,
+            scale: 1.0,
+            turn: 0.0,
+            erasing,
+        };
+        let outline: Vec<Pos2> = brush
+            .outline()
+            .into_iter()
+            .map(|p| center + to_offset(p))
+            .collect();
         let extent = outline
             .iter()
             .map(|p| (*p - at.center).length())

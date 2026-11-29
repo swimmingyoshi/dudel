@@ -28,30 +28,57 @@ when you ask.
 
 ## Draw from a 3D model
 
-Open **View > 3D model**, or drop a `.glb` or `.obj` file on the window. The
-model sits beside its controls. **Dragging** turns it, moves it or moves the
-light (the middle and right buttons always move it and the light), and Zoom
-or the wheel brings it nearer; **Front**, **Side** and **Top** turn it to face
-you. The picture has the canvas's shape: **Place as layer** draws exactly that
-on a new layer. **Draw in its perspective** keeps a perspective ruler matched
-to the view, so strokes around the model follow its perspective; turn it off
-to remove the ruler.
+Open **View > 3D model**, or drop a `.glb` or `.obj` file on the window. A
+model with a texture layout first asks what it is for: **Draw from it** or
+**Paint its texture**. Either can be changed at any time with the bar over
+the picture:
 
-To paint a texture, turn on **Canvas on the model**. The model updates as you
-paint, and **Layout on the canvas** shows where each part of it is, in a line
-color you choose. A model with several parts lists them under **Painting**:
-pick one, or click it on the model, and it gets a folder of its name in
-Layers; what you paint in that folder goes only on that part. **Whole model**
-goes back to the layers outside the parts' folders, which paint every part.
+- **Look** or **Paint** (**P** switches): in Look the pen turns the model; in
+  Paint it paints the model.
+- **Front**, **Side**, **Top** and **Reset** turn it to face you.
+- **Own**, **Canvas** or **Clay**: the model's own colors, the canvas as its
+  texture, or plain gray to judge light and form.
 
-**Paint on the model itself:** with Canvas on the model on, set Dragging to
-**paints it** and paint on the model in the 3D picture. The brush in hand
-paints the canvas where that point of the model is, so the model and the
-canvas change together; the Eraser tool erases the same way. Each stroke is one
-undo step. Where the pen crosses a seam or leaves the model, the line breaks
-instead of running across the canvas. Brush sizes are in canvas pixels.
+The buttons at the picture's edge turn, move and zoom the model and move the
+light by dragging them, so a pen alone needs nothing else. With a mouse, the
+middle button moves the model, the right button moves the light (in Look),
+and the wheel or a pinch zooms. **⋯ > Side by side** puts the canvas and the
+model side by side as two halves; again puts everything back.
 
-**Place the layout:** under **Layout placement**, **Arrange on canvas** lets you
+Below the picture's bar, four sections fold open as needed:
+**Texture** (open while painting), **Parts**, **Light & camera** and **Use in
+drawing** (open while looking). The picture has the canvas's shape: **Use in
+drawing > Place as layer** draws exactly that on a new layer. **Draw in its
+perspective** keeps a perspective ruler matched to the view, so strokes
+around the model follow its perspective; turn it off to remove the ruler.
+
+**Paint on the model:** choose **Paint** and paint on the model in the 3D
+picture. The brush in hand paints the canvas where that point of the model
+is, so the model and the canvas change together; the Eraser tool and the
+pen's eraser end erase the same way. Each stroke is one undo step, with the
+pen's pressure and tilt. The brush tip shows on the model where the pen is,
+lying on the surface as the paint will: round where the model faces you,
+narrower where it turns away. A crossed ring means nothing is painted there
+(off the model, or a surface seen almost edge on). The same tip shows on the
+canvas where that point of the model is. Hold **Space** or **Alt**, or drag
+with the right button, to turn the model while painting. A stroke over a
+seam paints both sides of it, so the seam leaves no cut; where the pen leaves
+the model, the line lifts until it comes back. The model shows each stroke
+at full sharpness as you paint.
+
+**Texture > Brush size** is **On screen** at first: a 20 px brush paints a line
+20 px wide on the model wherever it goes. **In texture pixels** keeps the
+brush its size on the canvas instead, for exact work on small textures.
+**Layout on the canvas** shows where each part of the model is on the canvas,
+in a line color you choose.
+
+**Parts:** a model with several parts lists them, each with its color. Pick
+one, or click it on the model in Look, and it gets a folder of its name in
+Layers (a + shows it has none yet); what you paint in that folder goes only on
+that part. **Whole model** goes back to the layers outside the parts' folders,
+which paint every part.
+
+**Place the layout:** under **Texture > Layout placement**, **Arrange on canvas** lets you
 drag the layout's square around the canvas and scale it from its corners (the
 canvas paints nothing until **Done arranging**). **Turn** and **Mirror** turn or
 flip it, **At** and **Size** place it exactly, and **Reset** puts it back on the

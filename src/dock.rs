@@ -297,6 +297,9 @@ pub(crate) struct Docks {
     settled: bool,
     /// Where each floating palette was last seen, to put it back there.
     left: HashMap<(Layout, Palette), egui::Rect>,
+    /// Each style's arrangement from before the 3D model went side by side
+    /// with the canvas, to put back.
+    side_by_side: HashMap<Layout, DockState<Palette>>,
     /// Styles whose starting arrangement hasn't had its column widths set.
     unfitted: HashSet<Layout>,
     /// While the dock is drawn its arrangement is out of the map: which
@@ -319,6 +322,8 @@ enum Change {
     Show(Palette),
     Hide(Palette),
     Reset,
+    /// The 3D model beside the canvas as its other half, or back.
+    SideBySide(bool),
 }
 
 impl Docks {
@@ -479,6 +484,15 @@ impl Docks {
         }
     }
 
+    /// The 3D model is side by side with the canvas in this style.
+    pub(crate) fn side_by_side(&self, layout: Layout) -> bool {
+        self.side_by_side.contains_key(&layout)
+    }
+
+    pub(crate) fn set_side_by_side(&mut self, layout: Layout, on: bool) {
+        self.apply(layout, Change::SideBySide(on));
+    }
+
     /// Where the floating palettes of `layout` are.
     #[cfg(test)]
     pub(crate) fn floating_rects(&mut self, layout: Layout) -> Vec<egui::Rect> {
@@ -555,6 +569,43 @@ impl Docks {
             Change::Reset => {
                 self.states.insert(layout, preset(layout));
                 self.unfitted.insert(layout);
+                self.side_by_side.remove(&layout);
+            }
+            Change::SideBySide(true) => {
+                let area = self.last_area;
+                let state = self.state(layout);
+                let before = state.clone();
+                if let Some(found) = state.find_tab(&Palette::Model) {
+                    state.remove_tab(found);
+                }
+                match state.find_main_surface_tab(&Palette::Canvas) {
+                    Some((canvas, _)) => {
+                        state
+                            .main_surface_mut()
+                            .split_right(canvas, 0.5, vec![Palette::Model]);
+                    }
+                    // Float: the canvas is outside the dock, so the model
+                    // floats over its right half.
+                    None => {
+                        let surface = state.add_window(vec![Palette::Model]);
+                        if let (Some(area), Some(window)) =
+                            (area, state.get_window_state_mut(surface))
+                        {
+                            let half = egui::Rect::from_min_max(
+                                egui::pos2(area.center().x, area.top()),
+                                area.max,
+                            )
+                            .shrink(12.0);
+                            window.set_position(half.min).set_size(half.size());
+                        }
+                    }
+                }
+                self.side_by_side.insert(layout, before);
+            }
+            Change::SideBySide(false) => {
+                if let Some(before) = self.side_by_side.remove(&layout) {
+                    self.states.insert(layout, before);
+                }
             }
             Change::Hide(palette) => {
                 let state = self.state(layout);

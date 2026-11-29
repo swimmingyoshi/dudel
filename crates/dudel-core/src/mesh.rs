@@ -25,22 +25,48 @@ impl Texture {
             && levels.len() < 12
         {
             let next = [(w / 2).max(1), (h / 2).max(1)];
-            let mut half = Vec::with_capacity(next[0] * next[1] * 4);
-            for y in 0..next[1] {
-                for x in 0..next[0] {
-                    let (x0, y0) = (x * w / next[0], y * h / next[1]);
-                    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
-                    for c in 0..4 {
-                        let at = |x: usize, y: usize| last[(y * w + x) * 4 + c] as u32;
-                        half.push(
-                            ((at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1) + 2) / 4) as u8,
-                        );
-                    }
-                }
-            }
+            let mut half = vec![0; next[0] * next[1] * 4];
+            halve(last, [*w, *h], &mut half, next, [0, 0, next[0], next[1]]);
             levels.push((next, half));
         }
         Some(Self { levels })
+    }
+    /// A copy with the full-size pixels in `rect` (left, top, right,
+    /// bottom) replaced by `rgba`, row by row, and the halved copies redone
+    /// there. None when `rgba` doesn't fit `rect`.
+    pub fn patched(&self, rect: [usize; 4], rgba: &[u8]) -> Option<Self> {
+        let [w, h] = self.size();
+        let [left, top, right, bottom] = rect;
+        if left >= right || top >= bottom || right > w || bottom > h {
+            return None;
+        }
+        let across = right - left;
+        if rgba.len() != across * (bottom - top) * 4 {
+            return None;
+        }
+        let mut out = self.clone();
+        let data = &mut out.levels[0].1;
+        for (row, y) in (top..bottom).enumerate() {
+            let at = (y * w + left) * 4;
+            data[at..at + across * 4].copy_from_slice(&rgba[row * across * 4..][..across * 4]);
+        }
+        let mut changed = rect;
+        for level in 1..out.levels.len() {
+            let (before, after) = out.levels.split_at_mut(level);
+            let (size, last) = &before[level - 1];
+            let (next, half) = &mut after[0];
+            // A halved pixel reads the two pixels from where it starts.
+            let reach = |from: usize, to: usize, side: usize, half: usize| {
+                let first = from.saturating_sub(1) * half / side;
+                let last = (to * half).div_ceil(side) + 1;
+                [first, last.min(half)]
+            };
+            let [x0, x1] = reach(changed[0], changed[2], size[0], next[0]);
+            let [y0, y1] = reach(changed[1], changed[3], size[1], next[1]);
+            halve(last, *size, half, *next, [x0, y0, x1, y1]);
+            changed = [x0, y0, x1, y1];
+        }
+        Some(out)
     }
     pub fn size(&self) -> [usize; 2] {
         self.levels[0].0
@@ -81,6 +107,23 @@ impl Texture {
         [0, 1, 2, 3].map(|i| {
             (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + d[i] * fx) * fy
         })
+    }
+}
+
+/// The pixels `rect` of `half` (`next` in size) made from `last` (`size`):
+/// each the mean of the four from where it starts.
+fn halve(last: &[u8], size: [usize; 2], half: &mut [u8], next: [usize; 2], rect: [usize; 4]) {
+    let [w, h] = size;
+    for y in rect[1]..rect[3] {
+        for x in rect[0]..rect[2] {
+            let (x0, y0) = (x * w / next[0], y * h / next[1]);
+            let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+            for c in 0..4 {
+                let at = |x: usize, y: usize| last[(y * w + x) * 4 + c] as u32;
+                half[(y * next[0] + x) * 4 + c] =
+                    ((at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1) + 2) / 4) as u8;
+            }
+        }
     }
 }
 
@@ -309,6 +352,37 @@ pub fn sphere(rings: usize) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_patched_texture_is_the_texture_of_the_patched_pixels() {
+        let size = [37, 23];
+        let pixel = |x: usize, y: usize, seed: usize| {
+            [0, 1, 2, 3].map(|c| ((x * 31 + y * 17 + c * 7 + seed * 13) % 251) as u8)
+        };
+        let picture = |seed: &dyn Fn(usize, usize) -> usize| -> Vec<u8> {
+            (0..size[1])
+                .flat_map(|y| (0..size[0]).flat_map(move |x| pixel(x, y, seed(x, y))))
+                .collect()
+        };
+        let before = Texture::new(size, picture(&|_, _| 0)).unwrap();
+        for rect in [
+            [0, 0, 37, 23],
+            [5, 3, 9, 4],
+            [30, 10, 37, 23],
+            [0, 22, 1, 23],
+        ] {
+            let inside =
+                |x: usize, y: usize| x >= rect[0] && x < rect[2] && y >= rect[1] && y < rect[3];
+            let seed = |x: usize, y: usize| usize::from(inside(x, y));
+            let whole = Texture::new(size, picture(&seed)).unwrap();
+            let region: Vec<u8> = (rect[1]..rect[3])
+                .flat_map(|y| (rect[0]..rect[2]).flat_map(move |x| pixel(x, y, 1)))
+                .collect();
+            assert_eq!(before.patched(rect, &region).unwrap(), whole, "{rect:?}");
+        }
+        assert!(before.patched([0, 0, 38, 1], &[0; 38 * 4]).is_none());
+        assert!(before.patched([0, 0, 2, 2], &[0; 4]).is_none());
+    }
 
     #[test]
     fn loaded_models_are_centered_one_size_and_never_refer_outside() {

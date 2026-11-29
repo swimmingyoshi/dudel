@@ -272,6 +272,8 @@ struct Piece {
     area: f32,
     material: u16,
     level: u8,
+    /// The mesh triangle it is (part of).
+    triangle: u32,
 }
 
 struct Scene<'a> {
@@ -313,10 +315,13 @@ impl Scene<'_> {
     }
     fn pieces(&self, range: std::ops::Range<usize>) -> Vec<Piece> {
         let mut out = Vec::new();
-        for (triangle, &material) in self.mesh.triangles[range.clone()]
+        let first = range.start;
+        for (index, (triangle, &material)) in self.mesh.triangles[range.clone()]
             .iter()
             .zip(&self.mesh.material[range])
+            .enumerate()
         {
+            let index = (first + index) as u32;
             let corner = triangle.map(|i| {
                 let v = &self.mesh.vertices[i as usize];
                 let at = sub(v.at, self.camera.target);
@@ -332,7 +337,7 @@ impl Scene<'_> {
             });
             let inside = corner.map(|c| self.camera.flat || c.view[2] >= NEAR);
             if inside == [true; 3] {
-                self.push(&mut out, corner, material);
+                self.push(&mut out, corner, material, index);
             } else if inside != [false; 3] {
                 // Cut away what is behind the camera: 3 or 4 corners remain.
                 let mut kept = Vec::with_capacity(4);
@@ -349,13 +354,13 @@ impl Scene<'_> {
                     }
                 }
                 for i in 1..kept.len() - 1 {
-                    self.push(&mut out, [kept[0], kept[i], kept[i + 1]], material);
+                    self.push(&mut out, [kept[0], kept[i], kept[i + 1]], material, index);
                 }
             }
         }
         out
     }
-    fn push(&self, out: &mut Vec<Piece>, corner: [Corner; 3], material: u16) {
+    fn push(&self, out: &mut Vec<Piece>, corner: [Corner; 3], material: u16, triangle: u32) {
         let flat = self.camera.flat;
         let over = corner.map(|c| if flat { 1.0 } else { 1.0 / c.view[2] });
         let depth = if flat {
@@ -397,6 +402,7 @@ impl Scene<'_> {
             area,
             material,
             level: level as u8,
+            triangle,
         });
     }
     fn shade(&self, piece: &Piece, weight: [f32; 3]) -> Option<[u8; 3]> {
@@ -439,19 +445,46 @@ impl Scene<'_> {
         Some(color.map(|v| v.round().clamp(0.0, 255.0) as u8))
     }
     /// Draw one band of output rows from the pieces that reach it.
-    fn band(&self, index: usize, pieces: &[Vec<Piece>], reach: &[Vec<u32>], out: &mut [u8]) {
+    fn band(
+        &self,
+        index: usize,
+        pieces: &[Vec<Piece>],
+        reach: &[Vec<u32>],
+        out: &mut [u8],
+        hits: Option<&mut [u32]>,
+    ) {
         let width = self.size[0];
         let top = index * BAND * self.samples;
         let rows = out.len() / 4 * self.samples * self.samples / width;
         let mut depth = vec![f32::NEG_INFINITY; width * rows];
         let mut color = vec![[0u8; 4]; width * rows];
+        let mut seen = hits.as_ref().map(|_| vec![NO_HIT; width * rows]);
         for (pieces, reach) in pieces.iter().zip(reach) {
             for &piece in reach {
                 let piece = &pieces[piece as usize];
-                self.fill(piece, top, rows, &mut depth, &mut color);
+                let seen = seen.as_deref_mut();
+                self.fill(piece, top, rows, &mut depth, &mut color, seen);
             }
         }
         let n = self.samples;
+        if let (Some(hits), Some(seen)) = (hits, &seen) {
+            // Each output pixel's triangle: its middle sample's, else any of
+            // its samples' that shows one.
+            let across = width / n;
+            for (at, hit) in hits.iter_mut().enumerate() {
+                let (x, y) = (at % across, at / across);
+                let sample = |i: usize| seen[(y * n + i / n) * width + x * n + i % n];
+                let middle = sample((n / 2) * n + n / 2);
+                *hit = if middle != NO_HIT {
+                    middle
+                } else {
+                    (0..n * n)
+                        .map(sample)
+                        .find(|t| *t != NO_HIT)
+                        .unwrap_or(NO_HIT)
+                };
+            }
+        }
         if n == 1 {
             for (out, color) in out.chunks_exact_mut(4).zip(&color) {
                 out.copy_from_slice(color);
@@ -489,6 +522,7 @@ impl Scene<'_> {
         rows: usize,
         depth: &mut [f32],
         color: &mut [[u8; 4]],
+        mut seen: Option<&mut [u32]>,
     ) {
         let width = self.size[0];
         let [a, b, c] = piece.at;
@@ -536,6 +570,9 @@ impl Scene<'_> {
                 {
                     depth[row + x] = near;
                     color[row + x] = [r, g, b, 255];
+                    if let Some(seen) = seen.as_deref_mut() {
+                        seen[row + x] = piece.triangle;
+                    }
                 }
             }
         }
@@ -552,8 +589,25 @@ pub fn render(
     samples: usize,
     check: &(dyn Fn() -> Result<(), String> + Sync),
 ) -> Result<Vec<u8>, String> {
+    render_hits(mesh, camera, look, size, samples, false, check).map(|(rgba, _)| rgba)
+}
+
+/// No triangle at this pixel of a hit buffer.
+pub const NO_HIT: u32 = u32::MAX;
+
+/// As `render`, and when `hits` is asked, which triangle each pixel shows
+/// (`NO_HIT` for none), for `hit_at`.
+pub fn render_hits(
+    mesh: &Mesh,
+    camera: &Camera,
+    look: &Look,
+    size: [usize; 2],
+    samples: usize,
+    hits: bool,
+    check: &(dyn Fn() -> Result<(), String> + Sync),
+) -> Result<(Vec<u8>, Vec<u32>), String> {
     if size[0] == 0 || size[1] == 0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let samples = samples.clamp(1, 4);
     let full = size.map(|s| s * samples);
@@ -602,17 +656,24 @@ pub fn render(
     }
     check()?;
     let mut out = vec![0u8; size[0] * size[1] * 4];
+    let mut found = vec![NO_HIT; if hits { size[0] * size[1] } else { 0 }];
     let rows: Vec<_> = out.chunks_mut(size[0] * BAND * 4).map(Mutex::new).collect();
+    let hit_rows: Vec<_> = found.chunks_mut(size[0] * BAND).map(Mutex::new).collect();
     for band in crate::parallel::run(bands, |band| {
         check()?;
         let mut out = rows[band].lock().unwrap_or_else(|e| e.into_inner());
-        scene.band(band, &pieces, &reach[band], &mut out);
+        let mut ids = hit_rows
+            .get(band)
+            .map(|ids| ids.lock().unwrap_or_else(|e| e.into_inner()));
+        let ids = ids.as_deref_mut().map(|ids| &mut **ids);
+        scene.band(band, &pieces, &reach[band], &mut out, ids);
         Ok::<(), String>(())
     }) {
         band.map_err(failed)??;
     }
     drop(rows);
-    Ok(out)
+    drop(hit_rows);
+    Ok((out, found))
 }
 
 /// The material seen at `at` in a picture of `size`, if any.
@@ -626,49 +687,146 @@ pub fn pick(mesh: &Mesh, camera: &Camera, size: [usize; 2], at: [f32; 2]) -> Opt
 pub struct Hit {
     pub material: u16,
     pub uv: [f32; 2],
+    pub triangle: u32,
+    /// How the texture coordinates change for one picture pixel to the
+    /// right (`[0]`) and one down (`[1]`), with perspective.
+    pub uv_per_pixel: [[f32; 2]; 2],
+    /// How squarely the surface faces the viewer: 1 straight on, 0 edge on.
+    pub facing: f32,
+}
+
+/// A piece's corner weights at `at`, summing to 1; one is negative outside.
+fn weights(piece: &Piece, at: [f32; 2]) -> [f32; 3] {
+    let [a, b, c] = piece.at;
+    let weight = |p: [f32; 2], q: [f32; 2]| {
+        ((q[0] - p[0]) * (at[1] - p[1]) - (q[1] - p[1]) * (at[0] - p[0])) / piece.area
+    };
+    [weight(b, c), weight(c, a), weight(a, b)]
+}
+
+/// The texture coordinates the piece shows at `at`, with perspective; past
+/// its edges too, as its plane goes on.
+fn uv_at(piece: &Piece, at: [f32; 2]) -> [f32; 2] {
+    let weight = weights(piece, at);
+    let over = 1.0 / dot(weight, piece.over);
+    [0, 1].map(|c| dot(weight, [piece.uv[0][c], piece.uv[1][c], piece.uv[2][c]]) * over)
+}
+
+impl<'a> Scene<'a> {
+    /// For hit testing: no textures, no light.
+    fn bare(mesh: &'a Mesh, look: &'a Look, camera: &Camera, size: [usize; 2]) -> Self {
+        Scene {
+            mesh,
+            look,
+            camera: *camera,
+            axes: camera.axes(),
+            focal: camera.focal(size),
+            size,
+            light: [0.0, 0.0, 1.0],
+            samples: 1,
+        }
+    }
+    fn surface(&self, piece: &Piece, at: [f32; 2]) -> Hit {
+        let uv = uv_at(piece, at);
+        let step = |by: [f32; 2]| {
+            let next = uv_at(piece, [at[0] + by[0], at[1] + by[1]]);
+            [next[0] - uv[0], next[1] - uv[1]]
+        };
+        let corners = self.mesh.triangles[piece.triangle as usize];
+        let [p, q, r] = corners.map(|i| self.mesh.vertices[i as usize].at);
+        let normal = unit(cross(sub(q, p), sub(r, p)));
+        let toward = if self.camera.flat {
+            self.axes[2]
+        } else {
+            // From the point on the surface to the eye. The piece may be a
+            // cut part of the triangle, so the point is found from the
+            // screen position along the view ray.
+            let x = (at[0] - self.size[0] as f32 / 2.0) / self.focal;
+            let y = -(at[1] - self.size[1] as f32 / 2.0) / self.focal;
+            let ray = add(
+                add(scale(self.axes[0], x), scale(self.axes[1], y)),
+                scale(self.axes[2], -1.0),
+            );
+            scale(unit(ray), -1.0)
+        };
+        let facing = dot(normal, toward).abs();
+        Hit {
+            material: piece.material,
+            uv,
+            triangle: piece.triangle,
+            uv_per_pixel: [step([1.0, 0.0]), step([0.0, 1.0])],
+            facing: if facing.is_finite() { facing } else { 0.0 },
+        }
+    }
+    /// The nearest of `pieces` covering `at`.
+    fn nearest(&self, pieces: &[Piece], at: [f32; 2]) -> Option<Hit> {
+        let mut best: Option<(f32, &Piece)> = None;
+        for piece in pieces {
+            if weights(piece, at).iter().any(|w| *w < -1e-5) {
+                continue;
+            }
+            let near = dot(weights(piece, at), piece.depth);
+            if best.is_none_or(|(depth, _)| near > depth) {
+                best = Some((near, piece));
+            }
+        }
+        best.map(|(_, piece)| self.surface(piece, at))
+    }
 }
 
 /// The surface seen at `at` in a picture of `size`, if any, with its
 /// texture coordinates worked out with perspective, as the picture shows
-/// the texture.
+/// the texture. Tries every triangle; `hit_at` is quick.
 pub fn hit(mesh: &Mesh, camera: &Camera, size: [usize; 2], at: [f32; 2]) -> Option<Hit> {
     if size[0] == 0 || size[1] == 0 || mesh.triangles.is_empty() {
         return None;
     }
     let look = Look::default();
-    let scene = Scene {
-        mesh,
-        look: &look,
-        camera: *camera,
-        axes: camera.axes(),
-        focal: camera.focal(size),
-        size,
-        light: [0.0, 0.0, 1.0],
-        samples: 1,
-    };
-    let mut best: Option<(f32, Hit)> = None;
-    for piece in scene.pieces(0..mesh.triangles.len()) {
-        let [a, b, c] = piece.at;
-        let weight = |p: [f32; 2], q: [f32; 2]| {
-            ((q[0] - p[0]) * (at[1] - p[1]) - (q[1] - p[1]) * (at[0] - p[0])) / piece.area
-        };
-        let weight = [weight(b, c), weight(c, a), weight(a, b)];
-        if weight.iter().any(|w| *w < -1e-5) {
-            continue;
-        }
-        let near = dot(weight, piece.depth);
-        if best.is_none_or(|(depth, _)| near > depth) {
-            let over = 1.0 / dot(weight, piece.over);
-            let uv = [0, 1]
-                .map(|c| dot(weight, [piece.uv[0][c], piece.uv[1][c], piece.uv[2][c]]) * over);
-            let hit = Hit {
-                material: piece.material,
-                uv,
-            };
-            best = Some((near, hit));
-        }
+    let scene = Scene::bare(mesh, &look, camera, size);
+    scene.nearest(&scene.pieces(0..mesh.triangles.len()), at)
+}
+
+/// As `hit`, taking the triangle from `hits`: the hit buffer of a picture of
+/// `size` drawn from `camera` (`render_hits`).
+pub fn hit_at(
+    mesh: &Mesh,
+    camera: &Camera,
+    size: [usize; 2],
+    hits: &[u32],
+    at: [f32; 2],
+) -> Option<Hit> {
+    if hits.len() != size[0] * size[1] || !(at[0] >= 0.0 && at[1] >= 0.0) {
+        return None;
     }
-    best.map(|(_, hit)| hit)
+    let [x, y] = at.map(|v| v.floor() as usize);
+    if x >= size[0] || y >= size[1] {
+        return None;
+    }
+    hit_on(mesh, camera, size, hits[y * size[0] + x], at)
+}
+
+/// The surface of one triangle at `at` in a picture of `size`: where `at`
+/// is on it, or where its plane would be there when `at` is past its edges
+/// (the texture going on as it does across the triangle).
+pub fn hit_on(
+    mesh: &Mesh,
+    camera: &Camera,
+    size: [usize; 2],
+    triangle: u32,
+    at: [f32; 2],
+) -> Option<Hit> {
+    let triangle = triangle as usize;
+    if triangle >= mesh.triangles.len() || size[0] == 0 || size[1] == 0 {
+        return None;
+    }
+    let look = Look::default();
+    let scene = Scene::bare(mesh, &look, camera, size);
+    let pieces = scene.pieces(triangle..triangle + 1);
+    scene.nearest(&pieces, at).or_else(|| {
+        let least = |p: &&Piece| weights(p, at).into_iter().fold(f32::INFINITY, f32::min);
+        let piece = pieces.iter().max_by(|a, b| least(a).total_cmp(&least(b)))?;
+        Some(scene.surface(piece, at))
+    })
 }
 
 /// The texture layout as thin lines on a transparent picture of `size`.
@@ -864,6 +1022,70 @@ mod tests {
         assert_eq!(pick(&mesh, &front(), [64, 64], [32.0, 32.0]), Some(0));
         assert_eq!(pick(&mesh, &front(), [64, 64], [16.0, 16.0]), Some(1));
         assert_eq!(pick(&mesh, &front(), [64, 64], [-5.0, 32.0]), None);
+    }
+
+    #[test]
+    fn the_hit_buffer_finds_what_trying_every_triangle_finds() {
+        let mesh = sphere(24);
+        let camera = Camera::default();
+        let size = [160, 120];
+        for samples in [1, 2] {
+            let look = Look::default();
+            let (rgba, hits) =
+                render_hits(&mesh, &camera, &look, size, samples, true, &|| Ok(())).unwrap();
+            assert_eq!(hits.len(), size[0] * size[1]);
+            let mut compared = 0;
+            for y in (0..size[1]).step_by(7) {
+                for x in (0..size[0]).step_by(7) {
+                    let at = [x as f32 + 0.5, y as f32 + 0.5];
+                    let quick = hit_at(&mesh, &camera, size, &hits, at);
+                    let slow = hit(&mesh, &camera, size, at);
+                    let alpha = rgba[(y * size[0] + x) * 4 + 3];
+                    if alpha == 255 {
+                        let (quick, slow) = (quick.unwrap(), slow.unwrap());
+                        // Within half a pixel's worth of texture: at the rim
+                        // a pixel spans much of it.
+                        let [r, d] = slow.uv_per_pixel;
+                        let slack =
+                            1e-3 + 0.5 * (r[0].abs() + r[1].abs() + d[0].abs() + d[1].abs());
+                        assert!(
+                            (quick.uv[0] - slow.uv[0]).abs() < slack
+                                && (quick.uv[1] - slow.uv[1]).abs() < slack,
+                            "{quick:?} {slow:?}"
+                        );
+                        compared += 1;
+                    } else if alpha == 0 {
+                        assert!(quick.is_none(), "nothing drawn at {x} {y}");
+                    }
+                }
+            }
+            assert!(compared > 100, "{compared}");
+        }
+        // Plain pictures carry no hit buffer.
+        let (_, none) =
+            render_hits(&mesh, &camera, &Look::default(), size, 1, false, &|| Ok(())).unwrap();
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn a_hit_tells_how_squarely_the_surface_faces_and_how_the_texture_runs() {
+        let mesh = squares();
+        let middle = hit(&mesh, &front(), [64, 64], [32.0, 32.0]).unwrap();
+        assert!(middle.facing > 0.99, "{middle:?}");
+        // The texture runs right and down with the picture, about evenly.
+        let [right, down] = middle.uv_per_pixel;
+        assert!(right[0] > 0.0 && right[1].abs() < 1e-4, "{right:?}");
+        assert!(down[1] > 0.0 && down[0].abs() < 1e-4, "{down:?}");
+        assert!((right[0] / down[1] - 1.0).abs() < 0.05);
+        // The edge of a ball faces the viewer far less than its middle.
+        let ball = sphere(32);
+        let camera = front();
+        let centre = hit(&ball, &camera, [200, 200], [100.0, 100.0]).unwrap();
+        let first = (0..100)
+            .find_map(|x| hit(&ball, &camera, [200, 200], [x as f32 + 0.5, 100.0]))
+            .unwrap();
+        assert!(centre.facing > 0.95, "{centre:?}");
+        assert!(first.facing < 0.5, "{first:?}");
     }
 
     #[test]
