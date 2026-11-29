@@ -1999,6 +1999,7 @@ impl Dudel {
                 });
                 ui.add(egui::ProgressBar::new(self.pressure.unwrap_or(0.0)).show_percentage());
                 ui.label("Pressure controls are available in Brush Editor.");
+                self.pressure_fit_ui(ui);
                 if let Some(mut enabled) = self.input.native_enabled()
                     && ui
                         .checkbox(&mut enabled, NATIVE_PEN_LABEL)

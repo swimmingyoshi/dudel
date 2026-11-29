@@ -53,6 +53,10 @@ pub struct Diagnostics {
 }
 
 impl Diagnostics {
+    /// The recent packets, oldest first, up to 4,096.
+    pub fn recent_packets(&self) -> impl Iterator<Item = &Packet> {
+        self.recent.iter()
+    }
     fn record(&mut self, packets: &[Packet]) {
         for packet in packets {
             self.packets += 1;

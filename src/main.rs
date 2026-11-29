@@ -160,6 +160,7 @@ mod touch_keyboard;
 use dudel_ui as ui;
 mod extras;
 mod focus;
+mod pressure_fit;
 mod resume;
 mod update;
 mod value_view;
