@@ -274,7 +274,360 @@ fn field_label(ui: &mut egui::Ui, width: f32, label: &str) {
     );
 }
 
+/// Width of the New canvas details column.
+const DETAILS: f32 = 300.0;
+/// The dialog is laid out in two columns from this width.
+const WIDE_FORM: f32 = 640.0;
+
+/// The canvas as it will be: its shape at scale on a backdrop, its size in
+/// pixels along its edges, and what it is called if it is a preset.
+fn canvas_preview(ui: &mut egui::Ui, width: usize, height: usize, name: Option<&str>) {
+    let area_width = ui.available_width();
+    let (area, _) = ui.allocate_exact_size(egui::vec2(area_width, 190.0), egui::Sense::hover());
+    let visuals = ui.visuals();
+    let painter = ui.painter();
+    painter.rect_filled(area, 10.0, visuals.extreme_bg_color);
+    // Room for the size labels below and beside the sheet.
+    let room = egui::vec2(area.width() - 90.0, area.height() - 56.0);
+    let scale = (room.x / width as f32).min(room.y / height as f32);
+    let size = (egui::vec2(width as f32, height as f32) * scale).max(egui::vec2(4.0, 4.0));
+    let sheet = egui::Rect::from_center_size(area.center() - egui::vec2(16.0, 6.0), size);
+    painter.rect_filled(
+        sheet.translate(egui::vec2(3.0, 4.0)),
+        3.0,
+        egui::Color32::from_black_alpha(60),
+    );
+    painter.rect_filled(sheet, 2.0, egui::Color32::WHITE);
+    let weak = visuals.weak_text_color();
+    let font = egui::FontId::proportional(12.0);
+    // A dimension line under the sheet and one beside it.
+    let line = egui::Stroke::new(1.0_f32, weak);
+    let below = sheet.bottom() + 10.0;
+    painter.line_segment(
+        [
+            egui::pos2(sheet.left(), below),
+            egui::pos2(sheet.right(), below),
+        ],
+        line,
+    );
+    for x in [sheet.left(), sheet.right()] {
+        painter.line_segment(
+            [egui::pos2(x, below - 3.0), egui::pos2(x, below + 3.0)],
+            line,
+        );
+    }
+    painter.text(
+        egui::pos2(sheet.center().x, below + 4.0),
+        egui::Align2::CENTER_TOP,
+        format!("{width} px"),
+        font.clone(),
+        visuals.text_color(),
+    );
+    let beside = sheet.right() + 10.0;
+    painter.line_segment(
+        [
+            egui::pos2(beside, sheet.top()),
+            egui::pos2(beside, sheet.bottom()),
+        ],
+        line,
+    );
+    for y in [sheet.top(), sheet.bottom()] {
+        painter.line_segment(
+            [egui::pos2(beside - 3.0, y), egui::pos2(beside + 3.0, y)],
+            line,
+        );
+    }
+    painter.text(
+        egui::pos2(beside + 6.0, sheet.center().y),
+        egui::Align2::LEFT_CENTER,
+        format!("{height} px"),
+        font,
+        visuals.text_color(),
+    );
+    if let Some(name) = name {
+        painter.text(
+            area.left_top() + egui::vec2(12.0, 10.0),
+            egui::Align2::LEFT_TOP,
+            name,
+            egui::FontId::proportional(13.0),
+            weak,
+        );
+    }
+}
+
 impl Dudel {
+    /// New canvas: the sizes to start from. True when one was chosen, so
+    /// Enter that chose it does not also create the canvas.
+    fn new_canvas_sizes_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed_option = false;
+        let form = &mut self.new_canvas_form;
+        group(ui, "Presets");
+        ui.horizontal_wrapped(|ui| {
+            for (label, width, height, dpi) in BUILT_IN {
+                let selected = form.dimensions() == Ok([width, height])
+                    && dpi.is_none_or(|dpi| form.resolution() == Ok(dpi));
+                if preset_chip(ui, selected, label, [width, height])
+                    .on_hover_text(format!("{width} × {height} px"))
+                    .clicked()
+                {
+                    changed_option = true;
+                    form.set(width, height, dpi);
+                }
+            }
+        });
+        group(ui, "Pixel art");
+        ui.horizontal_wrapped(|ui| {
+            for (width, height) in PIXEL_ART {
+                let selected = form.pixel_art && form.dimensions() == Ok([width, height]);
+                if ui
+                    .add(|ui: &mut egui::Ui| {
+                        preset_chip(
+                            ui,
+                            selected,
+                            &format!("{width} × {height}"),
+                            [width, height],
+                        )
+                    })
+                    .on_hover_text("Turns on the pixel grid and picks the Pixel pencil")
+                    .clicked()
+                {
+                    changed_option = true;
+                    form.set(width, height, None);
+                    form.pixel_art = true;
+                }
+            }
+        });
+        let mut remove = None;
+        group(ui, "Your presets");
+        ui.horizontal_wrapped(|ui| {
+            for (index, preset) in form.prefs.presets.clone().into_iter().enumerate() {
+                let response = ui
+                    .push_id(("preset", index), |ui| {
+                        preset_chip(
+                            ui,
+                            form.is(&preset),
+                            &preset.name,
+                            [preset.width, preset.height],
+                        )
+                    })
+                    .inner
+                    .on_hover_text(format!(
+                        "{} px · {} DPI · right-click to remove",
+                        preset.label(),
+                        preset.dpi
+                    ));
+                if response.clicked() {
+                    changed_option = true;
+                    form.set(preset.width, preset.height, Some(preset.dpi));
+                }
+                response.context_menu(|ui| {
+                    if ui.button("Remove preset").clicked() {
+                        remove = Some(index);
+                        ui.close();
+                    }
+                });
+            }
+            changed_option |= save_preset_button(ui, form);
+        });
+        if let Some(index) = remove {
+            form.prefs.presets.remove(index);
+        }
+        if let Some(mut name) = form.saving.take() {
+            let mut keep = true;
+            ui.horizontal(|ui| {
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut name)
+                        .id(egui::Id::new("new canvas preset name"))
+                        .hint_text("Preset name")
+                        .char_limit(40)
+                        .desired_width(160.0),
+                );
+                if !edit.has_focus() && name.is_empty() {
+                    edit.request_focus();
+                }
+                let submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button("Save").clicked() || submit {
+                    changed_option = true;
+                    match form.save_preset(&name) {
+                        Ok(()) => keep = false,
+                        Err(error) => form.feedback = Some(error),
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    changed_option = true;
+                    keep = false;
+                }
+            });
+            if keep {
+                form.saving = Some(name);
+            }
+        }
+        if !form.prefs.recent.is_empty() {
+            group(ui, "Recent");
+            ui.horizontal_wrapped(|ui| {
+                for (index, recent) in form.prefs.recent.clone().into_iter().enumerate() {
+                    if ui
+                        .push_id(("recent", index), |ui| {
+                            preset_chip(
+                                ui,
+                                form.is(&recent),
+                                &recent.label(),
+                                [recent.width, recent.height],
+                            )
+                        })
+                        .inner
+                        .on_hover_text(format!("{} DPI", recent.dpi))
+                        .clicked()
+                    {
+                        changed_option = true;
+                        form.set(recent.width, recent.height, Some(recent.dpi));
+                    }
+                }
+            });
+        }
+        changed_option
+    }
+
+    /// New canvas: the canvas as it will be, its size, orientation and
+    /// resolution, and whether it records a timelapse.
+    fn new_canvas_details_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed_option = false;
+        let form = &mut self.new_canvas_form;
+        let dimensions = form.dimensions();
+        let name = dimensions.ok().and_then(|[w, h]| {
+            BUILT_IN
+                .iter()
+                .find(|(_, bw, bh, dpi)| {
+                    [*bw, *bh] == [w, h] && dpi.is_none_or(|d| form.resolution() == Ok(d))
+                })
+                .map(|(label, ..)| (*label).to_owned())
+                .or_else(|| {
+                    form.prefs
+                        .presets
+                        .iter()
+                        .find(|p| form.is(p))
+                        .map(|p| p.name.clone())
+                })
+                .or_else(|| form.pixel_art.then(|| "Pixel art".to_owned()))
+        });
+        match dimensions {
+            Ok([width, height]) => canvas_preview(ui, width, height, name.as_deref()),
+            Err(_) => {
+                let (area, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 190.0),
+                    egui::Sense::hover(),
+                );
+                ui.painter()
+                    .rect_filled(area, 10.0, ui.visuals().extreme_bg_color);
+            }
+        }
+        ui.add_space(6.0);
+        // A column as wide as the widest label, so larger text keeps the
+        // fields lined up.
+        let column = ["Width", "Height", "DPI"]
+            .into_iter()
+            .map(|label| {
+                egui::WidgetText::from(label)
+                    .into_galley(
+                        ui,
+                        Some(egui::TextWrapMode::Extend),
+                        f32::INFINITY,
+                        egui::TextStyle::Body,
+                    )
+                    .size()
+                    .x
+                    + 12.0
+            })
+            .fold(60.0_f32, f32::max);
+        for (label, id, height) in [
+            ("Width", "new canvas width", false),
+            ("Height", "new canvas height", true),
+        ] {
+            ui.horizontal(|ui| {
+                field_label(ui, column, label);
+                let value = if height {
+                    &mut form.height
+                } else {
+                    &mut form.width
+                };
+                let edit = ui.add(
+                    egui::TextEdit::singleline(value)
+                        .id(egui::Id::new(id))
+                        .char_limit(16)
+                        .desired_width(110.0),
+                );
+                if edit.changed() {
+                    form.pixel_art = false;
+                }
+                if !height && form.focus_width {
+                    edit.request_focus();
+                    form.focus_width = false;
+                }
+                ui.weak("px");
+            });
+        }
+        ui.horizontal(|ui| {
+            field_label(ui, column, "DPI");
+            ui.add(
+                egui::TextEdit::singleline(&mut form.dpi)
+                    .char_limit(16)
+                    .desired_width(110.0),
+            );
+        });
+        // Portrait or landscape: turns the canvas without retyping it.
+        ui.horizontal(|ui| {
+            field_label(ui, column, "");
+            if let Ok([width, height]) = form.dimensions() {
+                for (portrait, label) in [(true, "Portrait"), (false, "Landscape")] {
+                    let selected = width != height && (height > width) == portrait;
+                    let shape = if portrait { [3, 4] } else { [4, 3] };
+                    if preset_chip(ui, selected, label, shape)
+                        .on_hover_text("Switch between landscape and portrait")
+                        .clicked()
+                        && width != height
+                        && !selected
+                    {
+                        changed_option = true;
+                        std::mem::swap(&mut form.width, &mut form.height);
+                    }
+                }
+            }
+        });
+        if let Err(error) = form.resolution() {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        ui.add_space(4.0);
+        if let (Ok([width, height]), Ok(dpi)) = (form.dimensions(), form.resolution()) {
+            let (w, h) = (width as f64 / dpi, height as f64 / dpi);
+            ui.weak(format!(
+                "Prints at {:.1} × {:.1} cm ({w:.2} × {h:.2} in)",
+                w * 2.54,
+                h * 2.54
+            ));
+            ui.weak(format!(
+                "{:.1} MP · {:.0} MiB per fully painted layer",
+                width as f64 * height as f64 / 1_000_000.0,
+                (width * height * 4) as f64 / (1024.0 * 1024.0)
+            ))
+            .on_hover_text(
+                "Up to 16,384 px per side and 100 megapixels in total. Empty areas use sparse \
+                 storage; undo, masks, display textures and timelapse use more memory.",
+            );
+        }
+        ui.add_space(6.0);
+        changed_option |= ui
+            .checkbox(&mut self.timelapse.prefs.record_new, "Record a timelapse")
+            .on_hover_text(
+                "Saves a frame as the artwork changes, for speed-paint playback and GIF export in \
+                 View > Timelapse. Frames go to the Timelapses folder (View > Settings > Storage & folders).",
+            )
+            .clicked();
+        if let Some(error) = &self.new_canvas_form.feedback {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        changed_option
+    }
+
     pub(crate) fn open_new_canvas(&mut self) {
         if self.unsaved_action.is_some() || self.pending_action.is_some() {
             return;
@@ -296,198 +649,38 @@ impl Dudel {
         // Touch-sized buttons take more room, so the dialog may be wider and
         // keep its presets on fewer rows.
         let touch = crate::ui::style::Active::get(ctx).density == crate::ui::style::Density::Touch;
-        let widest = if touch { 560.0 } else { 440.0 };
+        let widest = if touch { 860.0 } else { 760.0 };
         let mut body = 0.0;
         let response = crate::dialogs::modal(ctx, id).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 48.0).clamp(240.0, widest));
             cancel |= crate::dialogs::dialog_title(ui, "New canvas");
-            ui.label("Choose a starting size, then make it yours.");
+            // Two columns when there is room: the sizes to start from on the
+            // left, the canvas as it will be and its fields on the right.
+            // Narrower, the sizes come first and the rest below.
+            let wide = ui.available_width() >= WIDE_FORM;
             // When the window is too short for every field, the scroll bar shows.
             ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
             body = egui::ScrollArea::vertical()
                 .id_salt("new canvas fields")
                 .max_height(room)
                 .show(ui, |ui| {
-                    let form = &mut self.new_canvas_form;
-                    group(ui, "Presets");
-                    ui.horizontal_wrapped(|ui| {
-                        for (label, width, height, dpi) in BUILT_IN {
-                            let selected = form.dimensions() == Ok([width, height])
-                                && dpi.is_none_or(|dpi| form.resolution() == Ok(dpi));
-                            if preset_chip(ui, selected, label, [width, height])
-                                .on_hover_text(format!("{width} × {height} px"))
-                                .clicked()
-                            {
-                                changed_option = true;
-                                form.set(width, height, dpi);
-                            }
-                        }
-                        // Here rather than beside the fields, so Tab runs from
-                        // Width to Height to DPI without stopping on it.
-                        if ui.small_button("Swap W/H").on_hover_text("Switch between landscape and portrait").clicked() {
-                            changed_option = true;
-                            std::mem::swap(&mut form.width, &mut form.height);
-                        }
-                        // Without saved presets the button needs no row of its own.
-                        if form.prefs.presets.is_empty() {
-                            changed_option |= save_preset_button(ui, form);
-                        }
-                    });
-                    group(ui, "Pixel art");
-                    ui.horizontal_wrapped(|ui| {
-                        for (width, height) in PIXEL_ART {
-                            let selected = form.pixel_art && form.dimensions() == Ok([width, height]);
-                            if ui
-                                .add(|ui: &mut egui::Ui| preset_chip(ui, selected, &format!("{width} × {height}"), [width, height]))
-                                .on_hover_text("Turns on the pixel grid and picks the Pixel pencil")
-                                .clicked()
-                            {
-                                changed_option = true;
-                                form.set(width, height, None);
-                                form.pixel_art = true;
-                            }
-                        }
-                    });
-                    let mut remove = None;
-                    if !form.prefs.presets.is_empty() {
-                    group(ui, "Your presets");
-                    ui.horizontal_wrapped(|ui| {
-                        for (index, preset) in form.prefs.presets.clone().into_iter().enumerate() {
-                            let response = ui
-                                .push_id(("preset", index), |ui| preset_chip(ui, form.is(&preset), &preset.name, [preset.width, preset.height]))
-                                .inner
-                                .on_hover_text(format!("{} px · {} DPI · right-click to remove", preset.label(), preset.dpi));
-                            if response.clicked() {
-                                changed_option = true;
-                                form.set(preset.width, preset.height, Some(preset.dpi));
-                            }
-                            response.context_menu(|ui| {
-                                if ui.button("Remove preset").clicked() {
-                                    remove = Some(index);
-                                    ui.close();
-                                }
+                    if wide {
+                        ui.horizontal_top(|ui| {
+                            let left = ui.available_width() - DETAILS - 33.0;
+                            ui.vertical(|ui| {
+                                ui.set_width(left);
+                                changed_option |= self.new_canvas_sizes_ui(ui);
                             });
-                        }
-                        changed_option |= save_preset_button(ui, form);
-                    });
-                    }
-                    if let Some(index) = remove {
-                        form.prefs.presets.remove(index);
-                    }
-                    if let Some(mut name) = form.saving.take() {
-                        let mut keep = true;
-                        ui.horizontal(|ui| {
-                            let edit = ui.add(
-                                egui::TextEdit::singleline(&mut name)
-                                    .id(egui::Id::new("new canvas preset name"))
-                                    .hint_text("Preset name")
-                                    .char_limit(40)
-                                    .desired_width(160.0),
-                            );
-                            if !edit.has_focus() && name.is_empty() {
-                                edit.request_focus();
-                            }
-                            let submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                            if ui.button("Save").clicked() || submit {
-                                changed_option = true;
-                                match form.save_preset(&name) {
-                                    Ok(()) => keep = false,
-                                    Err(error) => form.feedback = Some(error),
-                                }
-                            }
-                            if ui.button("Cancel").clicked() {
-                                changed_option = true;
-                                keep = false;
-                            }
+                            ui.add_space(32.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(DETAILS);
+                                changed_option |= self.new_canvas_details_ui(ui);
+                            });
                         });
-                        if keep {
-                            form.saving = Some(name);
-                        }
-                    }
-                    if !form.prefs.recent.is_empty() {
-                        group(ui, "Recent");
-                        ui.horizontal_wrapped(|ui| {
-                            for (index, recent) in form.prefs.recent.clone().into_iter().enumerate() {
-                                if ui
-                                    .push_id(("recent", index), |ui| preset_chip(ui, form.is(&recent), &recent.label(), [recent.width, recent.height]))
-                                    .inner
-                                    .on_hover_text(format!("{} DPI", recent.dpi))
-                                    .clicked()
-                                {
-                                    changed_option = true;
-                                    form.set(recent.width, recent.height, Some(recent.dpi));
-                                }
-                            }
-                        });
-                    }
-                    ui.add_space(6.0);
-                    // A column as wide as the widest label, so larger text
-                    // keeps the fields lined up.
-                    let column = ["Width (px)", "Height (px)", "DPI"]
-                        .into_iter()
-                        .map(|label| {
-                            egui::WidgetText::from(label)
-                                .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body)
-                                .size()
-                                .x
-                                + 12.0
-                        })
-                        .fold(88.0_f32, f32::max);
-                    for (label, id, height) in [
-                        ("Width (px)", "new canvas width", false),
-                        ("Height (px)", "new canvas height", true),
-                    ] {
-                        ui.horizontal(|ui| {
-                            field_label(ui, column, label);
-                            let value = if height { &mut form.height } else { &mut form.width };
-                            let edit = ui.add(
-                                egui::TextEdit::singleline(value)
-                                    .id(egui::Id::new(id))
-                                    .char_limit(16)
-                                    .desired_width(120.0),
-                            );
-                            if edit.changed() {
-                                form.pixel_art = false;
-                            }
-                            if !height && form.focus_width {
-                                edit.request_focus();
-                                form.focus_width = false;
-                            }
-                        });
-                    }
-                    ui.horizontal(|ui| {
-                        field_label(ui, column, "DPI");
-                        ui.add(egui::TextEdit::singleline(&mut form.dpi).char_limit(16).desired_width(120.0));
-                        if let (Ok([width, height]), Ok(dpi)) = (form.dimensions(), form.resolution()) {
-                            let (w, h) = (width as f64 / dpi, height as f64 / dpi);
-                            // Not selectable, so Tab goes from DPI straight on.
-                            ui.add(egui::Label::new(egui::RichText::new(format!("{:.1} × {:.1} cm", w * 2.54, h * 2.54)).weak()).selectable(false))
-                                .on_hover_text(format!("Print size: {w:.2} × {h:.2} in"));
-                        }
-                    });
-                    if let Err(error) = form.resolution() { ui.colored_label(ui.visuals().error_fg_color, error); }
-                    if let Ok([width, height]) = form.dimensions() {
-                        let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 128.0), egui::Sense::hover());
-                        let scale = ((area.width() - 140.0) / width as f32).min(88.0 / height as f32);
-                        let canvas = egui::Rect::from_center_size(area.center() - egui::vec2(0.0, 8.0), egui::vec2(width as f32, height as f32) * scale);
-                        let painter = ui.painter();
-                        painter.rect_filled(area, 8.0, ui.visuals().faint_bg_color);
-                        painter.rect_filled(canvas.translate(egui::vec2(3.0, 3.0)), 2.0, egui::Color32::from_black_alpha(45));
-                        painter.rect_filled(canvas, 2.0, egui::Color32::WHITE);
-                        painter.rect_stroke(canvas, 2.0, egui::Stroke::new(1.0_f32, ui.visuals().selection.stroke.color), egui::StrokeKind::Outside);
-                        painter.text(egui::pos2(canvas.center().x, canvas.bottom() + 10.0), egui::Align2::CENTER_TOP, format!("{width} px"), egui::FontId::proportional(12.0), ui.visuals().text_color());
-                        painter.text(egui::pos2(canvas.right() + 8.0, canvas.center().y), egui::Align2::LEFT_CENTER, format!("{height} px"), egui::FontId::proportional(12.0), ui.visuals().text_color());
-                        ui.add_space(4.0);
-                        ui.weak(format!("{:.1} MP · {:.0} MiB per fully painted layer", width as f64 * height as f64 / 1_000_000.0, (width * height * 4) as f64 / (1024.0 * 1024.0)))
-                            .on_hover_text("Empty areas use sparse storage. Undo, masks, display textures and timelapse use additional memory.");
-                    }
-                    ui.weak("Up to 16,384 px per side and 100 megapixels in total.");
-                    ui.add_space(4.0);
-                    changed_option |= ui.checkbox(&mut self.timelapse.prefs.record_new, "Record a timelapse")
-                        .on_hover_text("Saves a frame as the artwork changes, for speed-paint playback and GIF export in View > Timelapse. Frames go to the Timelapses folder (View > Settings > Storage & folders).")
-                        .clicked();
-                    if let Some(error) = &self.new_canvas_form.feedback {
-                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    } else {
+                        changed_option |= self.new_canvas_sizes_ui(ui);
+                        ui.add_space(8.0);
+                        changed_option |= self.new_canvas_details_ui(ui);
                     }
                 })
                 .inner_rect
@@ -499,7 +692,9 @@ impl Dudel {
             crate::dialogs::dialog_buttons(ui, |ui| {
                 create = ui
                     .add_enabled(
-                        dimensions.is_ok() && self.new_canvas_form.resolution().is_ok() && !self.tab_open_pending(),
+                        dimensions.is_ok()
+                            && self.new_canvas_form.resolution().is_ok()
+                            && !self.tab_open_pending(),
                         crate::workspace::primary_button(ui, "Create canvas"),
                     )
                     .on_hover_text("Enter")

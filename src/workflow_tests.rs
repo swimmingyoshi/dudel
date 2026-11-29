@@ -2641,15 +2641,19 @@ fn new_canvas_keyboard_presets_and_orientation_do_not_submit_the_form() {
     let original = w.app.doc.clone();
     w.app.open_new_canvas();
     w.settle();
-    // Width has initial focus; the preceding controls are the six Pixel art
-    // sizes, Save as preset, Swap and 4K.
-    for _ in 0..9 {
+    // Width has initial focus; the preceding controls are Save as preset,
+    // the six Pixel art sizes and 4K.
+    for _ in 0..8 {
         w.key(egui::Key::Tab, egui::Modifiers::SHIFT);
     }
     w.key(egui::Key::Enter, Default::default());
     assert!(w.app.new_canvas);
     assert_eq!(w.app.new_canvas_form.dimensions(), Ok([3840, 2160]));
-    w.key(egui::Key::Tab, Default::default());
+    // On past the Pixel art sizes, Save as preset, Width, Height and DPI to
+    // Portrait.
+    for _ in 0..11 {
+        w.key(egui::Key::Tab, Default::default());
+    }
     w.key(egui::Key::Enter, Default::default());
     assert!(w.app.new_canvas);
     assert_eq!(w.app.new_canvas_form.dimensions(), Ok([2160, 3840]));
@@ -2692,9 +2696,9 @@ fn new_canvas_keyboard_submission_uses_current_field_text_and_blocks_artwork_sho
     let created = w.app.doc.clone();
     w.app.open_new_canvas();
     w.settle();
-    // Width, height, DPI, the timelapse option, the form's scroll area (the
-    // form is taller than this 700-point window) and Create come before Cancel.
-    for _ in 0..6 {
+    // Width, Height, DPI, Portrait, Landscape, the timelapse option and
+    // Create come before Cancel.
+    for _ in 0..7 {
         w.key(egui::Key::Tab, Default::default());
     }
     w.key(egui::Key::Enter, Default::default());
