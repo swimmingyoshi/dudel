@@ -177,7 +177,10 @@ mod windows_only {
                     RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
                 },
             },
-            UI::Shell::{IShellLinkW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellLink},
+            UI::Shell::{
+                IShellLinkW, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_IDLIST, SHCNF_PATHW,
+                SHChangeNotify, ShellLink,
+            },
         },
         core::{HSTRING, Interface, PCWSTR},
     };
@@ -406,6 +409,9 @@ mod windows_only {
                 shell.SetWorkingDirectory(&HSTRING::from(folder.as_os_str()))?;
             }
             shell.SetDescription(&HSTRING::from("Dudel drawing app"))?;
+            // Named, so the shortcut shows Dudel's icon even before Windows
+            // has read the program's own.
+            shell.SetIconLocation(&HSTRING::from(program.as_os_str()), 0)?;
             file.Save(&HSTRING::from(link.as_os_str()), true)
         })
     }
@@ -523,6 +529,32 @@ mod windows_only {
         ) {
             let _ = write(&key, name, &value);
         }
+        // Windows remembers each file's icon: a copy updated from a version
+        // without one (before 0.7) kept a blank icon on its shortcuts and in
+        // File Explorer. Save the shortcuts again and say what changed.
+        let program = folder.join(PROGRAM);
+        for link in shortcuts().into_iter().flatten() {
+            if shortcut_program(&link).is_some_and(|p| p.starts_with(folder)) {
+                let _ = create_shortcut(&link, &program);
+                item_changed(&link);
+            }
+        }
+        item_changed(&program);
+        files_changed();
+    }
+
+    /// Tells File Explorer that `path` changed, so it draws it afresh.
+    fn item_changed(path: &Path) {
+        let wide = HSTRING::from(path.as_os_str());
+        // SAFETY: the path is a NUL-terminated wide string that outlives the call.
+        unsafe {
+            SHChangeNotify(
+                SHCNE_UPDATEITEM,
+                SHCNF_PATHW,
+                Some(wide.as_ptr() as *const _),
+                None,
+            )
+        };
     }
 
     /// `dudel.exe --uninstall`, which Windows runs from Add or remove
