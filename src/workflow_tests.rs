@@ -6065,10 +6065,14 @@ fn tool_windows_open_as_palettes_in_the_palette_styles_and_as_windows_in_classic
         w.text("Open model…");
         w.text("Nothing to go back to yet. Every change you make adds a step.");
         assert!(!w.app.model_view.open && !w.app.references.open);
+        // As a palette the model still counts as shown, so its layout lines
+        // stay on the canvas.
+        assert!(w.app.model_shown());
         // Closed from the Window menu like any palette.
         w.app.hide_palette(Palette::Model);
         w.settle();
         assert!(!w.app.palette_present(Palette::Model));
+        assert!(!w.app.model_shown());
     }
     // Classic has no palettes: the 3D model is a window.
     let mut w = Workspace::sized([1600.0, 1000.0]);

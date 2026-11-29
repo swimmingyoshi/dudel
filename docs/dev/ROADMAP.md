@@ -218,6 +218,9 @@ and starts on, since each waits until used.
       sources and sizes.
 - [x] New canvas in two columns, the preview beside the fields.
 - [x] 3D model, References, Mixing palette and History as dockable palettes.
+- [x] 3D: paint on the model itself (strokes through the texture point under
+      the pen, breaking at seams) and place the UV layout on the canvas
+      (move, scale from corners, turn, mirror; `src/model_paint.rs`).
 - [ ] The owner's pen pass on all of the above.
 
 0.8: 3D layers (editable camera, saved in the project). Painting directly on

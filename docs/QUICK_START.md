@@ -44,6 +44,20 @@ pick one, or click it on the model, and it gets a folder of its name in
 Layers; what you paint in that folder goes only on that part. **Whole model**
 goes back to the layers outside the parts' folders, which paint every part.
 
+**Paint on the model itself:** with Canvas on the model on, set Dragging to
+**paints it** and paint on the model in the 3D picture. The brush in hand
+paints the canvas where that point of the model is, so the model and the
+canvas change together; the Eraser tool erases the same way. Each stroke is one
+undo step. Where the pen crosses a seam or leaves the model, the line breaks
+instead of running across the canvas. Brush sizes are in canvas pixels.
+
+**Place the layout:** under **Layout placement**, **Arrange on canvas** lets you
+drag the layout's square around the canvas and scale it from its corners (the
+canvas paints nothing until **Done arranging**). **Turn** and **Mirror** turn or
+flip it, **At** and **Size** place it exactly, and **Reset** puts it back on the
+whole canvas. The model wears whatever is under the layout, so a texture can
+share a canvas with other art.
+
 ## Find actions and keep track of your target
 
 In current development builds, **Edit > Find a command** (`Ctrl+K` or

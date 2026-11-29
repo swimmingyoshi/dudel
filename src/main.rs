@@ -162,6 +162,7 @@ mod extras;
 mod focus;
 mod history_scrubber;
 mod mixing_palette;
+mod model_paint;
 mod pen_settings;
 mod pressure_fit;
 mod resume;

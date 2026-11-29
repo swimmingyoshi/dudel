@@ -46,6 +46,8 @@ enum Drag {
     Turn,
     Move,
     Light,
+    /// Paints the canvas where the pen is on the model.
+    Paint,
 }
 
 /// Which texture is shown: the canvas's change count and sampling step.
@@ -62,6 +64,8 @@ struct ViewKey {
     focus: Option<u16>,
     /// The canvas as a texture, on this material or on all.
     paint: Option<(TextureKey, Option<u16>)>,
+    /// Where the texture layout lies on the canvas.
+    placement: mesh_render::Placement,
     size: [usize; 2],
     samples: usize,
 }
@@ -169,6 +173,17 @@ pub(crate) struct ModelView {
     error: Option<String>,
     /// Screenshots wait for the workers.
     wait: bool,
+    /// Where the texture layout lies on the canvas.
+    pub(crate) placement: mesh_render::Placement,
+    /// Pen input on the canvas moves and scales the layout.
+    pub(crate) arranging: bool,
+    pub(crate) arrange: Option<crate::model_paint::ArrangeDrag>,
+    /// A stroke painted from the model is under way.
+    pub(crate) model_stroke: bool,
+    /// Its last point on the canvas and the part it was on.
+    pub(crate) model_last: Option<([f32; 2], u16)>,
+    /// Where the picture was last shown, on screen.
+    picture_rect: Option<egui::Rect>,
 }
 
 /// The model as it goes onto a layer, cut to its bounds.
@@ -258,6 +273,7 @@ fn draw(
         paint: key.paint.and_then(|(_, material)| {
             let (_, painted) = texture.as_ref()?;
             Some(Paint {
+                placement: key.placement,
                 texture: painted.base.clone(),
                 material,
                 parts: painted.parts.clone(),
@@ -390,6 +406,7 @@ impl ModelView {
             clay: self.look.clay,
             focus: self.focus(),
             paint,
+            placement: self.placement,
             size,
             samples: if moving || (busy && self.paint) { 1 } else { 2 },
         }
@@ -409,6 +426,8 @@ struct Asked {
     ruler: Option<bool>,
     /// Paint this part, or the whole model.
     part: Option<Option<u16>>,
+    /// Points painted on the model this frame.
+    paint: Vec<crate::model_paint::ModelPoint>,
 }
 
 /// A model with parts that can each have a folder.
@@ -437,6 +456,18 @@ fn controls_ui(
             (Drag::Light, "moves the light", "Dragging on the picture moves where the light comes from; the right button always does"),
         ] {
             ui.selectable_value(&mut view.drag, drag, label).on_hover_text(hint);
+        }
+        let can_paint = view.paint && mesh.has_uv;
+        if ui
+            .add_enabled(can_paint, egui::Button::selectable(view.drag == Drag::Paint, "paints it"))
+            .on_hover_text("Dragging on the model paints the canvas there, with the brush in hand")
+            .on_disabled_hover_text("Turn on Canvas on the model first")
+            .clicked()
+        {
+            view.drag = Drag::Paint;
+        }
+        if !can_paint && view.drag == Drag::Paint {
+            view.drag = Drag::Turn;
         }
     });
     ui.horizontal_wrapped(|ui| {
@@ -565,6 +596,8 @@ fn controls_ui(
                 }
             });
         }
+        ui.label("Layout placement");
+        crate::model_paint::placement_ui(ui, &mut view.placement, &mut view.arranging, canvas);
     });
     if has_parts(mesh) {
         parts_ui(view, ui, mesh, asked);
@@ -675,6 +708,7 @@ fn picture_ui(
         egui::Rect::from_center_size(whole.center(), (shape * fit).max(egui::vec2(1.0, 1.0)));
     ui.painter()
         .rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
+    view.picture_rect = Some(rect);
     let pixels = rect.size() * ui.ctx().pixels_per_point();
     let scale = (MAX_PICTURE / pixels.max_elem()).min(1.0);
     let size = [pixels.x, pixels.y].map(|v| ((v * scale).round() as usize).max(1));
@@ -682,6 +716,35 @@ fn picture_ui(
         let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
         ui.painter()
             .image(texture.id(), rect, all, egui::Color32::WHITE);
+    }
+    // Painting on the model: each pen position becomes the texture point
+    // under it, on the canvas.
+    let painting = view.drag == Drag::Paint && view.paint && mesh.has_uv;
+    let primary = |r: &egui::Response| r.dragged_by(egui::PointerButton::Primary);
+    if painting
+        && (response.drag_started_by(egui::PointerButton::Primary)
+            || primary(&response)
+            || response.drag_stopped_by(egui::PointerButton::Primary)
+            || response.clicked())
+    {
+        let pointer = response
+            .interact_pointer_pos()
+            .or_else(|| ui.input(|i| i.pointer.latest_pos()));
+        let size = [
+            rect.width().max(1.0) as usize,
+            rect.height().max(1.0) as usize,
+        ];
+        let hit = pointer.and_then(|p| {
+            let at = p - rect.min;
+            mesh_render::hit(mesh, &view.camera, size, [at.x, at.y])
+        });
+        let tap = response.clicked();
+        asked.paint.push(crate::model_paint::ModelPoint {
+            at: hit.map(|h| crate::model_paint::canvas_point(&view.placement, h.uv, canvas)),
+            material: hit.map(|h| h.material),
+            start: response.drag_started_by(egui::PointerButton::Primary) || tap,
+            end: response.drag_stopped_by(egui::PointerButton::Primary) || tap,
+        });
     }
     let by = response.drag_delta();
     if by != egui::Vec2::ZERO {
@@ -708,11 +771,13 @@ fn picture_ui(
                 *yaw = (*yaw + by.x * turn).rem_euclid(std::f32::consts::TAU);
                 *pitch = (*pitch - by.y * turn).clamp(-1.55, 1.55);
             }
+            Drag::Paint => {}
         }
     }
     let parts = has_parts(mesh);
     // A click picks the part under it to paint.
     if parts
+        && !painting
         && response.clicked()
         && let Some(at) = response.interact_pointer_pos()
     {
@@ -732,7 +797,9 @@ fn picture_ui(
             view.camera.zoom(factor);
         }
     }
-    let hint = if parts {
+    let hint = if painting {
+        "Paint on the model with the brush in hand\nMiddle button: move · right button: light · scroll or pinch: zoom"
+    } else if parts {
         "Click a part to paint it\nMiddle button: move · right button: light · scroll or pinch: zoom"
     } else {
         "Middle button: move · right button: light · scroll or pinch: zoom"
@@ -968,23 +1035,39 @@ impl Dudel {
 
     /// The texture layout over the canvas.
     pub(crate) fn paint_model_layout(&self, painter: &egui::Painter, view: crate::view::View) {
+        self.paint_model_arrange(painter, view);
         let model = &self.model_view;
-        if !model.open || !model.show_layout {
+        if !self.model_shown() || !model.show_layout {
             return;
         }
         let Some(layout) = &model.layout else {
             return;
         };
         let color = model.layout_color.unwrap_or(LAYOUT_COLOR);
+        let size = [self.doc.width as f32, self.doc.height as f32];
+        let placement = model.placement;
+        let to_screen = |uv: [f32; 2]| {
+            let at = placement.apply(uv);
+            view.to_screen(egui::pos2(at[0] * size[0], at[1] * size[1]))
+        };
         if let Some(texture) = &layout.texture {
-            crate::animation_cache::paint_tinted(painter, view, texture, color);
+            // The lines' picture spans the texture square, wherever it lies.
+            let mut mesh = egui::Mesh::with_texture(texture.id());
+            for uv in [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] {
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos: to_screen(uv),
+                    uv: egui::pos2(uv[0], uv[1]),
+                    color,
+                });
+            }
+            mesh.indices.extend([0, 1, 2, 0, 2, 3]);
+            painter.add(egui::Shape::mesh(mesh));
             return;
         }
         let stroke = egui::Stroke::new(1.0_f32, color);
-        let size = [self.doc.width as f32, self.doc.height as f32];
         let clip = painter.clip_rect();
         for edge in &layout.edges {
-            let line = edge.map(|p| view.to_screen(egui::pos2(p[0] * size[0], p[1] * size[1])));
+            let line = edge.map(to_screen);
             if egui::Rect::from_two_pos(line[0], line[1])
                 .expand(1.0)
                 .intersects(clip)
@@ -1217,9 +1300,27 @@ impl Dudel {
         } else {
             self.follow_model_ruler();
         }
+        if !asked.paint.is_empty() {
+            self.model_paint(std::mem::take(&mut asked.paint));
+        }
     }
 
     /// A ball in two parts wearing the canvas, for screenshots.
+    /// The model fixture with its layout placed on part of the canvas, being
+    /// arranged, and the picture ready to paint on.
+    pub(crate) fn model_arrange_capture_fixture(&mut self) {
+        self.model_capture_fixture();
+        self.model_view.show_layout = true;
+        self.model_view.placement = mesh_render::Placement {
+            offset: [0.3, 0.2],
+            scale: [0.55, 0.55],
+            turns: 1,
+            mirror: false,
+        };
+        self.model_view.arranging = true;
+        self.model_view.drag = Drag::Paint;
+    }
+
     /// The model fixture with a shading guide placed from it.
     pub(crate) fn shading_guide_capture_fixture(&mut self) {
         self.model_capture_fixture();
@@ -1301,6 +1402,151 @@ mod tests {
             crate::workspace::theme(ctx);
             app.model_view_ui(ctx);
         });
+    }
+
+    fn frame_with(app: &mut Dudel, ctx: &egui::Context, events: Vec<egui::Event>, time: f64) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 900.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            crate::workspace::theme(ctx);
+            app.model_view_ui(ctx);
+        });
+    }
+
+    #[test]
+    fn dragging_on_the_model_paints_the_canvas_where_the_texture_point_is() {
+        let mut app = with_ball();
+        app.doc = Document::new(256, 256);
+        app.model_view.open = true;
+        app.model_view.paint = true;
+        app.model_view.drag = Drag::Paint;
+        app.color = [20, 120, 220];
+        app.brush.size = 6.0;
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        for _ in 0..6 {
+            time += 0.05;
+            frame_with(&mut app, &ctx, vec![], time);
+        }
+        let rect = app.model_view.picture_rect.expect("the picture is shown");
+        let center = rect.center();
+        // Where the middle of the picture lands on the canvas.
+        let mesh = app.model_view.model.as_ref().unwrap().mesh.clone();
+        let size = [rect.width() as usize, rect.height() as usize];
+        let middle = mesh_render::hit(
+            &mesh,
+            &app.model_view.camera,
+            size,
+            [rect.width() / 2.0, rect.height() / 2.0],
+        )
+        .expect("the ball fills the middle");
+        let target =
+            crate::model_paint::canvas_point(&app.model_view.placement, middle.uv, [256, 256]);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut events = vec![vec![
+            egui::Event::PointerMoved(center),
+            button(center, true),
+        ]];
+        for step in 1..=6 {
+            events.push(vec![egui::Event::PointerMoved(
+                center + egui::vec2(step as f32 * 2.0, 0.0),
+            )]);
+        }
+        events.push(vec![button(center + egui::vec2(12.0, 0.0), false)]);
+        for frame_events in events {
+            time += 0.05;
+            frame_with(&mut app, &ctx, frame_events, time);
+        }
+        crate::workflow_tests::finish_jobs(&mut app);
+        assert!(
+            !app.model_view.model_stroke && !app.stroking,
+            "the stroke ended"
+        );
+        let at = |app: &Dudel, x: f32, y: f32| {
+            let layer = &app.doc.layers[app.doc.active];
+            let index = y as usize * 256 + x as usize;
+            layer.pixels.rgba(index)
+        };
+        let painted = at(&app, target[0], target[1]);
+        assert!(
+            painted[3] > 0,
+            "paint under the pen: {painted:?} at {target:?}"
+        );
+        assert!(painted[2] > painted[0], "in the brush's color: {painted:?}");
+        // Far from the stroke, nothing.
+        let far = [(target[0] + 128.0) % 256.0, (target[1] + 128.0) % 256.0];
+        assert_eq!(at(&app, far[0], far[1])[3], 0);
+        // One stroke, one undo step.
+        app.undo();
+        crate::workflow_tests::finish_jobs(&mut app);
+        assert_eq!(at(&app, target[0], target[1])[3], 0);
+        assert!(!app.history.can_undo());
+    }
+
+    #[test]
+    fn a_seam_or_leaving_the_model_breaks_the_line_instead_of_crossing_the_canvas() {
+        use crate::model_paint::ModelPoint;
+        let mut app = Dudel {
+            doc: Document::new(256, 256),
+            ..Default::default()
+        };
+        app.brush.size = 4.0;
+        let point = |x: f32, start: bool, end: bool| ModelPoint {
+            at: Some([x, 128.0]),
+            material: Some(0),
+            start,
+            end,
+        };
+        // Two short runs at either side of the canvas, joined on the model
+        // across a seam: the gap between them stays bare.
+        app.model_paint(vec![
+            point(10.0, true, false),
+            point(20.0, false, false),
+            point(236.0, false, false),
+            point(246.0, false, true),
+        ]);
+        crate::workflow_tests::finish_jobs(&mut app);
+        let alpha =
+            |app: &Dudel, x: usize| app.doc.layers[app.doc.active].pixels.rgba(128 * 256 + x)[3];
+        assert!(alpha(&app, 15) > 0 && alpha(&app, 240) > 0);
+        assert_eq!(alpha(&app, 128), 0, "no line across the canvas");
+        // Off the model, the pen lifts until it comes back.
+        let mut app = Dudel {
+            doc: Document::new(256, 256),
+            ..Default::default()
+        };
+        app.brush.size = 4.0;
+        app.model_paint(vec![
+            point(10.0, true, false),
+            point(30.0, false, false),
+            ModelPoint {
+                at: None,
+                material: None,
+                start: false,
+                end: false,
+            },
+            point(90.0, false, false),
+            point(100.0, false, true),
+        ]);
+        crate::workflow_tests::finish_jobs(&mut app);
+        assert!(alpha(&app, 20) > 0 && alpha(&app, 95) > 0);
+        assert_eq!(alpha(&app, 60), 0, "lifted while off the model");
+        assert!(app.history.can_undo());
+        app.undo();
+        crate::workflow_tests::finish_jobs(&mut app);
+        assert!(!app.history.can_undo(), "one stroke, one undo step");
     }
 
     fn with_ball() -> Dudel {

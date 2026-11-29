@@ -139,8 +139,79 @@ pub struct Look {
     pub focus: Option<u16>,
 }
 
+/// Where a model's texture layout lies on the canvas: its texture
+/// coordinates mirrored and turned by quarter turns about the middle of
+/// the square, then scaled and moved. The identity puts the square on the
+/// whole canvas, as a model's own texture would be.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Placement {
+    /// Where the square's top-left corner lands, as a share of the canvas.
+    pub offset: [f32; 2],
+    /// The square's size as a share of the canvas, across and down.
+    pub scale: [f32; 2],
+    /// Quarter turns clockwise, 0 to 3.
+    pub turns: u8,
+    /// Mirrored left to right before turning.
+    pub mirror: bool,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self {
+            offset: [0.0, 0.0],
+            scale: [1.0, 1.0],
+            turns: 0,
+            mirror: false,
+        }
+    }
+}
+
+impl Placement {
+    /// The canvas point (as shares of it) for texture coordinates `uv`.
+    pub fn apply(&self, uv: [f32; 2]) -> [f32; 2] {
+        let [mut u, v] = uv;
+        if self.mirror {
+            u = 1.0 - u;
+        }
+        let [u, v] = match self.turns % 4 {
+            0 => [u, v],
+            1 => [1.0 - v, u],
+            2 => [1.0 - u, 1.0 - v],
+            _ => [v, 1.0 - u],
+        };
+        [
+            self.offset[0] + u * self.scale[0],
+            self.offset[1] + v * self.scale[1],
+        ]
+    }
+    /// The texture coordinates that land on canvas point `at`, the reverse
+    /// of `apply`.
+    pub fn invert(&self, at: [f32; 2]) -> [f32; 2] {
+        let [u, v] = [0, 1].map(|i| (at[i] - self.offset[i]) / self.scale[i]);
+        let [mut u, v] = match self.turns % 4 {
+            0 => [u, v],
+            1 => [v, 1.0 - u],
+            2 => [1.0 - u, 1.0 - v],
+            _ => [1.0 - v, u],
+        };
+        if self.mirror {
+            u = 1.0 - u;
+        }
+        [u, v]
+    }
+    /// How much a texel of the square is enlarged on the canvas.
+    fn area(&self) -> f32 {
+        (self.scale[0] * self.scale[1]).abs().max(1e-6)
+    }
+    pub fn is_identity(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Paint {
+    /// Where the texture layout lies on these textures (the canvas).
+    pub placement: Placement,
     pub texture: Arc<Texture>,
     /// Only on this material; on all without one.
     pub material: Option<u16>,
@@ -222,6 +293,11 @@ impl Scene<'_> {
             None if self.look.clay => None,
             None => self.mesh.materials[material as usize].texture.as_deref(),
         }
+    }
+    /// Where the canvas painted on `material` is placed, if it is.
+    fn placement(&self, material: u16) -> Option<Placement> {
+        let paint = self.look.paint.as_ref()?;
+        paint.on(material).map(|_| paint.placement)
     }
     fn color(&self, material: u16) -> [f32; 3] {
         let color = match self.look.paint.as_ref().and_then(|p| p.on(material)) {
@@ -309,7 +385,8 @@ impl Scene<'_> {
             let [w, h] = texture.size().map(|v| v as f32);
             let [p, q, r] = corner.map(|c| c.uv);
             let uv = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-            texture.level(uv.abs() * w * h / area.abs())
+            let placed = self.placement(material).map_or(1.0, |p| p.area());
+            texture.level(uv.abs() * placed * w * h / area.abs())
         });
         out.push(Piece {
             at,
@@ -328,6 +405,10 @@ impl Scene<'_> {
         if let Some(texture) = self.texture(piece.material) {
             let over = 1.0 / blend(piece.over);
             let uv = [0, 1].map(|c| blend([piece.uv[0][c], piece.uv[1][c], piece.uv[2][c]]) * over);
+            let uv = match self.placement(piece.material) {
+                Some(placement) => placement.apply(uv),
+                None => uv,
+            };
             let texel = texture.sample(uv, piece.level as usize, self.look.sharp);
             if texel[3] < 128.0 {
                 return None;
@@ -536,6 +617,21 @@ pub fn render(
 
 /// The material seen at `at` in a picture of `size`, if any.
 pub fn pick(mesh: &Mesh, camera: &Camera, size: [usize; 2], at: [f32; 2]) -> Option<u16> {
+    hit(mesh, camera, size, at).map(|hit| hit.material)
+}
+
+/// What is seen at a point of the picture: the nearest surface's material
+/// and its texture coordinates there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub material: u16,
+    pub uv: [f32; 2],
+}
+
+/// The surface seen at `at` in a picture of `size`, if any, with its
+/// texture coordinates worked out with perspective, as the picture shows
+/// the texture.
+pub fn hit(mesh: &Mesh, camera: &Camera, size: [usize; 2], at: [f32; 2]) -> Option<Hit> {
     if size[0] == 0 || size[1] == 0 || mesh.triangles.is_empty() {
         return None;
     }
@@ -550,7 +646,7 @@ pub fn pick(mesh: &Mesh, camera: &Camera, size: [usize; 2], at: [f32; 2]) -> Opt
         light: [0.0, 0.0, 1.0],
         samples: 1,
     };
-    let mut best: Option<(f32, u16)> = None;
+    let mut best: Option<(f32, Hit)> = None;
     for piece in scene.pieces(0..mesh.triangles.len()) {
         let [a, b, c] = piece.at;
         let weight = |p: [f32; 2], q: [f32; 2]| {
@@ -562,10 +658,17 @@ pub fn pick(mesh: &Mesh, camera: &Camera, size: [usize; 2], at: [f32; 2]) -> Opt
         }
         let near = dot(weight, piece.depth);
         if best.is_none_or(|(depth, _)| near > depth) {
-            best = Some((near, piece.material));
+            let over = 1.0 / dot(weight, piece.over);
+            let uv = [0, 1]
+                .map(|c| dot(weight, [piece.uv[0][c], piece.uv[1][c], piece.uv[2][c]]) * over);
+            let hit = Hit {
+                material: piece.material,
+                uv,
+            };
+            best = Some((near, hit));
         }
     }
-    best.map(|(_, material)| material)
+    best.map(|(_, hit)| hit)
 }
 
 /// The texture layout as thin lines on a transparent picture of `size`.
@@ -717,6 +820,7 @@ mod tests {
         ];
         let look = Look {
             paint: Some(Paint {
+                placement: Default::default(),
                 texture: Arc::new(Texture::new([2, 2], texels.concat()).unwrap()),
                 material: Some(1),
                 parts: Vec::new(),
@@ -737,6 +841,7 @@ mod tests {
         let green = Arc::new(Texture::new([1, 1], vec![0, 255, 0, 255]).unwrap());
         let mut look = Look {
             paint: Some(Paint {
+                placement: Default::default(),
                 texture: blue,
                 material: None,
                 parts: vec![(0, green)],
@@ -759,6 +864,99 @@ mod tests {
         assert_eq!(pick(&mesh, &front(), [64, 64], [32.0, 32.0]), Some(0));
         assert_eq!(pick(&mesh, &front(), [64, 64], [16.0, 16.0]), Some(1));
         assert_eq!(pick(&mesh, &front(), [64, 64], [-5.0, 32.0]), None);
+    }
+
+    #[test]
+    fn a_hit_tells_the_texture_point_under_the_pointer() {
+        let mesh = squares();
+        // The middle of the near square is the middle of its texture.
+        let middle = hit(&mesh, &front(), [64, 64], [32.0, 32.0]).unwrap();
+        assert_eq!(middle.material, 0);
+        assert!(
+            (middle.uv[0] - 0.5).abs() < 0.02 && (middle.uv[1] - 0.5).abs() < 0.02,
+            "{middle:?}"
+        );
+        // Left of the middle is further left on the texture, above is higher.
+        let left = hit(&mesh, &front(), [64, 64], [26.0, 32.0]).unwrap();
+        let up = hit(&mesh, &front(), [64, 64], [32.0, 27.0]).unwrap();
+        assert!(
+            left.uv[0] < middle.uv[0] - 0.1 && (left.uv[1] - 0.5).abs() < 0.02,
+            "{left:?}"
+        );
+        assert!(up.uv[1] < middle.uv[1] - 0.1, "{up:?}");
+        // What the picture shows there is the texture's color at that point:
+        // a texture red on its left half and green on its right.
+        let texture = Arc::new(Texture::new([2, 1], vec![255, 0, 0, 255, 0, 255, 0, 255]).unwrap());
+        let look = Look {
+            paint: Some(Paint {
+                placement: Default::default(),
+                texture,
+                material: Some(0),
+                parts: Vec::new(),
+            }),
+            ..colors()
+        };
+        let image = draw(&mesh, &front(), &look, [64, 64], 1);
+        assert_eq!(at(&image, 64, 28, 32)[..3], [255, 0, 0]);
+        assert_eq!(at(&image, 64, 36, 32)[..3], [0, 255, 0]);
+    }
+
+    #[test]
+    fn a_placement_moves_the_layout_and_comes_back() {
+        let placements = [
+            Placement::default(),
+            Placement {
+                offset: [0.25, 0.1],
+                scale: [0.5, 0.5],
+                turns: 1,
+                mirror: false,
+            },
+            Placement {
+                offset: [-0.2, 0.3],
+                scale: [1.5, 0.75],
+                turns: 3,
+                mirror: true,
+            },
+        ];
+        for placement in placements {
+            for uv in [[0.0, 0.0], [0.3, 0.8], [1.0, 1.0], [0.5, 0.1]] {
+                let back = placement.invert(placement.apply(uv));
+                assert!(
+                    (back[0] - uv[0]).abs() < 1e-5 && (back[1] - uv[1]).abs() < 1e-5,
+                    "{placement:?} {uv:?} {back:?}"
+                );
+            }
+        }
+        // Half size in the top-left quarter, then turned a quarter: the
+        // square's top-left corner goes to the quarter's top-right.
+        let quarter = Placement {
+            scale: [0.5, 0.5],
+            ..Placement::default()
+        };
+        assert_eq!(quarter.apply([1.0, 1.0]), [0.5, 0.5]);
+        let turned = Placement {
+            turns: 1,
+            ..quarter
+        };
+        assert_eq!(turned.apply([0.0, 0.0]), [0.5, 0.0]);
+        // Placed on the right half, the picture samples the canvas there.
+        let mesh = squares();
+        let texture = Arc::new(Texture::new([2, 1], vec![255, 0, 0, 255, 0, 255, 0, 255]).unwrap());
+        let look = Look {
+            paint: Some(Paint {
+                placement: Placement {
+                    offset: [0.5, 0.0],
+                    scale: [0.5, 1.0],
+                    ..Placement::default()
+                },
+                texture,
+                material: Some(0),
+                parts: Vec::new(),
+            }),
+            ..colors()
+        };
+        let image = draw(&mesh, &front(), &look, [64, 64], 1);
+        assert_eq!(at(&image, 64, 28, 32)[..3], [0, 255, 0]);
     }
 
     #[test]
@@ -843,6 +1041,7 @@ mod tests {
             println!("2048 px texture: {built:.1} ms");
             let look = Look {
                 paint: Some(Paint {
+                    placement: Default::default(),
                     texture: Arc::new(texture),
                     material: None,
                     parts: Vec::new(),

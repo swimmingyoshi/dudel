@@ -727,7 +727,10 @@ impl Dudel {
         // start on the canvas until it closes, a moment later.
         self.canvas_layer = Some(response.layer_id);
         self.quick_menu_input(ctx, area, response.layer_id);
-        let packets: &[input::Packet] = if self.text_finishing() || self.quick_menu_blocks_canvas()
+        // A stroke painted from the 3D model owns the brush until it ends.
+        let packets: &[input::Packet] = if self.text_finishing()
+            || self.quick_menu_blocks_canvas()
+            || self.model_stroke_active()
         {
             &[]
         } else {
@@ -760,6 +763,7 @@ impl Dudel {
                         }
                     }
                     self.cancel_affine_preview();
+                    self.cancel_model_arrange();
                     self.cancel_reference_drag();
                     self.finish_line_drag();
                     if self.move_drag.is_some()
@@ -793,6 +797,10 @@ impl Dudel {
                 && !(start && (sidebar_edge || on_ruler));
             let on_canvas = inside && on_workspace;
             if self.guide_packet(area, &view, pos, at, start, end, navigation_allowed) {
+                continue;
+            }
+            // Arranging a 3D model's layout takes the canvas's pen input.
+            if (on_workspace || !start) && self.model_arrange_packet(view, pos, at, start, end) {
                 continue;
             }
             if start && on_canvas && navigation_allowed {
