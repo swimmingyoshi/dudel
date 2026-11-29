@@ -426,4 +426,30 @@ mod tests {
         assert!(app.modified);
         assert!(app.path.is_none());
     }
+    #[test]
+    fn a_project_left_zoomed_in_reopens_there() {
+        let mut app = Dudel::default();
+        let open = |app: &mut Dudel, path: &str| {
+            app.commit_load(
+                path.into(),
+                LoadKind::Project,
+                app.revision,
+                false,
+                Ok(Document::new(40, 30)),
+            );
+        };
+        open(&mut app, "first.dudel");
+        app.auto_fit = false;
+        app.zoom = 4.0;
+        app.pan = crate::egui::vec2(12.0, 7.0);
+        app.mirror = true;
+        // Opening another project in its place remembers where this one was.
+        open(&mut app, "second.dudel");
+        // The other project opens fitted (a zoom of 0 fits on the next frame).
+        assert!(app.zoom == 0.0 && !app.mirror);
+        open(&mut app, "first.dudel");
+        assert_eq!(app.zoom, 4.0);
+        assert_eq!(app.pan, crate::egui::vec2(12.0, 7.0));
+        assert!(app.mirror && !app.auto_fit);
+    }
 }

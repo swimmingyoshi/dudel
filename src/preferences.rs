@@ -43,6 +43,9 @@ pub struct Preferences {
     /// Optional features turned on or off (Settings › Optional features).
     #[serde(default)]
     pub extras: crate::extras::Extras,
+    /// Where recent projects were left (Optional features › Resume).
+    #[serde(default)]
+    pub places: Vec<crate::resume::Place>,
     #[serde(default = "default_secondary")]
     pub secondary: [u8; 3],
     #[serde(default)]
@@ -239,6 +242,16 @@ mod tests {
                 focus_mode: false,
                 ..Default::default()
             },
+            places: vec![crate::resume::Place {
+                path: "painting.dudel".into(),
+                size: [640, 480],
+                zoom: 1.5,
+                pan: [3.0, 4.0],
+                rotation: 0.25,
+                mirror: true,
+                tool: "Fill".into(),
+                active: 0,
+            }],
             secondary: [1, 2, 3],
             recent_colors: vec![[9, 9, 9]],
             text: Default::default(),
@@ -294,6 +307,7 @@ mod tests {
         let restored = Preferences::decode(&serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(restored.seen_version, p.seen_version);
         assert_eq!(restored.extras, p.extras);
+        assert_eq!(restored.places, p.places);
         assert_eq!(restored.theme, p.theme);
         assert_eq!(restored.interface, p.interface);
         assert_eq!(restored.brushes[0].size, 42.0);

@@ -183,6 +183,8 @@ impl Dudel {
         let mut document = document;
         let guides = document.guides.take();
         let references = std::mem::take(&mut document.references);
+        // The project being left, before its view and path go.
+        self.remember_place();
         self.clear_recovery();
         self.doc = document;
         self.observed_canvas_frame = *self.doc.canvas_frame;
@@ -219,6 +221,7 @@ impl Dudel {
         }
         self.timelapse_document_changed(fresh_canvas);
         self.heap_compact_pending = true;
+        self.resume_place();
     }
     /// A canvas made from the New canvas window's Pixel art row: the pixel
     /// grid on, a pixel brush in hand (the built-in Pixel pencil is added to

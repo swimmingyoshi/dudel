@@ -160,6 +160,7 @@ mod touch_keyboard;
 use dudel_ui as ui;
 mod extras;
 mod focus;
+mod resume;
 mod update;
 mod value_view;
 mod vector_layer;
@@ -494,6 +495,8 @@ struct Dudel {
     value_view: value_view::ValueView,
     /// View › Focus mode: only the canvas and a small island.
     focus: bool,
+    /// Where recent saved projects were left, to resume them there.
+    places: Vec<resume::Place>,
     recovery_path: Option<PathBuf>,
     clipboard_backend: Option<arboard::Clipboard>,
     pending_clipboard: std::collections::BTreeMap<u64, clipboard::Action>,
@@ -791,6 +794,7 @@ impl Default for Dudel {
             extras: Default::default(),
             value_view: Default::default(),
             focus: false,
+            places: Vec::new(),
             recovery_path: None,
             clipboard_backend: None,
             pending_clipboard: Default::default(),
@@ -1009,6 +1013,7 @@ impl Dudel {
         self.brush_license = p.brush_license.chars().take(100).collect();
         self.recent = p.recent;
         self.extras = p.extras;
+        self.places = p.places;
         self.secondary = p.secondary;
         self.recent_colors = p.recent_colors;
         self.text_style = p.text;
@@ -1077,6 +1082,7 @@ impl Dudel {
             tool_panel_override: self.tool_panel_override,
             recent: self.recent.clone(),
             extras: self.extras.clone(),
+            places: self.places.clone(),
             secondary: self.secondary,
             recent_colors: self.recent_colors.clone(),
             text: self.text_style.clone(),
@@ -1242,6 +1248,7 @@ impl eframe::App for Dudel {
         {
             return;
         }
+        self.remember_place();
         if let Ok(source) = self.encode_preferences() {
             storage.set_string(preferences::KEY, source.clone());
             if let Some(handle) = &self.settings_store {

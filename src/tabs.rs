@@ -489,6 +489,7 @@ impl Dudel {
     /// Park the active project and bring tab `index` forward. Callers ensure
     /// the active project is settled.
     fn switch_tab_now(&mut self, index: usize) {
+        self.remember_place();
         self.finish_layer_rename(true);
         self.cancel_gestures();
         let mut incoming = self.tabs.list[index]
@@ -697,6 +698,7 @@ impl Dudel {
     /// Discard the active project and show `next` (a neighbor when None).
     /// The last tab is replaced by a new blank canvas instead.
     pub(crate) fn remove_active_tab(&mut self, next: Option<usize>) {
+        self.remember_place();
         let active = self.tabs.active;
         if self.tabs.len() == 1 {
             let mut blank = Session::blank();
@@ -1473,7 +1475,7 @@ mod tests {
         display_settings display_active smoothing_clock brush_previews status pressure \
         show_panels inspector_override tool_panel_override scratchpad input_settings \
         pressure_seen brushes selected_brush brush_search brush_favorites_only \
-        recent_brushes new_canvas new_canvas_form recent recent_cards extras focus clipboard_backend \
+        recent_brushes new_canvas new_canvas_form recent recent_cards extras focus places clipboard_backend \
         clipboard_shortcuts package_import experimental_indexed_storage unsaved_action \
         close_ready heap_compact_pending last_close_prompt_frame extensions \
         extension_errors extension_manager extension_panels show_transparency \
