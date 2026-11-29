@@ -395,10 +395,19 @@ one font and size. PSD export writes text as pixels.
 
 **Pen quick menu:** press the pen's side button (or right-click) on the canvas
 for a ring around the tip: your starred brushes on the outer band, recent colors
-inside them and four commands around the open middle, which leaves the canvas
-under the tip in view. Star brushes in the brush library to add them; choose the
-commands in Settings > Drawing. Tap anything to use it, or hold the side button,
-slide onto it and let go. Tap outside or press Esc to close.
+inside them and commands around the open middle, which leaves the canvas under
+the tip in view. Tap anything to use it, or hold the side button, slide onto it
+and let go. Tap outside or press Esc to close. **Settings > Pen & tablet** sets
+it up: one to eight commands, each picked from a searchable list and put in
+order; the outer band from starred brushes or the brushes of the group in hand;
+the colors from recent ones or the palette; and its size. The command **Quick
+menu at the pen** opens it from a key you choose in Settings > Shortcuts.
+
+**Pen buttons:** in **Settings > Pen & tablet**, the side button on the canvas
+can open the quick menu (the default), pick the color under the pen, undo, or
+switch the eraser on and off. Over panels and layers it is always a right-click,
+so a layer's menu opens however long you hold the button. The eraser end can be
+told not to erase, and **Test pen and pressure…** shows what the tablet sends.
 
 **Masks:** the mask button in the layer toolbar (a frame around a dot) adds one in
 a click: it shows everything, or only the selection when there is one, and you paint
@@ -739,6 +748,8 @@ In these styles every panel is a palette that you can move:
 - Drag a palette's tab onto another group to join it, onto the edge of a
   group or of the canvas to split that area, or away to let it float inside
   the window. Right-click a tab for **Close** and **Float**.
+- The **3D model**, **References**, **Mixing palette** and **History** open as
+  palettes too, so they can be docked beside the canvas or kept in a group.
 - **Window** lists every palette; check one to open it and uncheck it to
   close it. **Lock palettes** stops tabs from being dragged, closed or
   floated by accident with a pen. **Reset to the … arrangement** brings back

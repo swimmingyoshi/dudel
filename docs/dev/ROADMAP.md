@@ -212,6 +212,12 @@ and starts on, since each waits until used.
 - [x] Save As branches the timelapse: the new project starts with the
       frames so far (hard links) and the original keeps its own (owner's
       report; it used to move to the new project).
+- [x] Pen side button opens panel context menus however long it is held
+      (owner's report); Settings > Pen & tablet: side button action, eraser
+      end, and a quick menu with one to eight searchable commands, band
+      sources and sizes.
+- [x] New canvas in two columns, the preview beside the fields.
+- [x] 3D model, References, Mixing palette and History as dockable palettes.
 - [ ] The owner's pen pass on all of the above.
 
 0.8: 3D layers (editable camera, saved in the project). Painting directly on
