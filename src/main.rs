@@ -162,6 +162,7 @@ mod extras;
 mod focus;
 mod history_scrubber;
 mod mixing_palette;
+mod pen_settings;
 mod pressure_fit;
 mod resume;
 mod update;
@@ -419,6 +420,10 @@ struct Dudel {
     canvas_area: egui::Rect,
     /// The layer the canvas is drawn on, for telling it from windows over it.
     canvas_layer: Option<egui::LayerId>,
+    /// Where the pointer was over the canvas last frame.
+    canvas_hover: Option<egui::Pos2>,
+    /// What the pen's buttons and eraser end do (Settings › Pen).
+    pen: pen_settings::PenPrefs,
     symmetry: symmetry::Symmetry,
     symmetry_drag: bool,
     /// Session symmetry that replaces the global one on specific layers.
@@ -747,6 +752,8 @@ impl Default for Dudel {
             workspace_name: String::new(),
             canvas_area: egui::Rect::NOTHING,
             canvas_layer: None,
+            canvas_hover: None,
+            pen: Default::default(),
             symmetry: symmetry::Symmetry::default(),
             symmetry_drag: false,
             layer_symmetry: Default::default(),
@@ -1029,6 +1036,7 @@ impl Dudel {
         self.recent = p.recent;
         self.extras = p.extras;
         self.places = p.places;
+        self.pen = p.pen;
         self.secondary = p.secondary;
         self.recent_colors = p.recent_colors;
         self.text_style = p.text;
@@ -1098,6 +1106,7 @@ impl Dudel {
             recent: self.recent.clone(),
             extras: self.extras.clone(),
             places: self.places.clone(),
+            pen: self.pen.clone(),
             secondary: self.secondary,
             recent_colors: self.recent_colors.clone(),
             text: self.text_style.clone(),

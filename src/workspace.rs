@@ -804,7 +804,7 @@ impl Dudel {
             ui.separator();
             ui.menu_button(
                 if self.preview.open {
-                    "Preview window ✔"
+                    "Preview window (open)"
                 } else {
                     "Preview window"
                 },

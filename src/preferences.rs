@@ -46,6 +46,9 @@ pub struct Preferences {
     /// Where recent projects were left (Optional features › Resume).
     #[serde(default)]
     pub places: Vec<crate::resume::Place>,
+    /// The pen's side button and eraser end (Settings › Pen).
+    #[serde(default)]
+    pub pen: crate::pen_settings::PenPrefs,
     #[serde(default = "default_secondary")]
     pub secondary: [u8; 3],
     #[serde(default)]
@@ -242,6 +245,10 @@ mod tests {
                 focus_mode: false,
                 ..Default::default()
             },
+            pen: crate::pen_settings::PenPrefs {
+                side: crate::pen_settings::SideAction::PickColor,
+                eraser_end: false,
+            },
             places: vec![crate::resume::Place {
                 path: "painting.dudel".into(),
                 size: [640, 480],
@@ -262,6 +269,9 @@ mod tests {
             },
             quick_menu: crate::quick_menu::QuickMenuPrefs {
                 actions: vec!["edit.undo".into()],
+                size: crate::quick_menu::RingSize::Large,
+                brushes: crate::quick_menu::BrushBand::Group,
+                colors: crate::quick_menu::ColorBand::Palette,
             },
             welcome: false,
             show_transparency: true,
@@ -308,6 +318,8 @@ mod tests {
         assert_eq!(restored.seen_version, p.seen_version);
         assert_eq!(restored.extras, p.extras);
         assert_eq!(restored.places, p.places);
+        assert_eq!(restored.pen, p.pen);
+        assert_eq!(restored.quick_menu, p.quick_menu);
         assert_eq!(restored.theme, p.theme);
         assert_eq!(restored.interface, p.interface);
         assert_eq!(restored.brushes[0].size, 42.0);

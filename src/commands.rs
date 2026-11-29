@@ -54,6 +54,7 @@ pub(crate) enum Action {
     FocusMode,
     HistoryScrubber,
     MixingPalette,
+    QuickMenu,
     RevealLayer,
     Settings,
     Shortcuts,
@@ -351,6 +352,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         "",
         "mix paint pigment colors blend swatch pad smudge",
         Action::MixingPalette
+    ),
+    command!(
+        "view.quick_menu",
+        "Quick menu at the pen",
+        "",
+        "ring radial wheel pie brushes colors commands side button",
+        Action::QuickMenu
     ),
     command!(
         "view.focus",
@@ -814,6 +822,7 @@ impl Dudel {
             Action::FocusMode => self.toggle_focus(),
             Action::HistoryScrubber => self.history_scrubber_open = true,
             Action::MixingPalette => self.mixing.open = true,
+            Action::QuickMenu => self.toggle_quick_menu_here(),
             Action::RevealLayer => self.reveal_active_layer(),
             Action::Settings => self.settings_open = true,
             Action::Shortcuts => self.shortcuts_window = true,

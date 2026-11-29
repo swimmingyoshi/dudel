@@ -428,7 +428,7 @@ pub(crate) fn gradient_stops_editor(ui: &mut egui::Ui, gradient: &mut crate::psd
                         );
                         *at = location / 100.0;
                         if ui
-                            .add_enabled(count > 1, egui::Button::new("✕"))
+                            .add_enabled(count > 1, egui::Button::new("Remove"))
                             .on_hover_text("Remove stop")
                             .clicked()
                         {
@@ -504,7 +504,7 @@ pub(crate) fn color_stops(
                         );
                         *at = location / 100.0;
                         if ui
-                            .add_enabled(count > 2, egui::Button::new("✕"))
+                            .add_enabled(count > 2, egui::Button::new("Remove"))
                             .on_hover_text("Remove stop")
                             .clicked()
                         {

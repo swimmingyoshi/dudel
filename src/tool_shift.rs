@@ -104,7 +104,7 @@ impl Dudel {
     }
     /// The pen hovers or touches with its eraser end while a paint tool is active.
     pub(crate) fn pen_flipped(&self) -> bool {
-        self.tool == Tool::Brush && self.input.eraser_in_range()
+        self.pen.eraser_end && self.tool == Tool::Brush && self.input.eraser_in_range()
     }
     fn exchange_eraser(&mut self, kind: crate::tools::EraserSwap) {
         match kind {

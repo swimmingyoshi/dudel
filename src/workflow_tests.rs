@@ -3916,7 +3916,13 @@ fn the_ring_picks_a_recent_color_and_stays_shut_while_typing() {
     w.side_button(center);
     let menu = w.app.quick_menu.unwrap();
     // The first recent color sits at the top of the middle band.
-    w.click(menu.center - egui::vec2(0.0, crate::quick_menu::COLOR_RING));
+    w.click(
+        menu.center
+            - egui::vec2(
+                0.0,
+                crate::quick_menu::Ring::new(Default::default()).color_ring(),
+            ),
+    );
     w.settle();
     assert_eq!(w.app.color, [200, 30, 30]);
     assert!(w.app.quick_menu.is_none());
@@ -4114,7 +4120,7 @@ fn settings_search_finds_settings_across_pages_by_keyword() {
     };
     assert!(hidden(&w, "Show workspace panels"));
     assert!(hidden(&w, "Reset this page…"));
-    w.click(w.text("✕"));
+    w.click(w.text("Clear"));
     w.text("Show workspace panels");
     w.click(w.text("Reset this page…"));
     assert!(w.app.dialogs.open(), "resetting asks first");
@@ -5975,4 +5981,53 @@ fn the_pen_side_button_opens_a_layer_rows_menu_however_long_it_is_held() {
     w.settle();
     w.text("Rename");
     w.text("Duplicate");
+}
+
+#[test]
+fn the_side_button_on_the_canvas_does_what_pen_settings_ask() {
+    use crate::pen_settings::SideAction;
+    let press = |w: &mut Workspace| {
+        let at = w.app.canvas_area.center();
+        let side = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        w.frame(vec![egui::Event::PointerMoved(at), side(true)]);
+        w.frame(vec![side(false)]);
+        w.settle();
+    };
+    // The quick menu, by default.
+    let mut w = Workspace::sized([1280.0, 800.0]);
+    press(&mut w);
+    assert!(w.app.quick_menu.is_some());
+    // Pick color: the color under the pen.
+    let mut w = Workspace::sized([1280.0, 800.0]);
+    let (width, height) = (w.app.doc.width, w.app.doc.height);
+    w.app.doc.layers[0].pixels = [30, 160, 90, 255].repeat(width * height).into();
+    w.app.changed();
+    w.app.pen.side = SideAction::PickColor;
+    w.settle();
+    press(&mut w);
+    assert!(w.app.quick_menu.is_none());
+    assert_eq!(w.app.color, [30, 160, 90]);
+    // Undo.
+    let mut w = Workspace::sized([1280.0, 800.0]);
+    w.app.new_layer();
+    finish_jobs(&mut w.app);
+    let layers = w.app.doc.layers.len();
+    w.app.pen.side = SideAction::Undo;
+    w.settle();
+    press(&mut w);
+    finish_jobs(&mut w.app);
+    assert_eq!(w.app.doc.layers.len(), layers - 1);
+    // Eraser on and off.
+    let mut w = Workspace::sized([1280.0, 800.0]);
+    w.app.pen.side = SideAction::ToggleEraser;
+    w.settle();
+    press(&mut w);
+    assert!(w.app.tool == crate::tools::Tool::Eraser);
+    press(&mut w);
+    assert!(w.app.tool == crate::tools::Tool::Brush);
 }

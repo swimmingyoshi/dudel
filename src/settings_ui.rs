@@ -6,16 +6,17 @@ use crate::{Dudel, egui};
 pub(crate) mod page {
     pub(crate) const INTERFACE: usize = 0;
     pub(crate) const DRAWING: usize = 1;
-    pub(crate) const SHORTCUTS: usize = 2;
-    pub(crate) const FILES: usize = 3;
-    pub(crate) const DISPLAY: usize = 4;
-    pub(crate) const EXTENSIONS: usize = 5;
-    pub(crate) const OPTIONAL: usize = 6;
+    pub(crate) const PEN: usize = 2;
+    pub(crate) const SHORTCUTS: usize = 3;
+    pub(crate) const FILES: usize = 4;
+    pub(crate) const DISPLAY: usize = 5;
+    pub(crate) const EXTENSIONS: usize = 6;
+    pub(crate) const OPTIONAL: usize = 7;
 }
 
 /// Settings pages: sidebar name, heading, introduction and what resetting
 /// does (empty when there is nothing to reset).
-const PAGES: [(&str, &str, &str, &str); 7] = [
+const PAGES: [(&str, &str, &str, &str); 8] = [
     (
         "Interface",
         "Look and layout",
@@ -23,10 +24,16 @@ const PAGES: [(&str, &str, &str, &str); 7] = [
         "Return to the Classic style, show the panels in their automatic layout, and put every style's palettes back where they started.",
     ),
     (
-        "Drawing & pen",
-        "Drawing and pen input",
+        "Drawing",
+        "Drawing",
         "Brush-specific pressure and stabilization settings live in Brush Studio.",
-        "Use native pen input, stop recording timelapses for new canvases, lock and snap to guides, and put the default commands back in the pen quick menu.",
+        "Stop recording timelapses for new canvases, and lock and snap to guides.",
+    ),
+    (
+        "Pen & tablet",
+        "Pen, tablet and quick menu",
+        "What the pen's buttons do, and the ring the side button opens on the canvas.",
+        "Side button opens the quick menu, the eraser end erases, native pen input on, and the quick menu as it first was.",
     ),
     (
         "Shortcuts",
@@ -112,11 +119,8 @@ impl Item {
             Item::Interface | Item::Theme | Item::Panels | Item::Palettes | Item::PanelLayout => {
                 page::INTERFACE
             }
-            Item::NativePen
-            | Item::QuickMenu
-            | Item::Timelapse
-            | Item::LockGuides
-            | Item::Snapping => page::DRAWING,
+            Item::NativePen | Item::QuickMenu => page::PEN,
+            Item::Timelapse | Item::LockGuides | Item::Snapping => page::DRAWING,
             Item::Shortcuts => page::SHORTCUTS,
             Item::ProjectLimit | Item::Folders => page::FILES,
             #[cfg(windows)]
@@ -143,7 +147,9 @@ impl Item {
             }
             Item::Theme => "choose customize theme colors dark light appearance",
             Item::Extensions => "manage extensions plugins add-ons filters install",
-            Item::NativePen => "native pen input tablet wacom xp-pen windows ink pressure stylus",
+            Item::NativePen => {
+                "native pen input tablet wacom xp-pen huion windows ink pressure stylus side barrel button eraser end right click test"
+            }
             Item::QuickMenu => {
                 "pen quick menu ring radial popup palette side barrel button right click favorite brushes colors"
             }
@@ -203,7 +209,10 @@ impl Dudel {
                             .desired_width(size.x - 40.0),
                     );
                     if !self.settings_search.is_empty()
-                        && ui.small_button("✕").on_hover_text("Clear search").clicked()
+                        && ui
+                            .small_button("Clear")
+                            .on_hover_text("Clear search")
+                            .clicked()
                     {
                         self.settings_search.clear();
                     }
@@ -373,14 +382,14 @@ impl Dudel {
                 }
             }
             Item::QuickMenu => {
-                ui.add_space(4.0);
-                ui.strong("Pen quick menu");
+                ui.add_space(8.0);
+                crate::dialogs::section_label(ui, "Quick menu");
                 self.quick_menu_settings_ui(ui);
                 ui.add_space(4.0);
             }
             Item::NativePen => {
-                ui.checkbox(&mut self.input.native_requested, "Use native pen input");
-                ui.weak(&self.input.diagnostics.status);
+                crate::dialogs::section_label(ui, "Pen");
+                self.pen_settings_ui(ui);
             }
             Item::Timelapse => {
                 ui.checkbox(
@@ -445,10 +454,13 @@ impl Dudel {
                 self.ui_layout.docks.reset_all();
             }
             page::DRAWING => {
-                self.input.native_requested = true;
                 self.timelapse.prefs.record_new = false;
                 self.guides_locked = true;
                 self.snapping = true;
+            }
+            page::PEN => {
+                self.input.native_requested = true;
+                self.pen = Default::default();
                 self.quick_menu_prefs = Default::default();
             }
             page::SHORTCUTS => {

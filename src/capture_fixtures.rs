@@ -71,6 +71,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-preview",
     "--capture-project-memory",
     "--capture-quick-menu",
+    "--capture-quick-menu-eight",
     "--capture-reference-boards",
     "--capture-reference-layers",
     "--capture-references",
@@ -92,6 +93,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-focus",
     "--capture-mixing",
     "--capture-shading-guide",
+    "--capture-pen-settings",
     "--capture-updates",
     "--capture-view-menu",
     "--capture-welcome",
@@ -182,7 +184,7 @@ pub(crate) fn prepare(
         || capture_mask_paste;
     let capture_canvas_size = mode == "--capture-canvas-size";
     let capture_export = mode == "--capture-export";
-    let capture_quick_menu = mode == "--capture-quick-menu";
+    let capture_quick_menu = mode == "--capture-quick-menu" || mode == "--capture-quick-menu-eight";
     let capture_popup = match mode {
         "--capture-file-menu" => Some(capture::Popup::FileMenu),
         "--capture-view-menu" => Some(capture::Popup::ViewMenu),
@@ -683,6 +685,21 @@ pub(crate) fn prepare(
             [70, 110, 200],
             [235, 225, 210],
         ];
+        if mode == "--capture-quick-menu-eight" {
+            app.quick_menu_prefs.actions = [
+                "edit.undo",
+                "edit.redo",
+                "tool.eraser",
+                "view.flip",
+                "view.value_check",
+                "view.focus",
+                "layer.new",
+                "selection.none",
+            ]
+            .map(String::from)
+            .to_vec();
+            app.quick_menu_prefs.size = crate::quick_menu::RingSize::Large;
+        }
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]));
         app.open_quick_menu(screen.center() - egui::vec2(60.0, 0.0), screen);
     }
@@ -847,6 +864,31 @@ pub(crate) fn prepare(
     }
     if mode == "--capture-value-check" {
         app.value_view.gray = true;
+    }
+    if mode == "--capture-pen-settings" {
+        app.settings_open = true;
+        app.settings_section = crate::settings_ui::page::PEN;
+        app.settings_search = "quick menu ring".into();
+        app.quick_menu_prefs.actions = [
+            "edit.undo",
+            "edit.redo",
+            "tool.eraser",
+            "view.flip",
+            "view.value_check",
+            "view.focus",
+        ]
+        .map(String::from)
+        .to_vec();
+        for brush in app.brushes.iter_mut().take(4) {
+            brush.favorite = true;
+        }
+        app.recent_colors = vec![
+            [230, 80, 70],
+            [240, 180, 60],
+            [90, 170, 140],
+            [70, 110, 200],
+            [160, 100, 190],
+        ];
     }
     if mode == "--capture-shading-guide" {
         app.shading_guide_capture_fixture();
