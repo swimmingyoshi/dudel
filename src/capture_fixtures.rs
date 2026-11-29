@@ -91,6 +91,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-squint",
     "--capture-focus",
     "--capture-mixing",
+    "--capture-shading-guide",
     "--capture-updates",
     "--capture-view-menu",
     "--capture-welcome",
@@ -846,6 +847,9 @@ pub(crate) fn prepare(
     }
     if mode == "--capture-value-check" {
         app.value_view.gray = true;
+    }
+    if mode == "--capture-shading-guide" {
+        app.shading_guide_capture_fixture();
     }
     if mode == "--capture-mixing" {
         app.mixing.open = true;

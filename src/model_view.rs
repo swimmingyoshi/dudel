@@ -161,6 +161,10 @@ pub(crate) struct ModelView {
     layout: Option<Layout>,
     layout_job: Option<Handle<Layout>>,
     place: Option<Handle<Result<Placed, String>>>,
+    /// The placing under way is a shading guide, not the model.
+    placing_guide: bool,
+    /// Offer Place shading guide (Settings › Optional features).
+    shading_guides: bool,
     ruler: Option<Ruler>,
     error: Option<String>,
     /// Screenshots wait for the workers.
@@ -173,6 +177,33 @@ struct Placed {
     center: [f32; 2],
     /// The canvas it was drawn for.
     canvas: [usize; 2],
+}
+
+/// Darkest a shadow is on the guide.
+const GUIDE_SHADOW: f32 = 0.55;
+
+/// Turns a two-tone clay picture (straight alpha) into a shading guide: the
+/// lightest tone see-through, darker tones a translucent dark in proportion,
+/// so the layer can lie over flat colors and show where shadow falls.
+fn shadows_only(rgba: &mut [u8]) {
+    let value =
+        |p: &[u8]| (u32::from(p[0]) * 2 + u32::from(p[1]) * 5 + u32::from(p[2])) as f32 / 8.0;
+    let lit = rgba
+        .chunks_exact(4)
+        .filter(|p| p[3] > 0)
+        .map(value)
+        .fold(0.0_f32, f32::max);
+    if lit <= 0.0 {
+        return;
+    }
+    for p in rgba.chunks_exact_mut(4) {
+        let coverage = f32::from(p[3]) / 255.0;
+        let shade = (1.0 - value(p) / lit).clamp(0.0, 1.0);
+        // Faint differences inside the lit tone stay clear.
+        let shade = if shade < 0.08 { 0.0 } else { shade };
+        let alpha = (coverage * (shade * 2.0).min(1.0) * GUIDE_SHADOW * 255.0).round();
+        p.copy_from_slice(&[24, 20, 40, alpha as u8]);
+    }
 }
 
 fn joined<T>(result: std::thread::Result<Result<T, String>>) -> Result<T, String> {
@@ -373,6 +404,8 @@ const PANEL: f32 = 340.0;
 struct Asked {
     open: bool,
     place: bool,
+    /// Place a shading guide from the light.
+    guide: bool,
     ruler: Option<bool>,
     /// Paint this part, or the whole model.
     part: Option<Option<u16>>,
@@ -543,6 +576,14 @@ fn controls_ui(
             .add_enabled(view.place.is_none(), egui::Button::new("Place as layer"))
             .on_hover_text("Draws this view on a new layer, framed as here")
             .clicked();
+        if view.shading_guides {
+            asked.guide = ui
+                .add_enabled(view.place.is_none(), egui::Button::new("Place shading guide"))
+                .on_hover_text(
+                    "A layer of the shadows this light casts on the model, as see-through                      dark over the lit parts, to paint light and shadow from",
+                )
+                .clicked();
+        }
         let mut follow = view.follow_ruler;
         if ui
             .add_enabled(
@@ -782,6 +823,11 @@ impl Dudel {
         {
             let name = view.model.as_ref().map(|m| m.name.clone());
             let name = name.unwrap_or_else(|| "3D model".into());
+            let name = if std::mem::take(&mut view.placing_guide) {
+                format!("Shading guide · {name}")
+            } else {
+                name
+            };
             let placed = joined(job.join()).and_then(|placed| {
                 if placed.canvas != [self.doc.width, self.doc.height] {
                     return Err("The canvas size changed; place the model again".into());
@@ -948,6 +994,35 @@ impl Dudel {
         }
     }
 
+    /// Places the shadows the model's light casts, as a guide to paint from:
+    /// the model drawn in plain clay with two tones, the lit tone see-through
+    /// and the shadow a translucent dark.
+    fn place_shading_guide(&mut self) {
+        let canvas = [self.doc.width, self.doc.height];
+        let view = &mut self.model_view;
+        let Some(model) = &view.model else {
+            return;
+        };
+        let mesh = model.mesh.clone();
+        let mut key = view.key(canvas, canvas, false);
+        key.samples = if canvas[0] * canvas[1] <= 40_000_000 {
+            2
+        } else {
+            1
+        };
+        key.shading = Shading::Toon;
+        key.clay = true;
+        key.paint = None;
+        key.focus = None;
+        view.placing_guide = true;
+        view.place = Some(background::spawn(move || {
+            let mut drawn = draw(&mesh, key, None, None)?;
+            shadows_only(&mut drawn.rgba);
+            cut(&drawn.rgba, canvas).ok_or_else(|| "The model is out of view".into())
+        }));
+        self.status = "Drawing the shading guide…".into();
+    }
+
     fn place_model(&mut self) {
         let canvas = [self.doc.width, self.doc.height];
         let view = &mut self.model_view;
@@ -1043,6 +1118,7 @@ impl Dudel {
         if !self.model_view.open {
             return;
         }
+        self.model_view.shading_guides = self.extras.shading_guide;
         let mut open = true;
         let mut asked = Asked::default();
         let canvas = [self.doc.width, self.doc.height];
@@ -1109,6 +1185,9 @@ impl Dudel {
         if asked.place {
             self.place_model();
         }
+        if asked.guide && self.extras.shading_guide {
+            self.place_shading_guide();
+        }
         if let Some(part) = asked.part {
             self.paint_part(part);
         }
@@ -1120,6 +1199,12 @@ impl Dudel {
     }
 
     /// A ball in two parts wearing the canvas, for screenshots.
+    /// The model fixture with a shading guide placed from it.
+    pub(crate) fn shading_guide_capture_fixture(&mut self) {
+        self.model_capture_fixture();
+        self.place_shading_guide();
+    }
+
     pub(crate) fn model_capture_fixture(&mut self) {
         self.model_view.wait = true;
         let mut ball = mesh::sphere(24);
@@ -1171,6 +1256,16 @@ impl Dudel {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_shading_guide_keeps_shadow_and_clears_light() {
+        // Lit clay, shadowed clay, and empty canvas.
+        let mut rgba = vec![205, 205, 205, 255, 90, 90, 90, 255, 0, 0, 0, 0];
+        super::shadows_only(&mut rgba);
+        assert_eq!(rgba[3], 0, "lit is see-through");
+        assert!(rgba[7] > 100, "shadow is dark: {}", rgba[7]);
+        assert_eq!(rgba[11], 0, "nothing where there is no model");
+    }
+
     use super::*;
 
     fn frame(app: &mut Dudel, ctx: &egui::Context) {
