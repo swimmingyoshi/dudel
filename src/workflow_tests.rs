@@ -5934,3 +5934,45 @@ fn the_history_scrubber_walks_back_and_forth_through_undo_steps() {
             .is_some()
     );
 }
+
+#[test]
+fn the_pen_side_button_opens_a_layer_rows_menu_however_long_it_is_held() {
+    let mut w = Workspace::sized([1280.0, 800.0]);
+    w.app.doc.layers[0].name = "Ink".into();
+    w.app.inspector_override = Some(true);
+    w.settle();
+    let row = w.text("Ink");
+    let side = |pressed, pos| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let mut clicked = false;
+    let away = |_: egui::Pos2| false;
+    // Pressed, held well past a click's time while the hovering pen drifts,
+    // then let go: as the side button arrives from the pen reader.
+    let events = crate::input::side_clicks(
+        vec![egui::Event::PointerMoved(row), side(true, row)],
+        &mut clicked,
+        &away,
+    );
+    w.frame(events);
+    for step in 1..30 {
+        let drift = row + egui::vec2(step as f32 * 0.5, 0.0);
+        w.frame(crate::input::side_clicks(
+            vec![egui::Event::PointerMoved(drift)],
+            &mut clicked,
+            &away,
+        ));
+    }
+    let released = row + egui::vec2(15.0, 0.0);
+    w.frame(crate::input::side_clicks(
+        vec![side(false, released)],
+        &mut clicked,
+        &away,
+    ));
+    w.settle();
+    w.text("Rename");
+    w.text("Duplicate");
+}

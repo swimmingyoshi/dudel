@@ -20,10 +20,54 @@ pub struct Input {
     /// Until when a driver's own right-click is the side button's echo.
     #[cfg(windows)]
     side_echo_until: f64,
+    /// A side-button press away from the canvas was answered as a whole
+    /// click at once; its own release is left out.
+    side_clicked: bool,
     /// Tests stand in for a pen flipped to its eraser end.
     #[cfg(test)]
     pub(crate) test_eraser_in_range: bool,
 }
+/// The pen's side button as the interface wants it. Over the canvas its
+/// press and release pass through as they are, for the quick menu's
+/// hold-slide-release. Anywhere else a press is a whole right-click at once,
+/// so a context menu opens however long the button is held or however much
+/// a hovering pen drifts (a long or moving press is no click to egui); the
+/// button's own release is then left out. `clicked` carries that across
+/// frames.
+pub fn side_clicks(
+    events: Vec<Event>,
+    clicked: &mut bool,
+    on_canvas: &dyn Fn(eframe::egui::Pos2) -> bool,
+) -> Vec<Event> {
+    let mut out = Vec::with_capacity(events.len() + 1);
+    for event in events {
+        match event {
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Secondary,
+                pressed: true,
+                modifiers,
+            } if !on_canvas(pos) => {
+                out.push(event.clone());
+                out.push(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Secondary,
+                    pressed: false,
+                    modifiers,
+                });
+                *clicked = true;
+            }
+            Event::PointerButton {
+                button: PointerButton::Secondary,
+                pressed: false,
+                ..
+            } if *clicked => *clicked = false,
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 impl Default for Input {
     fn default() -> Self {
         Self {
@@ -36,6 +80,7 @@ impl Default for Input {
             native: None,
             #[cfg(windows)]
             side_echo_until: f64::NEG_INFINITY,
+            side_clicked: false,
             #[cfg(test)]
             test_eraser_in_range: false,
         }
@@ -148,9 +193,15 @@ impl Input {
     /// Wayland stops emulating a pointer for the pen once its tablet seat is
     /// bound; give egui widgets the pen's pointer events instead.
     #[cfg(target_os = "linux")]
-    pub fn raw_input_hook(&mut self, raw_input: &mut eframe::egui::RawInput, _: f32) {
+    pub fn raw_input_hook(
+        &mut self,
+        raw_input: &mut eframe::egui::RawInput,
+        _: f32,
+        on_canvas: &dyn Fn(eframe::egui::Pos2) -> bool,
+    ) {
         if let Some(native) = &mut self.native {
             let events = native.pointer_events(raw_input.modifiers);
+            let events = side_clicks(events, &mut self.side_clicked, on_canvas);
             raw_input.events.extend(events);
         }
     }
@@ -162,11 +213,13 @@ impl Input {
         &mut self,
         raw_input: &mut eframe::egui::RawInput,
         pixels_per_point: f32,
+        on_canvas: &dyn Fn(eframe::egui::Pos2) -> bool,
     ) {
         let Some(native) = &mut self.native else {
             return;
         };
         let (events, busy) = native.side_button_events(pixels_per_point, raw_input.modifiers);
+        let events = side_clicks(events, &mut self.side_clicked, on_canvas);
         let now = raw_input.time.unwrap_or(0.0);
         if busy {
             self.side_echo_until = now + 0.4;
@@ -304,6 +357,48 @@ impl Input {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_side_press_away_from_the_canvas_is_a_whole_click_and_its_release_is_dropped() {
+        use super::side_clicks;
+        use eframe::egui::{Event, PointerButton, pos2};
+        let side = |pressed, x: f32| Event::PointerButton {
+            pos: pos2(x, 10.0),
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let pressed = |events: &[Event]| -> Vec<bool> {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    Event::PointerButton { pressed, .. } => Some(*pressed),
+                    _ => None,
+                })
+                .collect()
+        };
+        let canvas = |at: eframe::egui::Pos2| at.x > 100.0;
+        let mut clicked = false;
+        // Over a panel: press and release at once, the later release dropped.
+        assert_eq!(
+            pressed(&side_clicks(vec![side(true, 10.0)], &mut clicked, &canvas)),
+            [true, false]
+        );
+        assert!(pressed(&side_clicks(vec![side(false, 40.0)], &mut clicked, &canvas)).is_empty());
+        // Over the canvas: as they come, for the quick menu.
+        assert_eq!(
+            pressed(&side_clicks(vec![side(true, 200.0)], &mut clicked, &canvas)),
+            [true]
+        );
+        assert_eq!(
+            pressed(&side_clicks(
+                vec![side(false, 200.0)],
+                &mut clicked,
+                &canvas
+            )),
+            [false]
+        );
+    }
+
     use super::*;
     use eframe::egui::{Modifiers, TouchDeviceId, pos2};
     #[cfg(any(windows, target_os = "linux"))]

@@ -725,6 +725,7 @@ impl Dudel {
         let mut moved = false;
         // Text that is finishing is still the open edit: nothing else may
         // start on the canvas until it closes, a moment later.
+        self.canvas_layer = Some(response.layer_id);
         self.quick_menu_input(ctx, area, response.layer_id);
         let packets: &[input::Packet] = if self.text_finishing() || self.quick_menu_blocks_canvas()
         {

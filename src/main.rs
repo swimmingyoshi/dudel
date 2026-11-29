@@ -417,6 +417,8 @@ struct Dudel {
     workspaces: Vec<workspace_layouts::Workspace>,
     workspace_name: String,
     canvas_area: egui::Rect,
+    /// The layer the canvas is drawn on, for telling it from windows over it.
+    canvas_layer: Option<egui::LayerId>,
     symmetry: symmetry::Symmetry,
     symmetry_drag: bool,
     /// Session symmetry that replaces the global one on specific layers.
@@ -744,6 +746,7 @@ impl Default for Dudel {
             workspaces: Vec::new(),
             workspace_name: String::new(),
             canvas_area: egui::Rect::NOTHING,
+            canvas_layer: None,
             symmetry: symmetry::Symmetry::default(),
             symmetry_drag: false,
             layer_symmetry: Default::default(),
@@ -1289,7 +1292,15 @@ impl eframe::App for Dudel {
             raw_input.events.push(egui::Event::PointerMoved(pointer));
         }
         #[cfg(any(windows, target_os = "linux"))]
-        self.input.raw_input_hook(raw_input, ctx.pixels_per_point());
+        {
+            // Last frame's canvas, under no window or popup.
+            let (area, layer) = (self.canvas_area, self.canvas_layer);
+            let on_canvas = |at: egui::Pos2| {
+                area.contains(at) && layer.is_some() && ctx.layer_id_at(at) == layer
+            };
+            self.input
+                .raw_input_hook(raw_input, ctx.pixels_per_point(), &on_canvas);
+        }
         if self.dialogs.native_open() {
             // Nothing in the window answers a system dialog.
             raw_input.events.clear();
