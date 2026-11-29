@@ -80,6 +80,11 @@ impl Dudel {
         } else {
             Some(Animation::default())
         };
+        // Starting to animate shows the timeline; in the palette styles that
+        // is the Timeline palette, which docks under the canvas.
+        if next.is_some() && self.docked() {
+            self.show_palette(crate::dock::Palette::Timeline);
+        }
         self.dispatch_document_edit(
             Edit::Animation(next),
             if next.is_some() {
@@ -343,7 +348,8 @@ impl Dudel {
         let playing = self.animation_play.is_some();
         let mut close = false;
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
+        // Wrapped, so every control stays in reach in a narrow palette.
+        ui.horizontal_wrapped(|ui| {
             let play = if playing { "Pause" } else { "\u{25b6} Play" };
             if ui
                 .button(play)
@@ -447,15 +453,14 @@ impl Dudel {
                 }
             }
             // Leaving animation: the strip goes, every layer stays.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close = ui
-                    .button("Close timeline")
-                    .on_hover_text(
-                        "Turn animation off for this canvas. Every layer stays as it is; \
-                         Undo or Canvas › Animation timeline brings the timeline back.",
-                    )
-                    .clicked();
-            });
+            ui.separator();
+            close = ui
+                .button("Close timeline")
+                .on_hover_text(
+                    "Turn animation off for this canvas. Every layer stays as it is; \
+                     Undo or Canvas › Animation timeline brings the timeline back.",
+                )
+                .clicked();
         });
         if close {
             self.stop_playback();

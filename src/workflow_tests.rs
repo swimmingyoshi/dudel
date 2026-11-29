@@ -6098,14 +6098,24 @@ fn the_timeline_closes_from_its_own_strip_and_keeps_every_layer() {
         finish_jobs(&mut w.app);
         w.settle();
         assert!(w.app.doc.animation.is_some());
+        let shown = |w: &Workspace, text: &str| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.text(text))).is_ok()
+        };
         if layout == Layout::Slate {
-            // The owner's case: the Timeline palette closed, its bar left under
-            // the canvas.
-            w.app.show_palette(crate::dock::Palette::Timeline);
+            use crate::dock::Palette;
+            // Starting to animate opened the Timeline palette.
+            assert!(w.app.palette_present(Palette::Timeline));
+            // The owner's case: Window › Timeline unchecked hides the
+            // timeline and nothing takes its place; the canvas stays animated.
+            w.app.hide_palette(Palette::Timeline);
             w.settle();
-            w.app.hide_palette(crate::dock::Palette::Timeline);
+            assert!(!w.app.palette_present(Palette::Timeline));
+            assert!(!shown(&w, "+ Frame"), "no bar left behind");
+            assert!(w.app.doc.animation.is_some());
+            // Window › Timeline brings it back.
+            w.app.show_palette(Palette::Timeline);
             w.settle();
-            assert!(!w.app.palette_present(crate::dock::Palette::Timeline));
+            assert!(shown(&w, "+ Frame"));
         }
         let layers = w.app.doc.layers.len();
         w.click(w.text("Close timeline"));
@@ -6113,9 +6123,6 @@ fn the_timeline_closes_from_its_own_strip_and_keeps_every_layer() {
         w.settle();
         assert!(w.app.doc.animation.is_none(), "animation is off");
         assert_eq!(w.app.doc.layers.len(), layers, "every layer stays");
-        let shown = |w: &Workspace, text: &str| {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.text(text))).is_ok()
-        };
         assert!(
             !shown(&w, "+ Frame") && !shown(&w, "Close timeline"),
             "the strip is gone"

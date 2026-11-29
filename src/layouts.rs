@@ -430,16 +430,15 @@ impl Dudel {
         });
     }
 
-    /// The timeline as a bar under the canvas, unless it is docked as a palette.
+    /// In the palette styles the timeline is the Timeline palette, and
+    /// closing it (Window › Timeline) hides it: no bar takes its place.
+    /// Only Atelier's Animate mode, on a canvas without frames, offers to
+    /// start animating here.
     fn timeline_panel(&mut self, ctx: &egui::Context, offer: bool) {
         if !self.show_panels || self.palette_present(Palette::Timeline) {
             return;
         }
-        if self.doc.animation.is_some() {
-            egui::TopBottomPanel::bottom("timeline")
-                .resizable(false)
-                .show(ctx, |ui| self.timeline_ui(ui));
-        } else if offer {
+        if offer && self.doc.animation.is_none() {
             egui::TopBottomPanel::bottom("timeline").show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     icons::mark(ui, Icon::Onion, 22.0, ui.visuals().weak_text_color());
