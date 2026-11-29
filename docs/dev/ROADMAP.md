@@ -209,6 +209,9 @@ and starts on, since each waits until used.
 - [x] 3D model > Place shading guide.
 - [x] Installed copies updated from before 0.7 refresh their shortcut and
       Explorer icons (owner's report).
+- [x] Save As branches the timelapse: the new project starts with the
+      frames so far (hard links) and the original keeps its own (owner's
+      report; it used to move to the new project).
 - [ ] The owner's pen pass on all of the above.
 
 0.8: 3D layers (editable camera, saved in the project). Painting directly on

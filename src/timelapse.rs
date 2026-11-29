@@ -651,6 +651,30 @@ fn claim(
     Err("Too many timelapse folders with this name today".into())
 }
 
+/// A copy of the first `frames` frames of the recording in `root`, in a new
+/// folder beside it named for `project` and today, for a project saved as
+/// another. Frames are written once and never changed, so the copy shares
+/// them as hard links, which take no room; a drive without hard links gets
+/// real copies. The new folder has no inventory yet: the caller writes it.
+fn branch_recording(root: &Path, frames: usize, project: &Path) -> Result<PathBuf, String> {
+    let parent = root.parent().ok_or("The recording has no folder")?;
+    let stem = project
+        .file_stem()
+        .ok_or("The project has no name")?
+        .to_string_lossy();
+    let branch = new_folder(parent, &stem)?;
+    for index in 0..frames {
+        let (from, to) = (frame_path(root, index), frame_path(&branch, index));
+        if let Err(e) =
+            std::fs::hard_link(&from, &to).or_else(|_| std::fs::copy(&from, &to).map(|_| ()))
+        {
+            let _ = std::fs::remove_dir_all(&branch);
+            return Err(e.to_string());
+        }
+    }
+    Ok(branch)
+}
+
 /// Rename a recording's folder after the project it belongs to, keeping
 /// the date it was started, so "Untitled 2026-11-17 (8)" becomes
 /// "LAVA_BASE 2026-11-17" once the canvas is saved as LAVA_BASE. None when
@@ -1172,7 +1196,49 @@ impl Dudel {
 
     fn claim_timelapse(&mut self) {
         let r = &mut self.recording;
-        // Saving as a new path moves the recording to that project. A
+        // Save As from a saved project branches its recording: the new
+        // project gets the frames so far in a folder of its own and goes on
+        // there, and the project it came from keeps its folder untouched.
+        if r.worker.is_none()
+            && r.frames > 0
+            && let (Some(from), Some(to)) = (r.project.clone(), self.path.clone())
+            && from != to
+            && let Some(root) = r.root.clone()
+        {
+            match branch_recording(&root, r.frames, &to) {
+                Ok(branch) => {
+                    // The canvas now backs up as the new project's.
+                    if let Ok(mut original) = Inventory::read(&root)
+                        && original.snapshot.is_some()
+                    {
+                        original.snapshot = None;
+                        let _ = original.write(&root);
+                    }
+                    r.root = Some(branch.clone());
+                    r.project = Some(to.clone());
+                    r.named_for = Some(to);
+                    let _ = r.inventory(r.on).write(&branch);
+                    r.message = format!(
+                        "Timelapse branched with the project ({} frames so far)",
+                        r.frames
+                    );
+                }
+                Err(e) => {
+                    // Never add the new project's frames to the original.
+                    let dimensions = r.dimensions;
+                    let on = r.on;
+                    *r = Recording::default();
+                    if on {
+                        r.begin(dimensions, None);
+                    }
+                    r.message = format!(
+                        "The timelapse could not be branched ({e}); this project records a new one"
+                    );
+                }
+            }
+            return;
+        }
+        // Saving an unsaved canvas moves its recording to the project. A
         // restored copy has no path yet and keeps the project it belongs to.
         if r.worker.is_none()
             && r.frames > 0
@@ -1226,7 +1292,11 @@ impl Dudel {
             && self.adjustment.is_none()
             && self.opacity_edit.is_none()
             && self.load_job.is_none();
-        if (r.on && !r.paused || r.finish) && r.worker.is_none() && stable {
+        // Saved as another project: the recording branches first (below),
+        // so no frame of the new project lands in the original's folder.
+        let branching =
+            r.frames > 0 && r.project.is_some() && self.path.is_some() && r.project != self.path;
+        if (r.on && !r.paused || r.finish) && r.worker.is_none() && stable && !branching {
             let due = r.revision != Some(self.revision)
                 && (r.last.is_none()
                     || r.finish
@@ -2567,6 +2637,147 @@ mod tests {
                     "{folders:?}"
                 );
             }
+        }
+    }
+
+    /// Save As from a project with a timelapse makes a branch: the new
+    /// project's recording starts with every frame so far and goes on, and
+    /// the original keeps its own, unchanged.
+    #[test]
+    fn save_as_branches_the_timelapse_and_leaves_the_original_whole() {
+        use crate::document_actions::Action;
+        let mut app = Dudel::default();
+        let library = library(&mut app);
+        let ctx = egui::Context::default();
+        let paint = |app: &mut Dudel, ctx: &egui::Context, value: u8| {
+            app.doc.layers[0].pixels = [value, 10, 10, 255].repeat(30).into();
+            app.revision += 1;
+            app.recording.last = None;
+            app.poll_timelapse(ctx);
+            settle(app, ctx);
+        };
+        let save = |app: &mut Dudel, ctx: &egui::Context, path: &Path| {
+            app.modified = true;
+            app.save_to(path.to_owned(), None);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while app.save_job.is_some() {
+                assert!(Instant::now() < deadline, "save did not finish");
+                std::thread::sleep(Duration::from_millis(1));
+                app.poll_save(ctx);
+            }
+            app.poll_timelapse(ctx);
+            settle(app, ctx);
+        };
+        app.apply_action(Action::New(6, 5, 300.0));
+        app.start_timelapse();
+        let original = library.path().join("hero.dudel");
+        paint(&mut app, &ctx, 100);
+        save(&mut app, &ctx, &original);
+        paint(&mut app, &ctx, 120);
+        let original_root = app.recording.root.clone().unwrap();
+        assert_eq!(app.recording.frames, 2);
+        // Branch, then keep painting the branch.
+        let branch = library.path().join("hero alt.dudel");
+        save(&mut app, &ctx, &branch);
+        paint(&mut app, &ctx, 200);
+        let branch_root = app.recording.root.clone().unwrap();
+        assert_ne!(branch_root, original_root);
+        assert!(
+            branch_root
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("hero alt "),
+            "{branch_root:?}"
+        );
+        assert_eq!(
+            app.recording.frames, 3,
+            "the branch has the history and its own frame"
+        );
+        let kept = Inventory::read(&original_root).unwrap();
+        assert_eq!(kept.project.as_ref(), Some(&original));
+        assert_eq!(
+            kept.frames, 2,
+            "the original gained nothing from the branch"
+        );
+        assert!(!frame_path(&original_root, 2).exists());
+        for index in 0..2 {
+            assert_eq!(
+                read_frame(&original_root, index).unwrap(),
+                read_frame(&branch_root, index).unwrap()
+            );
+        }
+        // Each project reopens to its own recording.
+        let reopen = |path: &Path| {
+            let mut app = Dudel::default();
+            app.locations.library = Some(library.path().to_owned());
+            app.apply_action(Action::Replace {
+                document: Box::new(crate::document::Document::new(6, 5)),
+                path: Some(path.to_owned()),
+                modified: false,
+                status: "Opened",
+            });
+            (app.recording.root.clone(), app.recording.frames)
+        };
+        assert_eq!(reopen(&original), (Some(original_root.clone()), 2));
+        assert_eq!(reopen(&branch), (Some(branch_root.clone()), 3));
+        // Deleting the branch's recording leaves the original's frames.
+        std::fs::remove_dir_all(&branch_root).unwrap();
+        assert!(read_frame(&original_root, 1).is_ok());
+    }
+
+    /// Save As on the way out (to a new canvas, closing the tab, quitting),
+    /// even with a frame still being written, branches the same way.
+    #[test]
+    fn save_as_on_the_way_out_branches_too() {
+        use crate::document_actions::Action;
+        for leave in [
+            (|| Action::New(6, 5, 300.0)) as fn() -> Action,
+            || Action::CloseTab,
+            || Action::Close,
+        ] {
+            let mut app = Dudel::default();
+            let library = library(&mut app);
+            let ctx = egui::Context::default();
+            let save = |app: &mut Dudel, path: &Path, then: Option<Action>| {
+                app.modified = true;
+                app.save_to(path.to_owned(), then);
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while app.save_job.is_some() || app.pending_action.is_some() {
+                    assert!(Instant::now() < deadline, "save did not finish");
+                    std::thread::sleep(Duration::from_millis(1));
+                    app.poll_save(&ctx);
+                }
+            };
+            app.apply_action(Action::New(6, 5, 300.0));
+            app.start_timelapse();
+            app.doc.layers[0].pixels = [90, 10, 10, 255].repeat(30).into();
+            app.revision += 1;
+            app.poll_timelapse(&ctx);
+            settle(&mut app, &ctx);
+            let original = library.path().join("hero.dudel");
+            save(&mut app, &original, None);
+            app.poll_timelapse(&ctx);
+            let original_root = app.recording.root.clone().unwrap();
+            // A change whose frame is still being written as Save As runs.
+            app.doc.layers[0].pixels = [180, 10, 10, 255].repeat(30).into();
+            app.revision += 1;
+            app.recording.last = None;
+            app.poll_timelapse(&ctx);
+            let branch = library.path().join("hero alt.dudel");
+            save(&mut app, &branch, Some(leave()));
+            let kept = Inventory::read(&original_root).unwrap();
+            assert_eq!(kept.project.as_ref(), Some(&original));
+            let folders: Vec<PathBuf> =
+                std::fs::read_dir(app.locations.get(crate::locations::Kind::Timelapses))
+                    .unwrap()
+                    .map(|e| e.unwrap().path())
+                    .collect();
+            assert_eq!(folders.len(), 2, "{folders:?}");
+            let other = folders.iter().find(|f| **f != original_root).unwrap();
+            let inventory = Inventory::read(other).unwrap();
+            assert_eq!(inventory.project.as_ref(), Some(&branch));
+            assert_eq!(inventory.frames, kept.frames);
         }
     }
 

@@ -25,6 +25,12 @@ by itself; a stopped one shows in the window, and **Continue recording** adds
 to it rather than starting a separate folder. Resizing the canvas stops the
 recording and keeps its frames.
 
+**Save As** from a saved project branches its timelapse: the new project gets
+a recording of its own that starts with every frame so far and goes on from
+there, while the project you saved from keeps its recording as it was. The two
+share the earlier frames on disk, so a branch takes no extra room until it
+records more; deleting one leaves the other whole.
+
 The **Playback** section plays the recording in the window, while it is still
 recording too: Play/Pause, drag the timeline to scrub, and set frames per second
 (1-30); the length shown includes a 2-second hold on the finished artwork.
