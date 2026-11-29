@@ -1115,20 +1115,34 @@ impl Dudel {
 
     pub(crate) fn model_view_ui(&mut self, ctx: &egui::Context) {
         self.poll_model(ctx);
+        // With palettes, the 3D model is one of them.
+        if self.docked() {
+            if std::mem::take(&mut self.model_view.open) {
+                self.show_palette(crate::dock::Palette::Model);
+            }
+            return;
+        }
         if !self.model_view.open {
             return;
         }
-        self.model_view.shading_guides = self.extras.shading_guide;
         let mut open = true;
-        let mut asked = Asked::default();
-        let canvas = [self.doc.width, self.doc.height];
-        let mut picture = None;
         egui::Window::new("3D model")
             .open(&mut open)
             .default_width(780.0)
             .default_height(560.0)
             .min_width(300.0)
-            .show(ctx, |ui| {
+            .show(ctx, |ui| self.model_view_contents(ctx, ui));
+        self.model_view.open = open;
+    }
+
+    /// The 3D model window's or palette's contents, and what they asked for.
+    pub(crate) fn model_view_contents(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        self.model_view.shading_guides = self.extras.shading_guide;
+        let mut asked = Asked::default();
+        let canvas = [self.doc.width, self.doc.height];
+        let mut picture = None;
+        (|| {
+            {
                 let view = &mut self.model_view;
                 ui.horizontal_wrapped(|ui| {
                     asked.open = ui
@@ -1159,7 +1173,14 @@ impl Dudel {
                     let height = ui.available_height().max(240.0);
                     ui.horizontal_top(|ui| {
                         let across = ui.available_width() - PANEL - ui.spacing().item_spacing.x;
-                        picture = Some(picture_ui(view, ui, &mesh, canvas, egui::vec2(across, height), &mut asked));
+                        picture = Some(picture_ui(
+                            view,
+                            ui,
+                            &mesh,
+                            canvas,
+                            egui::vec2(across, height),
+                            &mut asked,
+                        ));
                         ui.vertical(|ui| {
                             ui.set_width(PANEL);
                             egui::ScrollArea::vertical()
@@ -1173,8 +1194,8 @@ impl Dudel {
                     let area = ui.available_size().max(egui::vec2(120.0, 160.0));
                     picture = Some(picture_ui(view, ui, &mesh, canvas, area, &mut asked));
                 }
-            });
-        self.model_view.open = open;
+            }
+        })();
         if let Some((size, moving)) = picture {
             self.pump_model(ctx, size, moving);
             self.pump_layout(ctx);
@@ -1193,7 +1214,7 @@ impl Dudel {
         }
         if let Some(on) = asked.ruler {
             self.set_model_ruler(on);
-        } else if self.model_view.open {
+        } else {
             self.follow_model_ruler();
         }
     }

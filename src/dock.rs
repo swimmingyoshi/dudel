@@ -28,11 +28,18 @@ pub(crate) enum Palette {
     Layers,
     LayerProperty,
     Timeline,
+    /// View › 3D model, as a palette.
+    Model,
+    References,
+    /// View › Mixing palette (an optional feature).
+    Mixing,
+    /// Edit › History scrubber (an optional feature).
+    History,
 }
 
 impl Palette {
     /// Every palette the Window menu lists, in its order.
-    pub(crate) const MENU: [Palette; 8] = [
+    pub(crate) const MENU: [Palette; 12] = [
         Palette::Tools,
         Palette::ToolProperty,
         Palette::Brushes,
@@ -41,7 +48,24 @@ impl Palette {
         Palette::Layers,
         Palette::LayerProperty,
         Palette::Timeline,
+        Palette::Model,
+        Palette::References,
+        Palette::Mixing,
+        Palette::History,
     ];
+
+    /// The size a palette first floats at, when not the usual column.
+    fn first_size(self, area: egui::Rect) -> Option<egui::Vec2> {
+        match self {
+            Palette::Model => Some(egui::vec2(
+                (area.width() * 0.55).clamp(360.0, 760.0),
+                (area.height() * 0.7).clamp(300.0, 560.0),
+            )),
+            Palette::Mixing => Some(egui::vec2(430.0, 350.0)),
+            Palette::History => Some(egui::vec2(360.0, 170.0)),
+            _ => None,
+        }
+    }
 
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -54,6 +78,10 @@ impl Palette {
             Palette::Layers => "Layers",
             Palette::LayerProperty => "Layer property",
             Palette::Timeline => "Timeline",
+            Palette::Model => "3D model",
+            Palette::References => "References",
+            Palette::Mixing => "Mixing palette",
+            Palette::History => "History",
         }
     }
 
@@ -68,6 +96,10 @@ impl Palette {
             Palette::Layers => "The layer stack",
             Palette::LayerProperty => "Blend mode, opacity, locks and mask of the current layer",
             Palette::Timeline => "Animation frames",
+            Palette::Model => "A 3D model to draw from, or to see this canvas on as its texture",
+            Palette::References => "Pictures to keep beside the painting",
+            Palette::Mixing => "A pad where colors mix like paint",
+            Palette::History => "A slider through the undo steps",
         }
     }
 }
@@ -499,8 +531,9 @@ impl Docks {
                 window.set_position(at).set_size(size);
                 continue;
             }
-            let width = 320.0;
-            let height = (area.height() * 0.62).clamp(220.0, 640.0);
+            let first = palette.first_size(area);
+            let width = first.map_or(320.0, |s| s.x);
+            let height = first.map_or((area.height() * 0.62).clamp(220.0, 640.0), |s| s.y);
             let column = (placed % 3) as f32;
             let row = (placed / 3) as f32;
             window
@@ -626,6 +659,18 @@ impl Dudel {
     /// The Window menu: every palette with a check, the lock and the reset.
     pub(crate) fn palettes_menu(&mut self, ui: &mut egui::Ui) {
         for palette in Palette::MENU {
+            // Optional features that are off have no palette to offer.
+            let off = match palette {
+                Palette::Mixing => !self.extras.mixing_palette,
+                Palette::History => !self.extras.history_scrubber,
+                _ => false,
+            };
+            if off && !self.palette_present(palette) {
+                continue;
+            }
+            if palette == Palette::Model {
+                ui.separator();
+            }
             let mut shown = self.palette_present(palette);
             if ui
                 .checkbox(&mut shown, palette.name())
@@ -1088,6 +1133,17 @@ impl Viewer<'_> {
                     .show(ui, |ui| app.layer_controls_ui(ui));
             }
             Palette::Timeline => app.timeline_palette(ui),
+            Palette::Model => app.model_view_contents(self.ctx, ui),
+            Palette::References => app.references_contents(self.ctx, ui),
+            Palette::Mixing if app.extras.mixing_palette => {
+                egui::ScrollArea::both()
+                    .id_salt("mixing palette")
+                    .show(ui, |ui| app.mixing_palette_contents(self.ctx, ui));
+            }
+            Palette::History if app.extras.history_scrubber => app.history_scrubber_contents(ui),
+            Palette::Mixing | Palette::History => {
+                ui.weak("Turned off in Settings › Optional features.");
+            }
         }
     }
 }

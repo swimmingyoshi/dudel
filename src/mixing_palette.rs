@@ -145,23 +145,43 @@ impl Dudel {
         if !self.extras.mixing_palette {
             self.mixing.open = false;
         }
+        // With palettes, the mixing palette is one of them.
+        if self.docked() {
+            if std::mem::take(&mut self.mixing.open) {
+                self.show_palette(crate::dock::Palette::Mixing);
+            }
+            return;
+        }
         if !self.mixing.open {
             return;
         }
         let mut open = true;
-        let mut picked = None;
         egui::Window::new("Mixing palette")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .default_width(WIDTH as f32 * SCALE)
-            .show(ctx, |ui| {
+            .show(ctx, |ui| self.mixing_palette_contents(ctx, ui));
+        if !open {
+            self.mixing.open = false;
+        }
+    }
+
+    /// The mixing palette's window or palette contents.
+    pub(crate) fn mixing_palette_contents(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        let mut picked = None;
+        {
+            {
                 let pad = &mut self.mixing;
                 ui.horizontal(|ui| {
                     crate::ui::widgets::segmented(
                         ui,
                         &mut pad.mode,
-                        &[(Mode::Dab, "Dab"), (Mode::Smudge, "Smudge"), (Mode::Pick, "Pick")],
+                        &[
+                            (Mode::Dab, "Dab"),
+                            (Mode::Smudge, "Smudge"),
+                            (Mode::Pick, "Pick"),
+                        ],
                     );
                     ui.add(egui::Slider::new(&mut pad.radius, 3.0..=30.0).show_value(false))
                         .on_hover_text("Brush size on the pad");
@@ -175,8 +195,11 @@ impl Dudel {
                     match &mut pad.texture {
                         Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
                         None => {
-                            pad.texture =
-                                Some(ctx.load_texture("mixing palette", image, egui::TextureOptions::LINEAR));
+                            pad.texture = Some(ctx.load_texture(
+                                "mixing palette",
+                                image,
+                                egui::TextureOptions::LINEAR,
+                            ));
                         }
                     }
                     pad.dirty = false;
@@ -226,14 +249,12 @@ impl Dudel {
                     );
                 }
                 ui.weak("Dab paints the current color; colors mix like paint. Alt-click or Pick takes a color.");
-            });
+            }
+        }
         if let Some(color) = picked {
             self.color = color;
             self.hsv = color_wheel::rgb_to_hsv(color);
             self.status = format!("Mixed color #{}", color_wheel::hex(color));
-        }
-        if !open {
-            self.mixing.open = false;
         }
     }
 }

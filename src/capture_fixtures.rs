@@ -63,6 +63,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-material",
     "--capture-mirror-pair",
     "--capture-model",
+    "--capture-model-palette",
     "--capture-new-canvas",
     "--capture-new-canvas-invalid",
     "--capture-new-canvas-presets",
@@ -858,6 +859,12 @@ pub(crate) fn prepare(
     }
     if mode == "--capture-model" {
         app.model_capture_fixture();
+    }
+    if mode == "--capture-model-palette" {
+        app.interface = crate::ui::style::Interface::preset(crate::ui::style::Layout::Slate);
+        app.model_capture_fixture();
+        app.mixing.open = true;
+        app.mixing_capture_fixture();
     }
     if mode == "--capture-whats-new" {
         app.whats_new_capture_fixture([0, 6, 0]);

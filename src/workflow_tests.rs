@@ -6035,3 +6035,45 @@ fn the_side_button_on_the_canvas_does_what_pen_settings_ask() {
     press(&mut w);
     assert!(w.app.tool == crate::tools::Tool::Brush);
 }
+
+#[test]
+fn tool_windows_open_as_palettes_in_the_palette_styles_and_as_windows_in_classic() {
+    use crate::dock::Palette;
+    use dudel_ui::style::Layout;
+    for layout in [Layout::Slate, Layout::Float, Layout::Atelier] {
+        let mut w = Workspace::sized([1600.0, 1000.0]);
+        w.app.interface.layout = layout;
+        for _ in 0..12 {
+            w.frame(vec![]);
+        }
+        w.app.model_view.open = true;
+        w.app.references.open = true;
+        w.app.mixing.open = true;
+        w.app.history_scrubber_open = true;
+        for _ in 0..8 {
+            w.frame(vec![]);
+        }
+        for palette in [
+            Palette::Model,
+            Palette::References,
+            Palette::Mixing,
+            Palette::History,
+        ] {
+            assert!(w.app.palette_present(palette), "{layout:?}: {palette:?}");
+        }
+        // Their contents show inside the palettes, not as windows.
+        w.text("Open model…");
+        w.text("Nothing to go back to yet. Every change you make adds a step.");
+        assert!(!w.app.model_view.open && !w.app.references.open);
+        // Closed from the Window menu like any palette.
+        w.app.hide_palette(Palette::Model);
+        w.settle();
+        assert!(!w.app.palette_present(Palette::Model));
+    }
+    // Classic has no palettes: the 3D model is a window.
+    let mut w = Workspace::sized([1600.0, 1000.0]);
+    w.app.model_view.open = true;
+    w.settle();
+    assert!(w.app.model_view.open);
+    w.text("Open model…");
+}

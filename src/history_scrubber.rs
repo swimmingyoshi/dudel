@@ -47,18 +47,35 @@ impl Dudel {
             self.history_scrubber_open = false;
             self.history_scrub = None;
         }
+        // With palettes, History is one of them.
+        if self.docked() {
+            if std::mem::take(&mut self.history_scrubber_open) {
+                self.show_palette(crate::dock::Palette::History);
+            }
+            return;
+        }
         if !self.history_scrubber_open {
             return;
         }
         let mut open = true;
-        let (done, ahead) = self.history_position();
-        let total = done + ahead;
         crate::dialogs::centered(ctx, "History", egui::Window::new("History"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .default_width(360.0)
-            .show(ctx, |ui| {
+            .show(ctx, |ui| self.history_scrubber_contents(ui));
+        if !open {
+            self.history_scrubber_open = false;
+            self.history_scrub = None;
+        }
+    }
+
+    /// The History window's or palette's contents.
+    pub(crate) fn history_scrubber_contents(&mut self, ui: &mut egui::Ui) {
+        let (done, ahead) = self.history_position();
+        let total = done + ahead;
+        {
+            {
                 if total == 0 {
                     ui.weak("Nothing to go back to yet. Every change you make adds a step.");
                     return;
@@ -96,10 +113,7 @@ impl Dudel {
                 ui.weak(
                     "Only the steps undo keeps are here; older ones were let go to save memory.",
                 );
-            });
-        if !open {
-            self.history_scrubber_open = false;
-            self.history_scrub = None;
+            }
         }
     }
 }
