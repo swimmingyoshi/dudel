@@ -136,28 +136,30 @@ mod tests {
 
     #[test]
     fn a_project_reopens_at_its_place_unless_resized_or_turned_off() {
-        let mut app = Dudel::default();
-        app.doc = crate::document::Document::new(100, 80);
-        app.path = Some("study.dudel".into());
-        app.places = vec![place("study.dudel")];
+        // A saved project `width` wide, with its place remembered.
+        let opened = |width: usize| Dudel {
+            doc: crate::document::Document::new(width, 80),
+            path: Some("study.dudel".into()),
+            places: vec![place("study.dudel")],
+            ..Default::default()
+        };
+        let mut app = opened(100);
         app.resume_place();
         assert_eq!(app.zoom, 2.0);
         assert!(app.mirror && !app.auto_fit);
         assert!(app.tool == Tool::Eraser);
         // Resized since: it opens fitted.
-        let mut app = Dudel::default();
-        app.doc = crate::document::Document::new(200, 80);
-        app.path = Some("study.dudel".into());
-        app.places = vec![place("study.dudel")];
+        let mut app = opened(200);
         app.resume_place();
         assert!(!app.mirror);
         // Turned off: nothing is remembered or restored.
-        let mut app = Dudel::default();
+        let mut app = Dudel {
+            places: Vec::new(),
+            zoom: 3.0,
+            auto_fit: false,
+            ..opened(100)
+        };
         app.extras.resume_projects = false;
-        app.doc = crate::document::Document::new(100, 80);
-        app.path = Some("study.dudel".into());
-        app.zoom = 3.0;
-        app.auto_fit = false;
         app.remember_place();
         assert!(app.places.is_empty());
         app.places = vec![place("study.dudel")];

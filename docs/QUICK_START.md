@@ -757,6 +757,36 @@ The **Settings** window lists its categories down the side and has a search
 box that finds any setting. **Reset this page…** returns one category to its
 defaults.
 
+## Optional features
+
+These helpers wait until you use them. Turn off any you do not want in
+**Settings > Optional features**; their menu entries and shortcuts go away.
+
+- **Open folders while dragging**: hold a dragged layer over a closed folder
+  and it opens, so the layer can go inside. Dragging to the top or bottom
+  edge of the layer list scrolls it.
+- **Value check** (**Y**) shows the canvas in grays of the same lightness,
+  to judge light and dark apart from color; **Squint** (**Shift+Y**) blurs
+  it to judge the big shapes. Both are in **View** and change only what you
+  see; while the pen is down the colors show.
+- **History scrubber** (**Edit**, **Ctrl+Shift+H**): drag the slider back
+  through your undo steps and forward again. Painting after going back
+  replaces the steps ahead.
+- **Mixing palette** (**View**): **Dab** lays the current color on a pad,
+  where colors mix like paint (blue and yellow make green); **Smudge** drags
+  paint along; **Pick** or Alt-click takes a mixed color.
+- **Shading guide**: in the 3D model window, **Place shading guide** adds a
+  layer of the shadows the model's light casts, see-through where it is lit,
+  to paint light and shadow from.
+- **Pressure curve from your strokes**: draw a few ordinary strokes, then
+  open **View > Tablet input**. Dudel fits a pressure curve to how you
+  press and applies it to the current brush or every brush.
+- **Resume projects**: a saved project opens at the zoom, position, tool
+  and layer you left it with.
+- **Focus mode** (**View**, **Ctrl+Shift+F**): only the canvas and a small
+  island with paint and eraser, brush size, color, undo and redo. **Exit**
+  or the same keys bring the interface back.
+
 ## Timelapse and personalization
 
 Use View > Timelapse to record artwork and export an animated GIF or MP4 (fitted into 15 seconds to a minute if you like) or keep its PNG frames. View > Theme selects or imports a persistent UI palette. Reference rows have separate visibility/lock controls and Move up/down actions. See [creator features](CREATOR_FEATURES.md) for recording limits, reference organization and the new brush presets.

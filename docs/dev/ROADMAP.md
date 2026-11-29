@@ -185,6 +185,32 @@ planned as 0.6.3 ship with it.
 - [x] A light design pass: welcome and first-time setup (2026-11-27); the
       rest of the windows below.
 
+## After 0.7: design pass and optional features
+
+Agreed 2026-11-28 (owner: "make them all optional features the user can
+use"). Each is switched in **Settings > Optional features** (`src/extras.rs`)
+and starts on, since each waits until used.
+
+- [x] Welcome window: recent projects as cards with their preview, folder
+      and age; a moved project can be removed. New canvas size chips with
+      the canvas shape; Export, About and modal dialog titles made
+      consistent.
+- [x] The layer list scrolls while a dragged row is held at its edge
+      (owner's report); a closed folder opens under a resting drag.
+- [x] View > Value check (Y) and Squint (Shift+Y), display only
+      (`src/value_view.rs`).
+- [x] View > Focus mode (Ctrl+Shift+F) with a drawing island
+      (`src/focus.rs`).
+- [x] Projects resume at their view, tool and layer (`src/resume.rs`).
+- [x] A pressure curve fitted to the artist's strokes, in Tablet input
+      (`src/pressure_fit.rs`).
+- [x] Edit > History scrubber (Ctrl+Shift+H) (`src/history_scrubber.rs`).
+- [x] View > Mixing palette with pigment mixing (`src/mixing_palette.rs`).
+- [x] 3D model > Place shading guide.
+- [x] Installed copies updated from before 0.7 refresh their shortcut and
+      Explorer icons (owner's report).
+- [ ] The owner's pen pass on all of the above.
+
 0.8: 3D layers (editable camera, saved in the project). Painting directly on
 the model is decided after that; posable figures are not planned.
 
