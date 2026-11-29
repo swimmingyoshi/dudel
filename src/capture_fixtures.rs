@@ -87,6 +87,8 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-timelapse",
     "--capture-tip-cursor",
     "--capture-ui",
+    "--capture-value-check",
+    "--capture-squint",
     "--capture-updates",
     "--capture-view-menu",
     "--capture-welcome",
@@ -839,6 +841,12 @@ pub(crate) fn prepare(
     }
     if mode == "--capture-whats-new" {
         app.whats_new_capture_fixture([0, 6, 0]);
+    }
+    if mode == "--capture-value-check" {
+        app.value_view.gray = true;
+    }
+    if mode == "--capture-squint" {
+        app.value_view.squint = true;
     }
     if capture_welcome {
         app.welcome_open = true;

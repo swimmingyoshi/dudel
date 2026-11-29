@@ -160,6 +160,7 @@ mod touch_keyboard;
 use dudel_ui as ui;
 mod extras;
 mod update;
+mod value_view;
 mod vector_layer;
 mod vector_pick;
 mod video;
@@ -488,6 +489,8 @@ struct Dudel {
     recent_cards: welcome::RecentCards,
     /// Optional features and whether each is on.
     extras: extras::Extras,
+    /// View › Value check and Squint.
+    value_view: value_view::ValueView,
     recovery_path: Option<PathBuf>,
     clipboard_backend: Option<arboard::Clipboard>,
     pending_clipboard: std::collections::BTreeMap<u64, clipboard::Action>,
@@ -783,6 +786,7 @@ impl Default for Dudel {
             recent: vec![],
             recent_cards: Default::default(),
             extras: Default::default(),
+            value_view: Default::default(),
             recovery_path: None,
             clipboard_backend: None,
             pending_clipboard: Default::default(),

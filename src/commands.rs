@@ -49,6 +49,8 @@ pub(crate) enum Action {
     ActualSize,
     Transparency,
     Panels,
+    ValueCheck,
+    Squint,
     RevealLayer,
     Settings,
     Shortcuts,
@@ -318,6 +320,20 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Ctrl+Shift+T",
         "view alpha background",
         Action::Transparency
+    ),
+    command!(
+        "view.value_check",
+        "Value check (grays)",
+        "Y",
+        "grayscale greyscale values light dark tone luminance monochrome",
+        Action::ValueCheck
+    ),
+    command!(
+        "view.squint",
+        "Squint (blur)",
+        "Shift+Y",
+        "blur big shapes masses composition values",
+        Action::Squint
     ),
     command!(
         "view.panels",
@@ -599,6 +615,8 @@ impl Dudel {
                 .selected(match action {
                     Action::Panels => self.show_panels,
                     Action::Transparency => self.show_transparency,
+                    Action::ValueCheck => self.value_view.gray,
+                    Action::Squint => self.value_view.squint,
                     Action::FlipView => self.mirror,
                     _ => false,
                 }),
@@ -613,6 +631,9 @@ impl Dudel {
     }
     pub(crate) fn command_disabled(&self, action: Action) -> Option<&'static str> {
         match action {
+            Action::ValueCheck | Action::Squint if !self.extras.value_views => {
+                Some("Turned off in Settings › Optional features")
+            }
             Action::Merge
                 if !self.input_is_folder()
                     && !self.multiple_layers()
@@ -754,6 +775,8 @@ impl Dudel {
             Action::ActualSize => self.actual_size(),
             Action::Transparency => self.set_show_transparency(!self.show_transparency),
             Action::Panels => self.show_panels = !self.show_panels,
+            Action::ValueCheck => self.value_view.gray = !self.value_view.gray,
+            Action::Squint => self.value_view.squint = !self.value_view.squint,
             Action::RevealLayer => self.reveal_active_layer(),
             Action::Settings => self.settings_open = true,
             Action::Shortcuts => self.shortcuts_window = true,

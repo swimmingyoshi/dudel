@@ -837,6 +837,8 @@ impl Dudel {
             self.command_menu_item(ui, crate::commands::Action::ResetRotation);
             self.command_menu_item(ui, crate::commands::Action::FlipView);
             self.command_menu_item(ui, crate::commands::Action::Transparency);
+            // Beside Flip view: other ways of looking at the artwork afresh.
+            self.value_view_menu(ui);
             ui.menu_button("Symmetry", |ui| self.symmetry_ui(ui));
             ui.menu_button("Grid and guides", |ui| self.guides_ui(ui));
             ui.separator();

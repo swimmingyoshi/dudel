@@ -118,6 +118,7 @@ project_session! {
     dirty: bool,
     dirty_region: crate::render_region::Damage,
     texture: crate::canvas_textures::CanvasTextures,
+    value_view: crate::value_view::ValueView,
     layer_thumbnails: crate::Thumbnails,
     mask_thumbnails: crate::Thumbnails,
     thumbnail_revision: Option<u64>,

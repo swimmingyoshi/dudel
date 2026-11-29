@@ -612,6 +612,7 @@ impl Dudel {
             self.canvas_area = area;
             let view = self.view(area);
             self.upload_canvas(ctx);
+            self.update_value_view(ctx, area, view);
             self.paint_canvas(ctx, ui, area, &view, None, false);
             return;
         }
@@ -1193,6 +1194,7 @@ impl Dudel {
         {
             self.status = error;
         }
+        self.update_value_view(ctx, area, view);
         self.paint_canvas(ctx, ui, area, &view, nav, navigation_allowed);
     }
 
@@ -1627,6 +1629,7 @@ impl Dudel {
             crate::animation_cache::paint(&painter, *view, frame);
         } else {
             painter.extend(self.layered_canvas_shapes(area, *view, false));
+            self.paint_value_view(&painter, *view);
         }
         let dimensions = [self.doc.width, self.doc.height];
         crate::guides::paint_grid(&painter, view, dimensions, self.grid);
