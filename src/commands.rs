@@ -53,6 +53,7 @@ pub(crate) enum Action {
     Squint,
     FocusMode,
     HistoryScrubber,
+    MixingPalette,
     RevealLayer,
     Settings,
     Shortcuts,
@@ -343,6 +344,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Ctrl+Shift+H",
         "undo redo steps timeline rewind go back slider",
         Action::HistoryScrubber
+    ),
+    command!(
+        "view.mixing_palette",
+        "Mixing palette…",
+        "",
+        "mix paint pigment colors blend swatch pad smudge",
+        Action::MixingPalette
     ),
     command!(
         "view.focus",
@@ -654,6 +662,9 @@ impl Dudel {
             Action::HistoryScrubber if !self.extras.history_scrubber => {
                 Some("Turned off in Settings › Optional features")
             }
+            Action::MixingPalette if !self.extras.mixing_palette => {
+                Some("Turned off in Settings › Optional features")
+            }
             Action::FocusMode if !self.extras.focus_mode => {
                 Some("Turned off in Settings › Optional features")
             }
@@ -802,6 +813,7 @@ impl Dudel {
             Action::Squint => self.value_view.squint = !self.value_view.squint,
             Action::FocusMode => self.toggle_focus(),
             Action::HistoryScrubber => self.history_scrubber_open = true,
+            Action::MixingPalette => self.mixing.open = true,
             Action::RevealLayer => self.reveal_active_layer(),
             Action::Settings => self.settings_open = true,
             Action::Shortcuts => self.shortcuts_window = true,

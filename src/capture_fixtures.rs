@@ -90,6 +90,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-value-check",
     "--capture-squint",
     "--capture-focus",
+    "--capture-mixing",
     "--capture-updates",
     "--capture-view-menu",
     "--capture-welcome",
@@ -845,6 +846,10 @@ pub(crate) fn prepare(
     }
     if mode == "--capture-value-check" {
         app.value_view.gray = true;
+    }
+    if mode == "--capture-mixing" {
+        app.mixing.open = true;
+        app.mixing_capture_fixture();
     }
     if mode == "--capture-focus" {
         app.focus = true;

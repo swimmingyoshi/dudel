@@ -866,6 +866,9 @@ impl Dudel {
             if menu_item(ui, "Tablet input…", "", true) {
                 self.input_settings = true;
             }
+            if self.extras.mixing_palette {
+                self.command_menu_item(ui, crate::commands::Action::MixingPalette);
+            }
             if menu_item(ui, "References…", "", true) {
                 self.references.open = true;
             }
@@ -1991,6 +1994,7 @@ impl Dudel {
         self.settings_ui(ctx);
         self.follow_history_scrub(ctx);
         self.history_scrubber_ui(ctx);
+        self.mixing_palette_ui(ctx);
         self.references_ui(ctx);
         self.model_view_ui(ctx);
         let mut input_settings = self.input_settings;

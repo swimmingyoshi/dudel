@@ -161,6 +161,7 @@ use dudel_ui as ui;
 mod extras;
 mod focus;
 mod history_scrubber;
+mod mixing_palette;
 mod pressure_fit;
 mod resume;
 mod update;
@@ -503,6 +504,8 @@ struct Dudel {
     history_scrubber_open: bool,
     /// The history step the scrubber is moving the project to.
     history_scrub: Option<usize>,
+    /// View › Mixing palette.
+    mixing: mixing_palette::MixingPalette,
     recovery_path: Option<PathBuf>,
     clipboard_backend: Option<arboard::Clipboard>,
     pending_clipboard: std::collections::BTreeMap<u64, clipboard::Action>,
@@ -803,6 +806,7 @@ impl Default for Dudel {
             places: Vec::new(),
             history_scrubber_open: false,
             history_scrub: None,
+            mixing: Default::default(),
             recovery_path: None,
             clipboard_backend: None,
             pending_clipboard: Default::default(),
