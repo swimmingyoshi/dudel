@@ -6273,6 +6273,74 @@ fn a_paper_is_kept_as_a_preset_chosen_again_and_deleted() {
 }
 
 #[test]
+fn a_picture_becomes_the_paper_and_its_preparation_can_change() {
+    let directory = tempfile::tempdir().unwrap();
+    // A sheet lit from the left, with fine bumps on it.
+    let (w, h) = (96u32, 64u32);
+    let picture = image::RgbaImage::from_fn(w, h, |x, y| {
+        let bump = if (x * 7 + y * 13) % 5 == 0 { 60 } else { 0 };
+        let v = (60 + x + bump).min(255) as u8;
+        image::Rgba([v, v, v, 255])
+    });
+    let path = directory.path().join("scan.png");
+    picture.save(&path).unwrap();
+    let tiny = directory.path().join("tiny.png");
+    image::RgbaImage::new(4, 4).save(&tiny).unwrap();
+
+    let mut ui = Workspace::sized([1280.0, 800.0]);
+    ui.settle();
+    ui.click(ui.text("Canvas"));
+    ui.click(ui.text("Paper… (smooth)"));
+    ui.text("From a picture…");
+    // A picture too small to be paper is refused, with the reason.
+    ui.app.paper_picture_from(tiny);
+    ui.settle();
+    assert!(ui.app.paper_form.as_ref().unwrap().paper.is_none());
+    ui.text("The picture is too small: use one at least 16 pixels on each side");
+    ui.app.paper_picture_from(path);
+    ui.settle();
+    let paper = ui.app.paper_form.as_ref().unwrap().paper.unwrap();
+    assert_eq!(paper.pattern, crate::paper::Pattern::Image);
+    let first = paper.image.unwrap();
+    assert_eq!((first.width(), first.height()), (96, 64));
+    // Preparing the picture again changes its heights; Size replaces Grain size.
+    ui.text("Size");
+    ui.click(ui.text("Invert"));
+    let inverted = ui
+        .app
+        .paper_form
+        .as_ref()
+        .unwrap()
+        .paper
+        .unwrap()
+        .image
+        .unwrap();
+    assert_ne!(inverted, first);
+    // A pattern can be tried and the picture chosen again.
+    ui.click(ui.text("Weave"));
+    assert!(
+        ui.app
+            .paper_form
+            .as_ref()
+            .unwrap()
+            .paper
+            .unwrap()
+            .image
+            .is_none()
+    );
+    ui.text("Grain size");
+    ui.click(ui.text("Picture"));
+    let paper = ui.app.paper_form.as_ref().unwrap().paper.unwrap();
+    assert_eq!(paper.image, Some(inverted));
+    ui.click(ui.text("Apply"));
+    ui.finish_geometry();
+    assert_eq!(ui.app.doc.paper, Some(paper));
+    assert_eq!(ui.app.paper_name(), "Picture");
+    ui.click(ui.text("Canvas"));
+    ui.text("Paper… (picture)");
+}
+
+#[test]
 fn the_canvas_is_kept_as_a_template_and_new_canvases_start_from_it() {
     let mut ui = Workspace::sized([1280.0, 800.0]);
     ui.settle();

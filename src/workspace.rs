@@ -590,7 +590,9 @@ impl Dudel {
                 self.open_canvas_size();
             }
             let paper = match self.paper_name().as_str() {
-                name @ ("Smooth" | "Custom") => format!("Paper… ({})", name.to_lowercase()),
+                name @ ("Smooth" | "Custom" | "Picture") => {
+                    format!("Paper… ({})", name.to_lowercase())
+                }
                 name => format!("Paper… ({name})"),
             };
             if menu_item(ui, &paper, "", true) {

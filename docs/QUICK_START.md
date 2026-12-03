@@ -376,6 +376,17 @@ keeps the paper under a name of your own; it then appears beside Dudel's in
 the Paper button, the dialog and New canvas. Right-click one of yours to
 delete it.
 
+**Paper from a picture:** **From a picture…** in the Paper dialog makes the
+paper from any image file (PNG, JPEG, WebP and others): a photo or scan of a
+real sheet, or any texture. Its light parts become the paper's peaks and its
+dark parts the valleys. **Even out lighting** takes out light that changes
+across a photo, **Hide tile edges** blends the edges so it repeats without
+seams, and **Invert** raises the dark parts instead. **Size** sets how large
+it is drawn (100% is one picture pixel to a canvas pixel). Pictures larger
+than 1024 pixels are scaled down. The picture's heights are kept in the
+project, so it does not need the file later; save it as a preset to use it
+on other canvases.
+
 **Wet paint:** a brush in **Wet** mode (the **Watercolor wash** and
 **Watercolor round** presets, or Mode > Wet on any brush) paints with water.
 Painting into paint that is still wet blends the two; on dry paint or paper

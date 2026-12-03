@@ -1,5 +1,6 @@
 //! Canvas paper: a surface with tooth that every brush paints on. A paper
-//! is a height field computed from the pixel position (no stored image):
+//! is a height field computed from the pixel position, or read from a
+//! picture the artist chose (`paper_image`):
 //! paint lands on the raised parts first and reaches the valleys only when a
 //! dab delivers enough. Light or soft strokes break up into grain; firm
 //! strokes cover. This is stage one of the canvas material plan: surface
@@ -18,6 +19,8 @@ pub enum Pattern {
     Fibers,
     /// Sparse sharp peaks, like pastel paper.
     Tooth,
+    /// A picture's heights (`Paper::image`), repeated across the canvas.
+    Image,
 }
 impl Pattern {
     pub const ALL: [Pattern; 4] = [Self::Grain, Self::Weave, Self::Fibers, Self::Tooth];
@@ -27,6 +30,7 @@ impl Pattern {
             Self::Weave => "Weave",
             Self::Fibers => "Fibers",
             Self::Tooth => "Tooth",
+            Self::Image => "Image",
         }
     }
 }
@@ -45,7 +49,14 @@ pub struct Paper {
     /// on the peaks, 1 lets even light strokes sink in.
     #[serde(default)]
     pub absorbency: f32,
+    /// The heights of an Image paper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<crate::paper_image::PaperImage>,
 }
+
+/// An Image paper's `scale` at which one picture pixel covers one canvas
+/// pixel: the picture is drawn `scale / IMAGE_SCALE` times its size.
+pub const IMAGE_SCALE: f32 = 8.0;
 
 impl Paper {
     /// Built-in papers, by name.
@@ -56,6 +67,7 @@ impl Paper {
             scale,
             direction,
             absorbency,
+            image: None,
         };
         [
             ("Hot-pressed", paper(Pattern::Grain, 0.2, 3.0, 0.0, 0.4)),
@@ -74,11 +86,24 @@ impl Paper {
             && self.direction.is_finite()
             && (-180.0..=180.0).contains(&self.direction)
             && self.absorbency.is_finite()
-            && (0.0..=1.0).contains(&self.absorbency);
+            && (0.0..=1.0).contains(&self.absorbency)
+            && (self.pattern == Pattern::Image) == self.image.is_some();
         if ok {
             Ok(())
         } else {
             Err("Paper setting outside supported range".into())
+        }
+    }
+    /// A paper made from a picture's heights, at its own size (one picture
+    /// pixel to a canvas pixel), moderately rough and absorbent.
+    pub fn from_image(image: crate::paper_image::PaperImage) -> Self {
+        Paper {
+            pattern: Pattern::Image,
+            roughness: 0.6,
+            scale: IMAGE_SCALE,
+            direction: 0.0,
+            absorbency: 0.4,
+            image: Some(image),
         }
     }
     /// The preset this paper matches, if any.
@@ -231,6 +256,9 @@ impl Surface {
                 let n = 0.6 * noise(u, v, 6) + 0.4 * noise(u * 2.7, v * 2.7, 7);
                 (n - 0.5) * 2.4 + 0.5
             }
+            Pattern::Image => paper
+                .image
+                .map_or(0.5, |image| image.sample(u * IMAGE_SCALE, v * IMAGE_SCALE)),
         }
         .clamp(0.0, 1.0)
     }

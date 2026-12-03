@@ -154,6 +154,15 @@ dialogs, presets in the Paper button, New canvas and New material layer,
 right-click to delete; Templates in New canvas and Canvas › Save as
 template…; File › Import and Export › Presets and templates….
 
-Not yet: image papers, the built-ins loaded from embedded files, plugins
+Image papers: `dudel_core::paper_image` turns a picture into a tiling
+height map (gray, scaled to 1024 px at most, lighting evened out with a
+large wrapped blur, edges crossfaded with a half-offset copy, stretched
+between its 1st and 99th percentiles) and `Pattern::Image` paints with it.
+`Paper::image` is a `PaperImage`, an interned handle compared by content,
+stored as a grayscale PNG in base64, so projects, presets, preset files and
+settings carry the picture. In the app: Paper › From a picture…, with Even
+out lighting, Hide tile edges, Invert and Size.
+
+Not yet: the built-ins loaded from embedded files, plugins
 adding presets, guides and backgrounds in templates, and an asset registry
 with ids and sources.

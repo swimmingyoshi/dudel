@@ -3,11 +3,38 @@
 //! here so `crate::paper::…` paths keep working.
 use crate::{Dudel, egui};
 pub(crate) use dudel_core::paper::*;
+use dudel_core::paper_image::{self, PaperImage, Prepare};
 
 /// The Canvas > Paper dialog's state.
 pub(crate) struct PaperForm {
     pub(crate) paper: Option<Paper>,
     preview: Preview,
+    /// The picture chosen in this dialog, kept to prepare it again.
+    picture: Option<crate::clipboard::Raster>,
+    prepare: Prepare,
+    /// The last picture paper's heights, to go back to after trying a
+    /// pattern.
+    image: Option<PaperImage>,
+    error: Option<String>,
+}
+
+/// A picture's heights as paper.
+fn picture_heights(
+    picture: &crate::clipboard::Raster,
+    prepare: Prepare,
+) -> Result<PaperImage, String> {
+    let (width, height, heights) =
+        paper_image::height_map(&picture.rgba, picture.width, picture.height, prepare)?;
+    PaperImage::new(width, height, heights)
+}
+
+/// What an unnamed paper is called: Picture for one made from a picture.
+pub(crate) fn unnamed(paper: &Paper) -> &'static str {
+    if paper.pattern == Pattern::Image {
+        "Picture"
+    } else {
+        "Custom"
+    }
 }
 
 const PREVIEW: [usize; 2] = [320, 110];
@@ -133,7 +160,7 @@ impl Dudel {
             Some(paper) => paper
                 .preset_name()
                 .or_else(|| self.presets.paper_named(paper))
-                .unwrap_or("Custom")
+                .unwrap_or(unnamed(paper))
                 .into(),
         }
     }
@@ -249,10 +276,51 @@ impl Dudel {
 
     /// Canvas > Paper…
     pub(crate) fn open_paper_dialog(&mut self) {
+        let paper = self.doc.paper;
         self.paper_form = Some(PaperForm {
-            paper: self.doc.paper,
+            paper,
             preview: None,
+            picture: None,
+            prepare: Prepare::default(),
+            image: paper.and_then(|p| p.image),
+            error: None,
         });
+    }
+
+    /// Paper › From a picture…
+    fn choose_paper_picture(&mut self) {
+        let dialog = self.dialog_in(
+            crate::locations::Kind::Projects,
+            rfd::AsyncFileDialog::new().add_filter("Images", &crate::image_paste::EXTENSIONS),
+        );
+        self.ask_open_file(dialog, Self::paper_picture_from);
+    }
+
+    /// Makes the Paper dialog's paper from the picture at `path`: its light
+    /// parts become peaks and its dark parts valleys.
+    pub(crate) fn paper_picture_from(&mut self, path: std::path::PathBuf) {
+        let Some(form) = &mut self.paper_form else {
+            return;
+        };
+        let side = paper_image::MAX_SIDE;
+        let made = crate::image_paste::decode(&path)
+            .and_then(|picture| crate::image_paste::fit(picture, side, side))
+            .and_then(|picture| Ok((picture_heights(&picture, form.prepare)?, picture)));
+        match made {
+            Ok((image, picture)) => {
+                form.paper = Some(match form.paper {
+                    Some(paper) if paper.pattern == Pattern::Image => Paper {
+                        image: Some(image),
+                        ..paper
+                    },
+                    _ => Paper::from_image(image),
+                });
+                form.picture = Some(picture);
+                form.image = Some(image);
+                form.error = None;
+            }
+            Err(error) => form.error = Some(error),
+        }
     }
 
     pub(crate) fn paper_dialog(&mut self, ctx: &egui::Context) {
@@ -260,7 +328,7 @@ impl Dudel {
             return;
         };
         let (mut apply, mut cancel) = (false, false);
-        let (mut delete, mut saved) = (None, false);
+        let (mut delete, mut saved, mut choose) = (None, false, false);
         let response = crate::dialogs::modal(ctx, egui::Id::new("paper dialog")).show(ctx, |ui| {
             ui.set_width(PREVIEW[0] as f32 + 16.0);
             cancel |= crate::dialogs::dialog_title(ui, "Paper");
@@ -272,13 +340,81 @@ impl Dudel {
                 }
                 delete = choice.delete;
             });
+            choose = ui
+                .button("From a picture…")
+                .on_hover_text(
+                    "Make the paper from a photo or scan of paper, or any texture: its light \
+                     parts become the surface's peaks and its dark parts the valleys",
+                )
+                .clicked();
+            if let Some(error) = &form.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
             if let Some(paper) = &mut form.paper {
+                if paper.image.is_some() {
+                    form.image = paper.image;
+                }
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Surface");
                     for pattern in Pattern::ALL {
-                        ui.selectable_value(&mut paper.pattern, pattern, pattern.name());
+                        if ui
+                            .selectable_label(paper.pattern == pattern, pattern.name())
+                            .clicked()
+                        {
+                            paper.pattern = pattern;
+                            paper.image = None;
+                        }
+                    }
+                    if let Some(image) = form.image
+                        && ui
+                            .selectable_label(paper.pattern == Pattern::Image, "Picture")
+                            .on_hover_text(format!(
+                                "The picture's heights, {} × {} px, repeated",
+                                image.width(),
+                                image.height()
+                            ))
+                            .clicked()
+                    {
+                        paper.pattern = Pattern::Image;
+                        paper.image = Some(image);
                     }
                 });
+                if paper.pattern == Pattern::Image
+                    && let Some(picture) = &form.picture
+                {
+                    let prepare = &mut form.prepare;
+                    let mut changed = false;
+                    ui.horizontal_wrapped(|ui| {
+                        changed |= ui
+                            .checkbox(&mut prepare.even_lighting, "Even out lighting")
+                            .on_hover_text(
+                                "Take out light that changes across the picture, as in a photo \
+                                 lit from one side, keeping the paper's own grain",
+                            )
+                            .changed();
+                        changed |= ui
+                            .checkbox(&mut prepare.seamless, "Hide tile edges")
+                            .on_hover_text(
+                                "Blend the picture's edges so it repeats across the canvas \
+                                 without visible seams",
+                            )
+                            .changed();
+                        changed |= ui
+                            .checkbox(&mut prepare.invert, "Invert")
+                            .on_hover_text("Raise the dark parts instead of the light ones")
+                            .changed();
+                    });
+                    if changed {
+                        match picture_heights(picture, *prepare) {
+                            Ok(image) => {
+                                paper.image = Some(image);
+                                form.image = Some(image);
+                                form.error = None;
+                            }
+                            Err(error) => form.error = Some(error),
+                        }
+                    }
+                }
                 crate::workspace::labeled_slider(
                     ui,
                     "Roughness",
@@ -287,13 +423,36 @@ impl Dudel {
                 .on_hover_text(
                     "How deep the valleys are: rougher paper breaks light strokes up more",
                 );
-                crate::workspace::labeled_slider(
-                    ui,
-                    "Grain size",
-                    egui::Slider::new(&mut paper.scale, 1.0..=64.0)
-                        .logarithmic(true)
-                        .suffix(" px"),
-                );
+                if paper.pattern == Pattern::Image {
+                    let percent = 100.0 / f64::from(IMAGE_SCALE);
+                    crate::workspace::labeled_slider(
+                        ui,
+                        "Size",
+                        egui::Slider::new(&mut paper.scale, 1.0..=64.0)
+                            .logarithmic(true)
+                            .custom_formatter(move |v, _| format!("{:.0}%", v * percent))
+                            .custom_parser(move |s| {
+                                s.trim()
+                                    .trim_end_matches('%')
+                                    .trim()
+                                    .parse::<f64>()
+                                    .ok()
+                                    .map(|p| p / percent)
+                            }),
+                    )
+                    .on_hover_text(
+                        "How large the picture is drawn: at 100% one of its pixels covers one \
+                         canvas pixel",
+                    );
+                } else {
+                    crate::workspace::labeled_slider(
+                        ui,
+                        "Grain size",
+                        egui::Slider::new(&mut paper.scale, 1.0..=64.0)
+                            .logarithmic(true)
+                            .suffix(" px"),
+                    );
+                }
                 crate::workspace::labeled_slider(
                     ui,
                     "Absorbency",
@@ -338,6 +497,9 @@ impl Dudel {
         });
         if let Some(name) = delete {
             self.delete_paper_preset(&name);
+        }
+        if choose {
+            self.choose_paper_picture();
         }
         if saved {
             self.status = "Saved the paper preset".into();

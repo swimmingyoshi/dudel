@@ -62,6 +62,7 @@ pub mod mesh_render;
 pub mod move_preview;
 pub mod paint_target;
 pub mod paper;
+pub mod paper_image;
 pub mod parallel;
 pub mod pattern;
 pub mod pending_layers;

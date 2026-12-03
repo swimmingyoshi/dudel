@@ -18,8 +18,8 @@ pub const MAX_NAME: usize = 40;
 pub const MAX_EACH: usize = 64;
 /// Most starting layers in a template.
 pub const MAX_LAYERS: usize = 16;
-/// Largest preset file read.
-pub const MAX_FILE_BYTES: usize = 1024 * 1024;
+/// Largest preset file read (image papers hold their pictures).
+pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 /// What a preset file says it is.
 const FORMAT: &str = "dudel-presets";
 const VERSION: u32 = 1;
@@ -359,7 +359,7 @@ impl Library {
             templates: Vec<CanvasTemplate>,
         }
         if bytes.len() > MAX_FILE_BYTES {
-            return Err("The preset file is larger than 1 MiB".into());
+            return Err("The preset file is larger than 32 MiB".into());
         }
         let file: File = serde_json::from_slice(bytes)
             .map_err(|e| format!("Not a readable preset file: {e}"))?;

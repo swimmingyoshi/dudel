@@ -125,8 +125,11 @@ pub(crate) fn paper_choices(
             choice.chosen = Some(Some(preset.paper));
         }
     }
-    if current.is_some_and(|p| p.preset_name().is_none() && !mine.iter().any(|m| m.paper == p)) {
-        let _ = ui.selectable_label(true, "Custom");
+    if let Some(paper) = current
+        && paper.preset_name().is_none()
+        && !mine.iter().any(|m| m.paper == paper)
+    {
+        let _ = ui.selectable_label(true, crate::paper::unnamed(&paper));
     }
     choice
 }
