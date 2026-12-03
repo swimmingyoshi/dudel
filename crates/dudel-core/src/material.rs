@@ -1662,6 +1662,116 @@ mod tests {
         assert_ne!(doc.layers[0].pixels.region(160, [0, 0, 160, 60]), before);
     }
 
+    /// A pixel brush in Wet mode lays a dab every few pixels, not on every
+    /// pixel (`PixelPath::step`), to keep up at large sizes. The strokes it
+    /// paints must stay close to those of a dab on every pixel: on a
+    /// watercolor sheet, a stroke over one that dried and one still wet.
+    #[test]
+    fn spaced_wet_pixel_dabs_paint_close_to_a_dab_on_every_pixel() {
+        let (w, h) = (420usize, 300usize);
+        let wet = crate::brush::Brush {
+            size: 121.0,
+            hardness: 1.0,
+            pressure_size: false,
+            pressure_opacity: false,
+            pixel: true,
+            paper_response: 0.0,
+            blend: crate::brush::Blend::Wet,
+            ..Default::default()
+        };
+        // The same pixels with a dab on each: what Paint mode lays.
+        let every = crate::brush::Brush {
+            blend: crate::brush::Blend::Paint,
+            ..wet.clone()
+        };
+        let strokes = |dense: bool, dry_between: bool| {
+            let mut doc = Document::new(w, h);
+            doc.paper = crate::paper::Paper::presets()
+                .into_iter()
+                .find(|(name, _)| *name == "Cold-pressed")
+                .map(|(_, paper)| paper);
+            doc.layers[0].material = Some(Material::new(Settings::new(Kind::Watercolor)));
+            let mut dabs_laid = 0;
+            for (k, color) in [[30u8, 40, 230], [235, 20, 20], [30, 230, 40]]
+                .into_iter()
+                .enumerate()
+            {
+                let settings = crate::stroke_buffer::Settings {
+                    target: crate::paint_target::Target::Raster,
+                    brush: wet.clone(),
+                    color,
+                    secondary: color,
+                    erase: false,
+                    layer: 0,
+                    symmetry: Default::default(),
+                };
+                let path_brush = if dense { &every } else { &wet };
+                let mut path = crate::stroke::Stroke::default();
+                let mut buffer = crate::stroke_buffer::StrokeBuffer::default();
+                let shift = k as f32 * 45.0;
+                for i in 0..=40 {
+                    let t = i as f32 / 40.0;
+                    let sample = crate::stroke::Sample {
+                        x: 70.0 + shift + t * 250.0,
+                        y: 250.0 - t * 180.0 + (t * 3.1).sin() * 25.0,
+                        pressure: 1.0,
+                        pressure_known: true,
+                        time: Some(i as f64 / 120.0),
+                        ..Default::default()
+                    };
+                    let dabs = if i == 40 {
+                        path.finish(sample, path_brush)
+                    } else {
+                        path.sample(sample, path_brush)
+                    };
+                    for dab in dabs {
+                        dabs_laid += 1;
+                        buffer.paint(&mut doc, dab, &settings);
+                    }
+                }
+                buffer.finish_tail(&mut doc, &settings);
+                if dry_between {
+                    crate::wet::settle(&mut doc);
+                }
+            }
+            crate::wet::settle(&mut doc);
+            (
+                doc.layers[0].pixels.region(w, [0, 0, w, h]).to_vec(),
+                dabs_laid,
+            )
+        };
+        for dry_between in [true, false] {
+            let (dense, dense_dabs) = strokes(true, dry_between);
+            let (spaced, spaced_dabs) = strokes(false, dry_between);
+            assert!(
+                spaced_dabs * 8 < dense_dabs,
+                "{spaced_dabs} vs {dense_dabs}"
+            );
+            let (mut painted, mut total, mut far) = (0usize, 0usize, 0usize);
+            for (a, b) in dense.chunks_exact(4).zip(spaced.chunks_exact(4)) {
+                if a[3] == 0 && b[3] == 0 {
+                    continue;
+                }
+                let apart = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                painted += 1;
+                total += usize::from(apart);
+                far += usize::from(apart > 10);
+            }
+            let mean = total as f64 / painted as f64;
+            // Measured at 121 px: mean 4.3 levels, 6–7% over 10, along the
+            // outlines and faintly where wet colors meet (at 300 px: 1.5
+            // levels, 2–3%). Side by side they look alike.
+            assert!(
+                mean < 6.0,
+                "mean difference {mean:.2} (dried {dry_between})"
+            );
+            assert!(
+                far * 100 < painted * 10,
+                "{far} of {painted} pixels differ by over 10 levels (dried {dry_between})"
+            );
+        }
+    }
+
     #[test]
     fn a_wash_over_dried_watercolor_glazes_it() {
         let glazed = |kind: Option<Kind>| {
