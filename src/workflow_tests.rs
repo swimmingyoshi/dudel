@@ -1636,6 +1636,74 @@ fn brush_studio_compact_creation_revert_and_sections_fit_after_viewport_resize()
     }
 }
 #[test]
+fn window_buttons_stay_reachable_when_the_title_bar_runs_out_of_room() {
+    use dudel_ui::style::Layout;
+    let floating = |w: &Workspace| {
+        w.ctx
+            .memory(|m| m.area_rect(egui::Id::new("floating window controls")))
+            .filter(|_| {
+                w.ctx.memory(|m| {
+                    m.areas().visible_last_frame(&egui::LayerId::new(
+                        egui::Order::Foreground,
+                        egui::Id::new("floating window controls"),
+                    ))
+                })
+            })
+    };
+    let mut overflowed = 0;
+    for layout in [
+        Layout::Classic,
+        Layout::Slate,
+        Layout::Float,
+        Layout::Atelier,
+    ] {
+        let mut w = Workspace::sized([1920.0, 1080.0]);
+        w.app.interface.layout = layout;
+        for _ in 0..8 {
+            w.frame(vec![]);
+        }
+        assert!(
+            floating(&w).is_none(),
+            "{layout:?}: room for the title bar's own"
+        );
+        // A small window at a large interface scale: the menus fill the row.
+        w.size = [700.0, 700.0];
+        w.ctx.set_zoom_factor(1.6);
+        for _ in 0..8 {
+            w.frame(vec![]);
+        }
+        let fitted = w
+            .ctx
+            .data(|d| d.get_temp::<(u64, bool)>(egui::Id::new("window-controls-fit")))
+            .is_some_and(|(_, fitted)| fitted);
+        if !fitted {
+            overflowed += 1;
+            let rect = floating(&w).unwrap_or_else(|| panic!("{layout:?}: buttons shown"));
+            assert!(
+                w.ctx.content_rect().contains_rect(rect),
+                "{layout:?}: {rect:?} on screen"
+            );
+        }
+        // Minimized (0 x 0) and back: nothing breaks.
+        w.size = [0.0, 0.0];
+        for _ in 0..3 {
+            w.frame(vec![]);
+        }
+        w.size = [1920.0, 1080.0];
+        w.ctx.set_zoom_factor(1.0);
+        for _ in 0..8 {
+            w.frame(vec![]);
+        }
+        assert!(
+            floating(&w).is_none(),
+            "{layout:?}: gone once there is room"
+        );
+    }
+    // At least one layout's title bar runs out of room here (Atelier's).
+    assert!(overflowed > 0);
+}
+
+#[test]
 fn minimizing_and_restoring_keeps_the_layout_and_lays_nothing_out_at_nan() {
     use dudel_ui::style::Layout;
     for layout in [

@@ -65,7 +65,40 @@ fn control(ui: &mut egui::Ui, name: &str) -> egui::Response {
     response.on_hover_text(name)
 }
 
+/// Whether the title bar's window buttons were drawn whole on the last
+/// frame it was shown: (frame, fitted).
+fn controls_id() -> egui::Id {
+    egui::Id::new("window-controls-fit")
+}
+
+/// The window is never made smaller than this (screen points at 100%), nor
+/// larger than the screen it is on.
+const SMALLEST: egui::Vec2 = egui::vec2(960.0, 640.0);
+
 impl Dudel {
+    /// Close, maximize or restore, and minimize, right to left; the close
+    /// button's rectangle.
+    fn window_controls(&mut self, ui: &mut egui::Ui) -> egui::Rect {
+        let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+        let fullscreen = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let close = control(ui, "Close");
+        if close.clicked() {
+            self.request_replace(Action::Close);
+        }
+        ui.add_enabled_ui(!fullscreen, |ui| {
+            if control(ui, if maximized { "Restore" } else { "Maximize" }).clicked() {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+            }
+        });
+        if control(ui, "Minimize").clicked() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        close.rect
+    }
+
     pub(crate) fn window_title_ui(&mut self, ui: &mut egui::Ui) {
         let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
         let fullscreen = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -73,20 +106,14 @@ impl Dudel {
             egui::vec2(ui.available_width(), 28.0),
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                if control(ui, "Close").clicked() {
-                    self.request_replace(Action::Close);
-                }
-                ui.add_enabled_ui(!fullscreen, |ui| {
-                    if control(ui, if maximized { "Restore" } else { "Maximize" }).clicked() {
-                        ui.ctx()
-                            .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                    }
-                });
-                if control(ui, "Minimize").clicked() {
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                }
+                let close = self.window_controls(ui);
+                // Menus that fill the row push the buttons out of sight; the
+                // next frame then shows them floating (`window_resize_ui`).
+                let fitted = ui.clip_rect().contains_rect(close)
+                    && ui.ctx().content_rect().contains_rect(close);
+                let frame = ui.ctx().cumulative_frame_nr();
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(controls_id(), (frame, fitted)));
                 ui.add_space(10.0);
                 let (_, title_rect) = ui.allocate_space(egui::vec2(ui.available_width(), 28.0));
                 ui.scope_builder(
@@ -115,7 +142,66 @@ impl Dudel {
         );
     }
 
-    pub(crate) fn window_resize_ui(&self, ctx: &egui::Context) {
+    /// The window buttons in the top right corner, over everything, when the
+    /// title bar was drawn on the last frame without room for them.
+    fn floating_window_controls(&mut self, ctx: &egui::Context) {
+        let shown = ctx.data(|d| d.get_temp::<(u64, bool)>(controls_id()));
+        let previous = ctx.cumulative_frame_nr().saturating_sub(1);
+        if !matches!(shown, Some((frame, false)) if frame >= previous) {
+            return;
+        }
+        egui::Area::new(egui::Id::new("floating window controls"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-2.0, 2.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.window_controls(ui);
+                    });
+                });
+            });
+    }
+
+    /// Keeps the window within its screen: the smallest size allowed never
+    /// exceeds the screen (a tablet at a large display scale can be smaller
+    /// than 960 × 640), and a restored window larger than the screen is
+    /// shrunk to fit, so its buttons cannot be left off the edge.
+    fn fit_window_to_screen(&self, ctx: &egui::Context) {
+        let (monitor, outer, maximized, minimized, fullscreen) = ctx.input(|i| {
+            let v = i.viewport();
+            (
+                v.monitor_size,
+                v.outer_rect,
+                v.maximized.unwrap_or(false),
+                v.minimized.unwrap_or(false),
+                v.fullscreen.unwrap_or(false),
+            )
+        });
+        let Some(monitor) = monitor.filter(|m| m.x > 100.0 && m.y > 100.0) else {
+            return;
+        };
+        // Points include the interface scale, so the same window holds fewer
+        // of them at a larger scale.
+        let smallest = (SMALLEST / ctx.zoom_factor()).min(monitor * 0.9);
+        let id = egui::Id::new("window-smallest");
+        if ctx.data(|d| d.get_temp::<egui::Vec2>(id)) != Some(smallest) {
+            ctx.data_mut(|d| d.insert_temp(id, smallest));
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(smallest));
+        }
+        if maximized || minimized || fullscreen {
+            return;
+        }
+        if let Some(outer) = outer
+            && (outer.width() > monitor.x + 1.0 || outer.height() > monitor.y + 1.0)
+        {
+            let fitted = outer.size().min(monitor * 0.9);
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(fitted));
+        }
+    }
+
+    pub(crate) fn window_resize_ui(&mut self, ctx: &egui::Context) {
+        self.fit_window_to_screen(ctx);
+        self.floating_window_controls(ctx);
         if ctx.input(|i| {
             i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)
         }) {
