@@ -69,6 +69,11 @@ pub struct Stroke {
 /// sizes, on a pixel corner for even ones). A one-pixel line holds its newest
 /// pixel back until the next one shows whether it was the doubled pixel of
 /// an L-shaped corner, which pixel artists remove ("pixel perfect").
+///
+/// In the modes that mix or move paint (Wet, Smudge, Blur, Liquify) a dab
+/// is not the same pixels painted again but more mixing, so the tip lays a
+/// dab every `step` pixels, by the brush's Spacing as other brushes do, not
+/// on every pixel: still on whole pixels, the last one always painted.
 #[derive(Default)]
 struct PixelPath {
     /// The pixel before `pending`, already painted.
@@ -77,6 +82,11 @@ struct PixelPath {
     pending: Option<([i32; 2], Sample)>,
     /// The newest pixel reached, painted or pending.
     last: Option<[i32; 2]>,
+    /// The pixel of the newest dab laid, when dabs are `step` apart.
+    laid: Option<[i32; 2]>,
+    /// The newest pixel passed over between dabs `step` apart, painted at
+    /// the end of the stroke.
+    skipped: Option<Sample>,
 }
 
 impl PixelPath {
@@ -94,6 +104,25 @@ impl PixelPath {
         let offset = if Self::even(brush) { 0.0 } else { 0.5 };
         [cell[0] as f32 + offset, cell[1] as f32 + offset]
     }
+    /// Pixels between dabs: 1 when painting; in the modes that mix or move
+    /// paint, the brush's Spacing (at least what wet brushes keep), but
+    /// never so far that the hard edge between two dabs dips more than a
+    /// third of a pixel: dabs `s` apart on radius `r` dip about s²/8r.
+    fn step(brush: &Brush) -> i32 {
+        if brush.blend.is_paint() {
+            return 1;
+        }
+        let radius = brush.size * brush.aspect.min(1.0) / 2.0;
+        let smooth = (8.0 * radius * EDGE_DIP).sqrt();
+        let spacing = (brush.size * brush.aspect * brush.spacing)
+            .max(brush.size * crate::brush::SOFT_DAB_SPACING)
+            .min(smooth);
+        if spacing.is_finite() {
+            spacing.floor().clamp(1.0, 4096.0) as i32
+        } else {
+            1
+        }
+    }
     /// Corner cleanup only makes sense for one-pixel lines.
     fn perfect(brush: &Brush) -> bool {
         brush.size.round() <= 1.0
@@ -103,7 +132,7 @@ impl PixelPath {
         Sample {
             x,
             y,
-            spacing: Some(1.0),
+            spacing: Some(Self::step(brush) as f32),
             ..*dab
         }
     }
@@ -139,7 +168,17 @@ impl PixelPath {
         self.last = Some(cell);
         let dab = Self::place(brush, cell, dab);
         if !Self::perfect(brush) {
-            out.push(dab);
+            let step = Self::step(brush);
+            let far = self
+                .laid
+                .is_none_or(|at| (at[0] - cell[0]).abs().max((at[1] - cell[1]).abs()) >= step);
+            if far {
+                self.laid = Some(cell);
+                self.skipped = None;
+                out.push(dab);
+            } else {
+                self.skipped = Some(dab);
+            }
             return;
         }
         if let Some((middle, held)) = self.pending.take() {
@@ -161,10 +200,15 @@ impl PixelPath {
     /// The held pixel, when the stroke ends.
     fn flush(&mut self) -> Option<Sample> {
         let held = self.pending.take().map(|(_, dab)| dab);
+        let held = held.or(self.skipped.take());
         *self = Self::default();
         held
     }
 }
+
+/// How far, in pixels, the hard edge of a pixel brush that mixes paint may
+/// dip between two dabs (`PixelPath::step`).
+const EDGE_DIP: f32 = 1.0 / 3.0;
 
 /// Assumed pen-packet interval when input has no native timestamps.
 const FALLBACK_INTERVAL: f32 = 1.0 / 120.0;
@@ -1851,6 +1895,48 @@ mod tests {
             }
         }
         dabs
+    }
+    #[test]
+    fn large_pixel_tips_that_mix_paint_lay_dabs_a_share_of_their_size_apart() {
+        let points: Vec<[f32; 2]> = (0..60)
+            .map(|i| {
+                let t = i as f32 * 4.1;
+                [20.0 + t, 300.0 + (t * 0.02).sin() * 120.0]
+            })
+            .collect();
+        let end = points.last().unwrap();
+        let end = [end[0].floor() as i32, end[1].floor() as i32];
+        for (blend, size, step) in [
+            // Spacing 15%, but edges kept smooth on large tips.
+            (crate::brush::Blend::Paint, 301.0, 1),
+            (crate::brush::Blend::Wet, 301.0, 20),
+            (crate::brush::Blend::Smudge, 151.0, 14),
+            (crate::brush::Blend::Wet, 31.0, 4),
+            (crate::brush::Blend::Wet, 5.0, 1),
+        ] {
+            let brush = Brush {
+                blend,
+                ..pixel_brush(size)
+            };
+            let dabs = stroke_pixels(&brush, &points);
+            let cells: Vec<[i32; 2]> = dabs
+                .iter()
+                .map(|d| {
+                    assert_eq!((d.x.fract(), d.y.fract()), (0.5, 0.5), "on whole pixels");
+                    assert_eq!(d.spacing, Some(step as f32));
+                    [d.x.floor() as i32, d.y.floor() as i32]
+                })
+                .collect();
+            // Each dab `step` pixels from the one before; the last at the
+            // pen's lift, however close.
+            for pair in cells[..cells.len() - 1].windows(2) {
+                let apart = (pair[1][0] - pair[0][0])
+                    .abs()
+                    .max((pair[1][1] - pair[0][1]).abs());
+                assert_eq!(apart, step, "{blend:?} {size}: {pair:?}");
+            }
+            assert_eq!(*cells.last().unwrap(), end, "{blend:?} {size}");
+        }
     }
     #[test]
     fn pixel_lines_step_one_pixel_at_a_time_and_drop_doubled_corners() {

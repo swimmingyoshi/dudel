@@ -3147,7 +3147,7 @@ mod cancellation_tests {
             .is_ok()
         {
             queued += 1;
-            assert!(queued <= 4096);
+            assert!(queued <= 65_536);
         }
         app.start_move_drag(egui::pos2(0.5, 0.5));
         app.pending_move.as_mut().unwrap().offset = [1, 0];

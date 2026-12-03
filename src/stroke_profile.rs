@@ -255,6 +255,17 @@ fn cases() -> Vec<Case> {
                 Some(300.0),
             )
         },
+        // And in Wet mode there.
+        Case {
+            layer: Some(Kind::Watercolor),
+            canvas: [2400, 1800],
+            blend: Some(Blend::Wet),
+            ..case(
+                "Pixel pencil 300 px, wet, Watercolor sheet",
+                Some("Pixel pencil"),
+                Some(300.0),
+            )
+        },
         Case {
             paper: false,
             canvas: [2048, 2048],

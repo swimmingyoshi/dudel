@@ -783,6 +783,10 @@ impl Dudel {
                     break;
                 }
             }
+            if self.render_queue.take_input_full() {
+                self.status = "Painting fell too far behind the pen: this stroke stops where                                it had reached. A smaller brush or a slower stroke keeps up."
+                    .into();
+            }
         } else if let (Some(buffer), Some(settings)) =
             (&mut self.stroke_buffer, &self.stroke_settings)
         {

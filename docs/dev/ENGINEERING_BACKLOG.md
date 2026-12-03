@@ -732,11 +732,11 @@ binary search per row. The 32 px case is byte-identical and twice as fast.
 
 Still open:
 
-- [ ] **A stroke that falls 4,096 dabs behind is canceled** ("Rendering
-      input overflow canceled the affected stroke"): the line vanishes. Any
-      brush slow enough can hit it. Better: hold pen samples (not dabs)
-      when the queue is that long, or merge waiting dabs, rather than
-      dropping the stroke.
+- [x] **A stroke that falls 4,096 dabs behind is canceled**: the line
+      vanished. Now the queue holds 65,536 commands (64 MiB at most), and a
+      stroke that still trails the pen by all of that stops where it had
+      reached, with a status message, instead of being lost
+      (`Queue::take_input_full`; 2026-12-03, the owner chose this).
 - [ ] Image tips (not one run per row) and partial flow still repaint the
       whole dab.
 
@@ -773,6 +773,17 @@ tooth, so those still repaint): 42 µs a dab, never behind, frames p95
 
 - [ ] Pixel brushes on thick paint and dry media layers still repaint each
       whole dab.
+
+**Wet mode** (owner, the same day): a wet dab mixes with what is under it,
+so painting the same pixels again is not free, and a dab on every pixel
+asked about 5 s of work a second (3 ms a 300 px dab); the queue overflowed
+and the stroke was canceled (case "Pixel pencil 300 px, wet, Watercolor
+sheet"). The owner agreed to space them: in Wet, Smudge, Blur and Liquify a
+pixel brush lays a dab every Spacing of its size, on whole pixels, at most
+as far apart as keeps the hard edge from dipping more than a third of a
+pixel between dabs (`PixelPath::step`, about 20 px at 300 px). Paint mode
+is unchanged. Never behind by more than a dab, frames p95 10.6 ms, painted
+100 ms after the pen lifts. The edge shows an occasional 1 px notch.
 - [ ] **The display is now most of it** (650 ms of a 1 s stroke). A display
       update covers about 45 dabs; `Damage` merges their thin bands into one
       186 × 300 box (`LIMIT` 8, merge at 5/4 area), which is over

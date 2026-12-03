@@ -7,8 +7,10 @@ use crate::{
 };
 use std::{collections::VecDeque, sync::Arc};
 
-const MAX_COMMANDS: usize = 4096;
-const MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
+/// Commands waiting at most: a stroke can trail the pen by this many dabs
+/// (a large wet brush moved fast) and still catch up.
+const MAX_COMMANDS: usize = 65_536;
+const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
 pub type StrokeId = u64;
 enum Command {
     Begin {
@@ -207,6 +209,9 @@ pub struct Queue {
     command_limit: usize,
     byte_limit: usize,
     profile: bool,
+    /// The open stroke trailed the pen by all the queue holds: it stops
+    /// where it had reached until the pen lifts.
+    input_full: bool,
 }
 impl Default for Queue {
     fn default() -> Self {
@@ -227,6 +232,7 @@ impl Default for Queue {
             command_limit: MAX_COMMANDS,
             byte_limit: MAX_INPUT_BYTES,
             profile: false,
+            input_full: false,
         }
     }
 }
@@ -591,12 +597,19 @@ impl Queue {
             return Err("Invalid queued dab canceled the affected stroke".into());
         }
         let command = Command::Dab { id, sample };
-        if !self.room(&command, 0) {
-            self.cancel_open();
-            return Err("Rendering input overflow canceled the affected stroke".into());
+        // Painting trails the pen by all the queue holds: keep what is
+        // queued and let the line stop there, rather than lose the stroke.
+        if self.input_full || !self.room(&command, 0) {
+            self.input_full = true;
+            return Ok(());
         }
         self.push(command);
         Ok(())
+    }
+    /// Whether the open stroke stopped short because painting trailed the
+    /// pen by all the queue holds (reported once).
+    pub fn take_input_full(&mut self) -> bool {
+        std::mem::take(&mut self.input_full)
     }
     pub fn end(&mut self, id: StrokeId) -> Result<(), String> {
         self.end_recorded(id, None)
@@ -614,12 +627,14 @@ impl Queue {
         // Begin/dab reserve this control slot so a stroke cannot lose its end.
         self.push(Command::End(id, record));
         self.input_open = None;
+        self.input_full = false;
         Ok(())
     }
     pub fn cancel_open(&mut self) -> bool {
         let Some(id) = self.input_open.take() else {
             return false;
         };
+        self.input_full = false;
         self.commands.retain(|command| command.id() != Some(id));
         self.bytes = self.commands.iter().map(Command::bytes).sum();
         if let Some(active) = &mut self.active
@@ -3186,11 +3201,23 @@ mod tests {
         queue.dab(first, sample(0)).unwrap();
         queue.end(first).unwrap();
         let second = queue.begin(settings([200, 70, 20])).unwrap();
-        while queue.dab(second, sample(1)).is_ok() {}
+        // A stroke trailing the pen by all the queue holds stops there; it
+        // is not lost, and its end still fits.
+        for _ in 0..100 {
+            queue.dab(second, sample(1)).unwrap();
+        }
         assert!(queue.commands.len() <= queue.command_limit);
         assert!(queue.queued_input_bytes() <= queue.byte_limit);
-        assert!(queue.input_open.is_none());
-        assert!(queue.end(second).is_err());
+        assert_eq!(queue.input_open, Some(second));
+        assert!(queue.take_input_full() && !queue.take_input_full());
+        queue.end(second).unwrap();
+        assert!(queue.commands.len() <= queue.command_limit);
+        let kept = queue
+            .commands
+            .iter()
+            .filter(|c| matches!(c, Command::Dab { id, .. } if *id == second))
+            .count();
+        assert!(kept > 0);
         let mut doc = Document::new(75, 73);
         let mut history = History::new();
         let mut completed = vec![];
@@ -3201,14 +3228,22 @@ mod tests {
         assert_eq!(completed[0].id, first);
         assert!(!completed[0].cancelled);
         assert_eq!(completed[1].id, second);
-        assert!(completed[1].cancelled);
+        assert!(!completed[1].cancelled);
+        // Both strokes, the second as far as it was kept.
         let mut expected = Document::new(75, 73);
-        let settings = settings([1, 2, 3]);
-        let mut buffer = StrokeBuffer::default();
-        buffer.paint(&mut expected, sample(0), &settings);
-        buffer.finish_tail(&mut expected, &settings);
+        for (color, dabs) in [
+            ([1, 2, 3], vec![sample(0)]),
+            ([200, 70, 20], vec![sample(1); kept]),
+        ] {
+            let settings = settings(color);
+            let mut buffer = StrokeBuffer::default();
+            for dab in dabs {
+                buffer.paint(&mut expected, dab, &settings);
+            }
+            buffer.finish_tail(&mut expected, &settings);
+        }
         assert_eq!(doc.layers[0].pixels, expected.layers[0].pixels);
-        assert!(history.undo(&mut doc));
+        assert!(history.undo(&mut doc) && history.undo(&mut doc));
         assert!(!history.can_undo());
     }
     #[test]
