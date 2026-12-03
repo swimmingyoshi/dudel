@@ -187,8 +187,8 @@ impl Dudel {
         self.remember_place();
         self.clear_recovery();
         self.doc = document;
-        if fresh_canvas && let Some(paper) = self.new_canvas_form.paper_pending.take() {
-            self.doc.paper = paper;
+        if fresh_canvas && let Some(setup) = self.new_canvas_form.setup_pending.take() {
+            setup.furnish(&mut self.doc);
         }
         self.observed_canvas_frame = *self.doc.canvas_frame;
         self.canvas_resize = None;

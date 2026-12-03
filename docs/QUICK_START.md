@@ -182,6 +182,16 @@ state, not part of the saved artwork or undo history.
    layers can reach the 2 GiB artwork budget; Dudel reports that clearly. The new canvas
    opens in its own tab (see [Tabs](#tabs-preview-window-and-folders)); at the tab
    limit it replaces the current project after Save, Don't save or Cancel.
+
+   **Templates** at the top of New canvas start a canvas already set up:
+   **Watercolor sheet**, **Ink and wash**, **Oil study** and **Pastel
+   drawing** come with Dudel, each with its size, paper, how paint dries and
+   its layers with their materials (Oil study starts on a toned ground).
+   Hover one to see what it holds; you can still change the size and paper
+   before **Create canvas**. **Canvas > Save as template…** keeps the open
+   canvas's setup as a template of your own (its layers' names and
+   materials, not what is painted on them); right-click one of yours to
+   delete it.
 2. The tool rail has four paint tools: **Pencil**, **Pen**, **Brush** and
    **Airbrush**. Press **B** for the paint tools and tap **B** again to step
    through them. Each one lists its own presets in the brush selector and keeps
@@ -361,7 +371,10 @@ The quickest way to switch paper is the **Paper** button beside a layer's
 **Material** in the Layers panel: one click picks Smooth or a preset, and
 **Paper settings…** opens the full dialog. **New canvas** has a Paper row
 too, with a preview of a soft and a firm stroke on each paper; a new canvas
-starts on the paper you chose last.
+starts on the paper you chose last. In the Paper dialog, **Save as preset…**
+keeps the paper under a name of your own; it then appears beside Dudel's in
+the Paper button, the dialog and New canvas. Right-click one of yours to
+delete it.
 
 **Wet paint:** a brush in **Wet** mode (the **Watercolor wash** and
 **Watercolor round** presets, or Mode > Wet on any brush) paints with water.
@@ -393,6 +406,10 @@ texture** turns it off.
 New material layer** (also in the Layers panel's menus) makes one, and **Layer
 > Layer material…** (or the **Material** button under the layer's blend mode)
 changes the selected layer's. The dialog previews a stroke on the material.
+Beside the kinds it offers a few variations (**Soft watercolor**, **Blooming
+watercolor**, **Heavy tooth**, **Deep impasto**, **Glossy oil**) and your
+own: **Save as preset…** keeps the settings under a name, and **New material
+layer** lists them too.
 
 - **Watercolor:** as a wet wash dries, water flows toward its drying edges
   and carries pigment there, so washes dry with darker rims (**Edge
@@ -666,6 +683,12 @@ brush drawing a sample stroke with its author, license and description before
 (`.dudelbrushes`, from **Library > Export library…**) open the same way.
 **Library > Add built-in brushes** adds any built-in preset your library is
 missing, such as the Smudge and Blur presets.
+
+**Sharing presets:** **File > Export > Presets and templates…** saves all
+your paper and material presets and templates in one `.dudelpresets` file;
+**File > Import > Presets and templates…** adds those from such a file
+(ones of the same name are replaced). A damaged file is refused whole, with
+the reason.
 
 ## Save, reopen and export
 

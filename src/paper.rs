@@ -6,7 +6,7 @@ pub(crate) use dudel_core::paper::*;
 
 /// The Canvas > Paper dialog's state.
 pub(crate) struct PaperForm {
-    paper: Option<Paper>,
+    pub(crate) paper: Option<Paper>,
     preview: Preview,
 }
 
@@ -125,11 +125,16 @@ fn preview_image(paper: Option<Paper>) -> egui::ColorImage {
 }
 
 impl Dudel {
-    /// The canvas's paper by name: Smooth, a preset's, or Custom.
-    pub(crate) fn paper_name(&self) -> &'static str {
+    /// The canvas's paper by name: Smooth, Dudel's or the artist's preset,
+    /// or Custom.
+    pub(crate) fn paper_name(&self) -> String {
         match &self.doc.paper {
-            None => "Smooth",
-            Some(paper) => paper.preset_name().unwrap_or("Custom"),
+            None => "Smooth".into(),
+            Some(paper) => paper
+                .preset_name()
+                .or_else(|| self.presets.paper_named(paper))
+                .unwrap_or("Custom")
+                .into(),
         }
     }
 
@@ -154,23 +159,13 @@ impl Dudel {
     pub(crate) fn paper_menu(&mut self, ui: &mut egui::Ui) {
         ui.set_min_width(210.0);
         ui.label(egui::RichText::new("Paper").strong());
-        let current = self.doc.paper;
-        if ui
-            .selectable_label(current.is_none(), "Smooth")
-            .on_hover_text("No paper texture: brushes paint as on a plain canvas")
-            .clicked()
-        {
-            self.set_paper(None);
+        let choice = crate::presets::paper_choices(ui, self.doc.paper, &self.presets.papers);
+        if let Some(paper) = choice.chosen {
+            self.set_paper(paper);
             ui.close();
         }
-        for (name, preset) in Paper::presets() {
-            if ui.selectable_label(current == Some(preset), name).clicked() {
-                self.set_paper(Some(preset));
-                ui.close();
-            }
-        }
-        if current.is_some_and(|p| p.preset_name().is_none()) {
-            let _ = ui.selectable_label(true, "Custom");
+        if let Some(name) = choice.delete {
+            self.delete_paper_preset(&name);
         }
         if ui.button("Paper settings…").clicked() {
             self.open_paper_dialog();
@@ -265,26 +260,17 @@ impl Dudel {
             return;
         };
         let (mut apply, mut cancel) = (false, false);
+        let (mut delete, mut saved) = (None, false);
         let response = crate::dialogs::modal(ctx, egui::Id::new("paper dialog")).show(ctx, |ui| {
             ui.set_width(PREVIEW[0] as f32 + 16.0);
             cancel |= crate::dialogs::dialog_title(ui, "Paper");
             paper_preview(ui, &mut form.preview, form.paper, PREVIEW[0] as f32);
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .selectable_label(form.paper.is_none(), "Smooth")
-                    .on_hover_text("No paper texture: brushes paint as on a plain canvas")
-                    .clicked()
-                {
-                    form.paper = None;
+                let choice = crate::presets::paper_choices(ui, form.paper, &self.presets.papers);
+                if let Some(paper) = choice.chosen {
+                    form.paper = paper;
                 }
-                for (name, preset) in Paper::presets() {
-                    if ui
-                        .selectable_label(form.paper == Some(preset), name)
-                        .clicked()
-                    {
-                        form.paper = Some(preset);
-                    }
-                }
+                delete = choice.delete;
             });
             if let Some(paper) = &mut form.paper {
                 ui.horizontal_wrapped(|ui| {
@@ -325,6 +311,18 @@ impl Dudel {
                             .integer(),
                     );
                 }
+                let paper = *paper;
+                let presets = &mut self.presets;
+                if crate::presets::save_as(
+                    ui,
+                    &mut self.preset_name,
+                    crate::presets::Kind::Paper,
+                    true,
+                    "Keep this paper to choose again: in the Paper button, here and in New canvas",
+                    |name| presets.keep_paper(name, paper),
+                ) {
+                    saved = true;
+                }
             }
             ui.small(
                 "Paper changes how brushes lay paint down from now on; paint already on the \
@@ -338,7 +336,14 @@ impl Dudel {
                 cancel |= ui.button("Cancel").clicked();
             });
         });
+        if let Some(name) = delete {
+            self.delete_paper_preset(&name);
+        }
+        if saved {
+            self.status = "Saved the paper preset".into();
+        }
         if apply {
+            self.preset_name = None;
             let paper = self.paper_form.take().and_then(|form| form.paper);
             self.dispatch_document_edit(
                 crate::document_edits::Edit::Paper(paper),
@@ -347,6 +352,7 @@ impl Dudel {
             );
         } else if cancel || response.should_close() {
             self.paper_form = None;
+            self.preset_name = None;
         }
     }
 }

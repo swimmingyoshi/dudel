@@ -321,7 +321,8 @@ impl Dudel {
         self.open_material_dialog();
     }
 
-    /// "New material layer" with one entry per kind.
+    /// "New material layer" with one entry per kind, then Dudel's material
+    /// variations and the artist's presets.
     pub(crate) fn new_material_menu(&mut self, ui: &mut egui::Ui) {
         ui.menu_button("New material layer", |ui| {
             for kind in Kind::ALL {
@@ -334,12 +335,37 @@ impl Dudel {
                     ui.close();
                 }
             }
+            ui.separator();
+            let presets = dudel_core::library::built_in_materials()
+                .into_iter()
+                .filter(|p| p.settings != Settings::new(p.settings.kind))
+                .chain(self.presets.materials.iter().cloned())
+                .collect::<Vec<_>>();
+            for (index, preset) in presets.into_iter().enumerate() {
+                if ui
+                    .push_id(("material preset", index), |ui| {
+                        ui.button(&preset.name)
+                            .on_hover_text(preset.settings.kind.name())
+                    })
+                    .inner
+                    .clicked()
+                {
+                    self.new_material_layer_with(preset.settings);
+                    ui.close();
+                }
+            }
         });
     }
 
     /// A new raster layer holding `kind`, above the selected entry and
     /// selected afterwards.
     pub(crate) fn new_material_layer(&mut self, kind: Kind) {
+        self.new_material_layer_with(Settings::new(kind));
+    }
+
+    /// A new raster layer holding this material, above the selected entry
+    /// and selected afterwards.
+    pub(crate) fn new_material_layer_with(&mut self, settings: Settings) {
         self.finish_layer_rename(true);
         self.close_input_gestures();
         let Some(active) = self.input_target() else {
@@ -347,10 +373,7 @@ impl Dudel {
             return;
         };
         let id = LayerId::new();
-        let edit = crate::document_edits::Edit::NewMaterial {
-            id,
-            settings: Settings::new(kind),
-        };
+        let edit = crate::document_edits::Edit::NewMaterial { id, settings };
         if !self.render_queue.busy() {
             self.dispatch_document_edit(edit, "New material layer", "No layer created");
             return;
@@ -380,6 +403,7 @@ impl Dudel {
             return;
         };
         let (mut apply, mut cancel) = (false, false);
+        let (mut delete, mut saved) = (None, false);
         let canvas = self.canvas_area;
         let id = egui::Id::new("material dialog");
         let modal = if canvas.width() >= 640.0 && canvas.height() >= 360.0 {
@@ -442,6 +466,17 @@ impl Dudel {
                     }
                 }
             });
+            ui.horizontal_wrapped(|ui| {
+                let choice = crate::presets::material_choices(
+                    ui,
+                    form.settings,
+                    &self.presets.materials,
+                );
+                if let Some(settings) = choice.chosen {
+                    form.settings = Some(settings);
+                }
+                delete = choice.delete;
+            });
             if let Some(settings) = &mut form.settings {
                 ui.label(egui::RichText::new(settings.kind.describe()).small());
                 ui.add_space(4.0);
@@ -470,6 +505,16 @@ impl Dudel {
                         slider(ui, "Shine", &mut settings.shine, "How glossy the ridges are");
                     }
                 }
+                let settings = *settings;
+                let presets = &mut self.presets;
+                saved |= crate::presets::save_as(
+                    ui,
+                    &mut self.preset_name,
+                    crate::presets::Kind::Material,
+                    true,
+                    "Keep this material to choose again: here and in New material layer",
+                    |name| presets.keep_material(name, settings),
+                );
             }
             ui.small(
                 "The material is saved with the layer. Watercolor and dry media change how new \
@@ -492,6 +537,15 @@ impl Dudel {
             self.dirty = true;
         }
         let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if let Some(name) = delete {
+            self.delete_material_preset(&name);
+        }
+        if saved {
+            self.status = "Saved the material preset".into();
+        }
+        if apply || cancel || (response.should_close() && escape) {
+            self.preset_name = None;
+        }
         if apply {
             self.material_preview = None;
             let Some(form) = self.material_form.take() else {

@@ -52,6 +52,7 @@ pub mod layer_batch;
 pub mod layer_effects;
 pub mod layer_mask;
 pub mod layer_mask_edits;
+pub mod library;
 pub mod mask_fill;
 pub mod mask_transform;
 pub mod material;

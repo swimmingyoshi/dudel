@@ -1470,7 +1470,7 @@ mod tests {
         brush_panel_page brush_panel_section navigator_height inspector_navigator \
         sidebar_widths graph_editor studio_as_tab studio_tab_active studio_was_open \
         studio_pad_hidden paper_form material_form material_preview paper_view \
-        brush_export brush_import brush_author brush_license workspaces workspace_name \
+        brush_export brush_import brush_author brush_license presets preset_name workspaces workspace_name \
         canvas_area ruler_create display_window settings_open settings_section \
         settings_search effects_waiting locations storage_window preview theme_library \
         display_settings display_active smoothing_clock brush_previews status pressure \

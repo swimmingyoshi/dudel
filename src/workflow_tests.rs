@@ -1813,6 +1813,7 @@ impl Workspace {
             self.app.brush_share_ui(ctx);
             self.app.paper_dialog(ctx);
             self.app.material_dialog(ctx);
+            self.app.save_template_dialog(ctx);
             self.app.effects_window(ctx);
             self.app.adjustment_window(ctx);
             self.app.unsaved_dialog(ctx);
@@ -2762,11 +2763,22 @@ fn new_canvas_keyboard_submission_uses_current_field_text_and_blocks_artwork_sho
     let created = w.app.doc.clone();
     w.app.open_new_canvas();
     w.settle();
-    // Height, DPI, Portrait, Landscape, the timelapse option and Create
-    // come before Cancel.
-    for _ in 0..7 {
+    // Tab on to Cancel (the order follows the dialog's layout) and press it
+    // with Enter.
+    let cancel = w.text("Cancel");
+    let mut reached = false;
+    for _ in 0..60 {
         w.key(egui::Key::Tab, Default::default());
+        reached = w
+            .ctx
+            .memory(|m| m.focused())
+            .and_then(|id| w.ctx.read_response(id))
+            .is_some_and(|focused| focused.rect.contains(cancel));
+        if reached {
+            break;
+        }
     }
+    assert!(reached, "Tab reaches Cancel");
     w.key(egui::Key::Enter, Default::default());
     assert!(!w.app.new_canvas && crate::document::same_snapshot(&w.app.doc, &created));
 }
@@ -6218,4 +6230,121 @@ fn the_timeline_closes_from_its_own_strip_and_keeps_every_layer() {
         assert!(w.app.doc.animation.is_some());
         w.text("Close timeline");
     }
+}
+
+#[test]
+fn a_paper_is_kept_as_a_preset_chosen_again_and_deleted() {
+    let mut ui = Workspace::sized([1280.0, 800.0]);
+    ui.settle();
+    ui.click(ui.text("Canvas"));
+    ui.click(ui.text("Paper… (smooth)"));
+    ui.click(ui.text("Rough"));
+    ui.app
+        .paper_form
+        .as_mut()
+        .unwrap()
+        .paper
+        .as_mut()
+        .unwrap()
+        .roughness = 0.33;
+    ui.settle();
+    ui.click(ui.text("Save as preset…"));
+    ui.frame(vec![egui::Event::Text("Studio rough".into())]);
+    ui.click(ui.text("Save"));
+    assert_eq!(ui.app.presets.papers.len(), 1);
+    assert_eq!(ui.app.presets.papers[0].name, "Studio rough");
+    // The preset is one of the choices now, and names the paper.
+    ui.text("Studio rough");
+    ui.click(ui.text("Apply"));
+    ui.finish_geometry();
+    assert_eq!(ui.app.paper_name(), "Studio rough");
+    ui.click(ui.text("Canvas"));
+    ui.click(ui.text("Paper… (Studio rough)"));
+    ui.click(ui.text("Smooth"));
+    ui.click(ui.text("Apply"));
+    ui.finish_geometry();
+    assert!(ui.app.doc.paper.is_none());
+    // Right-click deletes the artist's own preset.
+    ui.click(ui.text("Canvas"));
+    ui.click(ui.text("Paper… (smooth)"));
+    ui.side_button(ui.text("Studio rough"));
+    ui.click(ui.text("Delete preset"));
+    assert!(ui.app.presets.papers.is_empty());
+}
+
+#[test]
+fn the_canvas_is_kept_as_a_template_and_new_canvases_start_from_it() {
+    let mut ui = Workspace::sized([1280.0, 800.0]);
+    ui.settle();
+    ui.app.doc.paper = Some(crate::paper::Paper::presets()[1].1);
+    ui.app.doc.drying = crate::wet::Drying::Strokes(4);
+    ui.app.doc.layers[0].name = "Ground".into();
+    ui.app.doc.add_layer();
+    ui.app.doc.layers[1].name = "Washes".into();
+    ui.app.doc.layers[1].material = Some(crate::material::Material::new(
+        crate::material::Settings::new(crate::material::Kind::Watercolor),
+    ));
+    ui.app.changed();
+    ui.settle();
+    ui.click(ui.text("Canvas"));
+    ui.click(ui.text("Save as template…"));
+    ui.frame(vec![egui::Event::Text("My sheet".into())]);
+    ui.click(ui.text("Save"));
+    ui.settle();
+    let template = ui.app.presets.templates[0].clone();
+    assert_eq!(template.name, "My sheet");
+    assert_eq!(template.setup.drying, crate::wet::Drying::Strokes(4));
+    assert_eq!(template.setup.layers.len(), 2);
+    // New canvas lists it; choosing it and creating gives its layers.
+    ui.app.open_new_canvas();
+    ui.settle();
+    ui.click(ui.text("My sheet"));
+    assert_eq!(ui.app.new_canvas_form.template.as_ref(), Some(&template));
+    ui.click(ui.text("Create canvas"));
+    ui.settle();
+    assert!(!ui.app.new_canvas);
+    let names: Vec<&str> = ui.app.doc.layers.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["Ground", "Washes"]);
+    assert_eq!(ui.app.doc.paper, template.setup.paper);
+    assert_eq!(ui.app.doc.drying, crate::wet::Drying::Strokes(4));
+    assert!(
+        ui.app
+            .doc
+            .layers
+            .iter()
+            .all(|l| l.pixels.iter().all(|b| *b == 0))
+    );
+}
+
+#[test]
+fn presets_travel_in_a_file_and_a_bad_file_changes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("mine.dudelpresets");
+    let mut app = Dudel::default();
+    app.presets
+        .keep_paper("Studio rough", crate::paper::Paper::presets()[2].1)
+        .unwrap();
+    app.presets
+        .keep_material(
+            "Wet edges",
+            crate::material::Settings {
+                edges: 0.9,
+                ..crate::material::Settings::new(crate::material::Kind::Watercolor)
+            },
+        )
+        .unwrap();
+    app.export_presets_to(path.clone());
+    assert_eq!(app.status, "Exported 2 presets");
+    let mut other = Dudel::default();
+    other.import_presets_from(path.clone());
+    assert_eq!(other.status, "Added 2 presets and templates");
+    assert_eq!(other.presets, app.presets);
+    // A damaged file is refused whole.
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text = text.replace("\"Studio rough\"", "\"\"");
+    std::fs::write(&path, text).unwrap();
+    let mut third = Dudel::default();
+    third.import_presets_from(path);
+    assert!(third.status.starts_with("Preset file:"), "{}", third.status);
+    assert!(third.presets.is_empty());
 }

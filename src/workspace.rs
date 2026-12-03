@@ -470,6 +470,9 @@ impl Dudel {
                 if menu_item(ui, "Project package (.zip)…", "", true) {
                     self.import_package();
                 }
+                if menu_item(ui, "Presets and templates…", "", true) {
+                    self.import_presets();
+                }
             });
             bounded_menu(ui, "Export", |ui| {
                 self.command_menu_item(ui, crate::commands::Action::ExportPng(false));
@@ -480,6 +483,9 @@ impl Dudel {
                 ui.separator();
                 if menu_item(ui, "Export project package (.zip)…", "", true) {
                     self.export_package();
+                }
+                if menu_item(ui, "Presets and templates…", "", !self.presets.is_empty()) {
+                    self.export_presets();
                 }
             });
             ui.separator();
@@ -583,14 +589,17 @@ impl Dudel {
             if menu_item(ui, "Canvas size…", "", true) {
                 self.open_canvas_size();
             }
-            let paper = match &self.doc.paper {
-                None => "Paper… (smooth)".to_owned(),
-                Some(paper) => format!("Paper… ({})", paper.preset_name().unwrap_or("custom")),
+            let paper = match self.paper_name().as_str() {
+                name @ ("Smooth" | "Custom") => format!("Paper… ({})", name.to_lowercase()),
+                name => format!("Paper… ({name})"),
             };
             if menu_item(ui, &paper, "", true) {
                 self.open_paper_dialog();
             }
             ui.menu_button("Drying", |ui| self.drying_menu_items(ui));
+            if menu_item(ui, "Save as template…", "", true) {
+                self.open_save_template();
+            }
             let mut animated = self.doc.animation.is_some();
             if ui
                 .checkbox(&mut animated, "Animation timeline")

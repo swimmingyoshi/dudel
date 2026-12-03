@@ -116,6 +116,7 @@ mod paper_view;
 mod performance;
 mod preference_recovery;
 mod preferences;
+mod presets;
 mod pressure_editor;
 mod preview;
 mod preview_window;
@@ -415,6 +416,10 @@ struct Dudel {
     brush_import: Option<brush_share::PendingImport>,
     brush_author: String,
     brush_license: String,
+    /// The artist's paper and material presets and canvas templates.
+    presets: dudel_core::library::Library,
+    /// A preset or template name being typed, where one is being saved.
+    preset_name: Option<presets::Naming>,
     /// Named panel arrangements, and the name being typed for a new one.
     workspaces: Vec<workspace_layouts::Workspace>,
     workspace_name: String,
@@ -749,6 +754,8 @@ impl Default for Dudel {
             brush_import: None,
             brush_author: String::new(),
             brush_license: String::new(),
+            presets: Default::default(),
+            preset_name: None,
             workspaces: Vec::new(),
             workspace_name: String::new(),
             canvas_area: egui::Rect::NOTHING,
@@ -1034,6 +1041,7 @@ impl Dudel {
         self.studio_as_tab = p.studio_as_tab;
         self.brush_author = p.brush_author.chars().take(100).collect();
         self.brush_license = p.brush_license.chars().take(100).collect();
+        self.presets = p.presets.sanitized();
         self.recent = p.recent;
         self.extras = p.extras;
         self.places = p.places;
@@ -1133,6 +1141,7 @@ impl Dudel {
             studio_as_tab: self.studio_as_tab,
             brush_author: self.brush_author.clone(),
             brush_license: self.brush_license.clone(),
+            presets: self.presets.clone(),
             shortcuts: self.shortcuts.clone(),
             shortcuts_dropped: 0,
             graphs_dropped: 0,
@@ -1452,6 +1461,7 @@ impl eframe::App for Dudel {
         self.brush_share_ui(ctx);
         self.paper_dialog(ctx);
         self.material_dialog(ctx);
+        self.save_template_dialog(ctx);
         let recovery_capture = preference_recovery::CaptureStorage;
         self.preference_recovery_ui(
             ctx,

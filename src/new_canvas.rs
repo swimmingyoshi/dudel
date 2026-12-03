@@ -103,8 +103,12 @@ pub(crate) struct Form {
     pub(crate) pixel_art: bool,
     /// Set up the canvas being created for pixel art (`apply_action`).
     pub(crate) pixel_art_pending: bool,
-    /// The paper for the canvas being created (`apply_action`).
-    pub(crate) paper_pending: Option<Option<crate::paper::Paper>>,
+    /// The template chosen to start from, if any: its layers and drying
+    /// come with the canvas (its size and paper are set in the form).
+    pub(crate) template: Option<dudel_core::library::CanvasTemplate>,
+    /// Paper, drying and layers for the canvas being created
+    /// (`apply_action`).
+    pub(crate) setup_pending: Option<dudel_core::library::Setup>,
     paper_preview: crate::paper::Preview,
 }
 
@@ -120,7 +124,8 @@ impl Default for Form {
             saving: None,
             pixel_art: false,
             pixel_art_pending: false,
-            paper_pending: None,
+            template: None,
+            setup_pending: None,
             paper_preview: None,
         }
     }
@@ -366,32 +371,26 @@ fn canvas_preview(ui: &mut egui::Ui, width: usize, height: usize, name: Option<&
     }
 }
 
-/// New canvas: the paper to paint on, with strokes on it to show how it
-/// takes paint. True when a paper was chosen.
-fn paper_ui(ui: &mut egui::Ui, form: &mut Form) -> bool {
-    use crate::paper::Paper;
+/// New canvas: the paper to paint on, Dudel's and the artist's, with
+/// strokes on it to show how it takes paint. Whether a paper was chosen,
+/// and a paper preset to delete.
+fn paper_ui(
+    ui: &mut egui::Ui,
+    form: &mut Form,
+    mine: &[dudel_core::library::PaperPreset],
+) -> (bool, Option<String>) {
     let mut changed = false;
     group(ui, "Paper");
-    let current = form.prefs.paper;
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .selectable_label(current.is_none(), "Smooth")
-            .on_hover_text("No paper texture: brushes paint as on a plain canvas")
-            .clicked()
-        {
-            form.prefs.paper = None;
-            changed = true;
-        }
-        for (name, preset) in Paper::presets() {
-            if ui.selectable_label(current == Some(preset), name).clicked() {
-                form.prefs.paper = Some(preset);
+    let delete = ui
+        .horizontal_wrapped(|ui| {
+            let choice = crate::presets::paper_choices(ui, form.prefs.paper, mine);
+            if let Some(paper) = choice.chosen {
+                form.prefs.paper = paper;
                 changed = true;
             }
-        }
-        if current.is_some_and(|p| p.preset_name().is_none()) {
-            let _ = ui.selectable_label(true, "Custom");
-        }
-    });
+            choice.delete
+        })
+        .inner;
     ui.add_space(2.0);
     let width = ui.available_width().min(240.0);
     if let Some(preview) =
@@ -402,7 +401,70 @@ fn paper_ui(ui: &mut egui::Ui, form: &mut Form) -> bool {
              beside a layer's Material, or Canvas › Paper…",
         );
     }
-    changed
+    (changed, delete)
+}
+
+/// New canvas: Blank, then Dudel's templates and the artist's. Choosing one
+/// sets the size, resolution and paper and keeps its layers and drying for
+/// the canvas. Whether one was chosen, and a template to delete.
+fn templates_ui(
+    ui: &mut egui::Ui,
+    form: &mut Form,
+    mine: &dudel_core::library::Library,
+) -> (bool, Option<String>) {
+    let (mut changed, mut delete) = (false, None);
+    group(ui, "Templates");
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(form.template.is_none(), "Blank")
+            .on_hover_text("One empty layer, nothing else set up")
+            .clicked()
+        {
+            form.template = None;
+            changed = true;
+        }
+        for (template, own) in crate::presets::templates(mine) {
+            let selected = form
+                .template
+                .as_ref()
+                .is_some_and(|chosen| *chosen == template);
+            // Not in a `push_id` scope: chips in their own scope do not
+            // wrap onto the next row.
+            let response = preset_chip(
+                ui,
+                selected,
+                &template.name,
+                [template.width, template.height],
+            );
+            let hover = crate::presets::describe(&template);
+            let response = response.on_hover_text(if own {
+                format!("{hover}\nYours · right-click to delete")
+            } else {
+                hover
+            });
+            if own {
+                response.context_menu(|ui| {
+                    if ui.button("Delete template").clicked() {
+                        delete = Some(template.name.clone());
+                        ui.close();
+                    }
+                });
+            }
+            if response.clicked() {
+                changed = true;
+                form.set(template.width, template.height, Some(template.dpi));
+                form.prefs.paper = template.setup.paper;
+                form.template = Some(template);
+            }
+        }
+    });
+    if let Some(template) = &form.template {
+        let setup = template.setup.describe();
+        if !setup.is_empty() {
+            ui.label(egui::RichText::new(setup).small().weak());
+        }
+    }
+    (changed, delete)
 }
 
 impl Dudel {
@@ -411,6 +473,8 @@ impl Dudel {
     fn new_canvas_sizes_ui(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed_option = false;
         let form = &mut self.new_canvas_form;
+        let (chosen, delete_template) = templates_ui(ui, form, &self.presets);
+        changed_option |= chosen;
         group(ui, "Presets");
         ui.horizontal_wrapped(|ui| {
             for (label, width, height, dpi) in BUILT_IN {
@@ -444,6 +508,7 @@ impl Dudel {
                     changed_option = true;
                     form.set(width, height, None);
                     form.pixel_art = true;
+                    form.template = None;
                 }
             }
         });
@@ -451,21 +516,18 @@ impl Dudel {
         group(ui, "Your presets");
         ui.horizontal_wrapped(|ui| {
             for (index, preset) in form.prefs.presets.clone().into_iter().enumerate() {
-                let response = ui
-                    .push_id(("preset", index), |ui| {
-                        preset_chip(
-                            ui,
-                            form.is(&preset),
-                            &preset.name,
-                            [preset.width, preset.height],
-                        )
-                    })
-                    .inner
-                    .on_hover_text(format!(
-                        "{} px · {} DPI · right-click to remove",
-                        preset.label(),
-                        preset.dpi
-                    ));
+                // No `push_id` scope around a chip: it would not wrap.
+                let response = preset_chip(
+                    ui,
+                    form.is(&preset),
+                    &preset.name,
+                    [preset.width, preset.height],
+                )
+                .on_hover_text(format!(
+                    "{} px · {} DPI · right-click to remove",
+                    preset.label(),
+                    preset.dpi
+                ));
                 if response.clicked() {
                     changed_option = true;
                     form.set(preset.width, preset.height, Some(preset.dpi));
@@ -515,19 +577,15 @@ impl Dudel {
         if !form.prefs.recent.is_empty() {
             group(ui, "Recent");
             ui.horizontal_wrapped(|ui| {
-                for (index, recent) in form.prefs.recent.clone().into_iter().enumerate() {
-                    if ui
-                        .push_id(("recent", index), |ui| {
-                            preset_chip(
-                                ui,
-                                form.is(&recent),
-                                &recent.label(),
-                                [recent.width, recent.height],
-                            )
-                        })
-                        .inner
-                        .on_hover_text(format!("{} DPI", recent.dpi))
-                        .clicked()
+                for recent in form.prefs.recent.clone() {
+                    if preset_chip(
+                        ui,
+                        form.is(&recent),
+                        &recent.label(),
+                        [recent.width, recent.height],
+                    )
+                    .on_hover_text(format!("{} DPI", recent.dpi))
+                    .clicked()
                     {
                         changed_option = true;
                         form.set(recent.width, recent.height, Some(recent.dpi));
@@ -535,7 +593,14 @@ impl Dudel {
                 }
             });
         }
-        changed_option |= paper_ui(ui, form);
+        let (chosen, delete_paper) = paper_ui(ui, form, &self.presets.papers);
+        changed_option |= chosen;
+        if let Some(name) = delete_template {
+            self.delete_template(&name);
+        }
+        if let Some(name) = delete_paper {
+            self.delete_paper_preset(&name);
+        }
         changed_option
     }
 
@@ -546,12 +611,18 @@ impl Dudel {
         let form = &mut self.new_canvas_form;
         let dimensions = form.dimensions();
         let name = dimensions.ok().and_then(|[w, h]| {
-            BUILT_IN
-                .iter()
-                .find(|(_, bw, bh, dpi)| {
-                    [*bw, *bh] == [w, h] && dpi.is_none_or(|d| form.resolution() == Ok(d))
+            form.template
+                .as_ref()
+                .filter(|t| [t.width, t.height] == [w, h])
+                .map(|t| t.name.clone())
+                .or_else(|| {
+                    BUILT_IN
+                        .iter()
+                        .find(|(_, bw, bh, dpi)| {
+                            [*bw, *bh] == [w, h] && dpi.is_none_or(|d| form.resolution() == Ok(d))
+                        })
+                        .map(|(label, ..)| (*label).to_owned())
                 })
-                .map(|(label, ..)| (*label).to_owned())
                 .or_else(|| {
                     form.prefs
                         .presets
@@ -773,13 +844,21 @@ impl Dudel {
             self.new_canvas_form.prefs.remember(width, height, dpi);
             self.new_canvas_form.saving = None;
             let pixel_art = self.new_canvas_form.pixel_art;
-            let paper = self.new_canvas_form.prefs.paper;
+            let setup = dudel_core::library::Setup {
+                paper: self.new_canvas_form.prefs.paper,
+                ..self
+                    .new_canvas_form
+                    .template
+                    .as_ref()
+                    .map(|template| template.setup.clone())
+                    .unwrap_or_default()
+            };
             // A new canvas gets its own tab unless the current one is untouched.
             self.open_in_tab(move |app| {
                 app.new_canvas_form.focus_width = true;
                 app.new_canvas_form.feedback = None;
                 app.new_canvas_form.pixel_art_pending = pixel_art;
-                app.new_canvas_form.paper_pending = Some(paper);
+                app.new_canvas_form.setup_pending = Some(setup);
                 app.request_replace(Action::New(width, height, dpi));
             });
         }
@@ -869,10 +948,40 @@ mod tests {
         }
     }
     #[test]
+    fn a_template_gives_the_new_canvas_its_layers_paper_and_drying() {
+        let oil = dudel_core::library::built_in_templates()
+            .into_iter()
+            .find(|t| t.name == "Oil study")
+            .unwrap();
+        let mut app = Dudel::default();
+        app.new_canvas_form.template = Some(oil.clone());
+        app.new_canvas_form
+            .set(oil.width, oil.height, Some(oil.dpi));
+        app.new_canvas_form.prefs.paper = oil.setup.paper;
+        // As Create canvas hands it over.
+        app.new_canvas_form.setup_pending = Some(dudel_core::library::Setup {
+            paper: app.new_canvas_form.prefs.paper,
+            ..oil.setup.clone()
+        });
+        app.apply_action(Action::New(oil.width, oil.height, oil.dpi));
+        assert_eq!(app.doc.paper, oil.setup.paper);
+        assert_eq!(app.doc.drying, crate::wet::Drying::Hold);
+        let names: Vec<&str> = app.doc.layers.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["Toned ground", "Paint"]);
+        assert_eq!(app.doc.active, 1);
+        assert_eq!(&app.doc.layers[0].pixels[..4], &[168, 132, 98, 255]);
+        assert!(app.doc.layers[1].material.is_some());
+        assert!(!app.history.can_undo());
+    }
+
+    #[test]
     fn a_new_canvas_starts_on_the_paper_chosen_for_it() {
         let rough = crate::paper::Paper::presets()[1].1;
         let mut app = Dudel::default();
-        app.new_canvas_form.paper_pending = Some(Some(rough));
+        app.new_canvas_form.setup_pending = Some(dudel_core::library::Setup {
+            paper: Some(rough),
+            ..Default::default()
+        });
         app.apply_action(Action::New(16, 16, 300.0));
         assert_eq!(app.doc.paper, Some(rough));
         assert!(

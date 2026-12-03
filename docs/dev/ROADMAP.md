@@ -300,10 +300,10 @@ These wait for tester feedback or for a reason to do them:
 - Code signing.
 - Color management for print work.
 - Plugin manager: version ordering and updates; a stable panel widget list.
-- Open papers, materials and canvas templates to users and plugins, texture
-  node graphs, and document access for plugins: proposal in
-  [EXTENSIBILITY_PLAN.md](EXTENSIBILITY_PLAN.md), awaiting the owner's
-  answers (2026-12-02).
+- Texture node graphs, image papers, asset packs and document access for
+  plugins: proposal in [EXTENSIBILITY_PLAN.md](EXTENSIBILITY_PLAN.md).
+  Its first part, paper and material presets, canvas templates and preset
+  files, is built (2026-12-03).
 - Store distribution.
 
 ## Known gaps in imports and exports

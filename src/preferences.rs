@@ -96,6 +96,12 @@ pub struct Preferences {
     pub brush_author: String,
     #[serde(default)]
     pub brush_license: String,
+    /// Paper and material presets and canvas templates the artist made.
+    #[serde(
+        default,
+        skip_serializing_if = "dudel_core::library::Library::is_empty"
+    )]
+    pub presets: dudel_core::library::Library,
 }
 
 /// Heights the artist dragged in the side panels; None keeps the automatic size.
@@ -314,10 +320,18 @@ mod tests {
             seen_version: "0.6.3".into(),
             brush_author: String::new(),
             brush_license: String::new(),
+            presets: dudel_core::library::Library {
+                papers: vec![dudel_core::library::PaperPreset {
+                    name: "My cold press".into(),
+                    paper: crate::paper::Paper::presets()[1].1,
+                }],
+                ..Default::default()
+            },
         };
         let restored = Preferences::decode(&serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(restored.seen_version, p.seen_version);
         assert_eq!(restored.new_canvas, p.new_canvas);
+        assert_eq!(restored.presets, p.presets);
         assert_eq!(restored.extras, p.extras);
         assert_eq!(restored.places, p.places);
         assert_eq!(restored.pen, p.pen);

@@ -1,6 +1,7 @@
 # Extensibility: customization, plugins and nodes
 
-Proposal for review, 2026-12-02. Nothing here is built. The owner asked for
+Proposal for review, 2026-12-02; phase 1's presets and templates built
+2026-12-03 (see "Built so far" at the end). The owner asked for
 "proper APIs for all these different systems", so users can customize and
 share brushes, textures, papers, materials and more, and plugin developers
 can build on them, and for the node system to reach procedural brushes and
@@ -134,3 +135,25 @@ packing asset packs.
 4. Node groups as files of their own?
 5. Any place to share assets beyond files (Gumroad, a gallery), or files
    only for now?
+
+## 6. Built so far (2026-12-03)
+
+The owner chose presets and templates first. In `dudel_core::library`:
+
+- `PaperPreset`, `MaterialPreset`, `CanvasTemplate` (size, DPI and a
+  `Setup`: paper, drying, starting layers with a name, material and optional
+  solid fill) and `Library`, the artist's own, kept in the settings
+  (`Preferences::presets`) and shared by every tab.
+- Dudel's own (`built_in_papers`, `built_in_materials`,
+  `built_in_templates`) are the same types, listed first everywhere.
+- A preset file (`.dudelpresets`): JSON with `format` and `version`, unknown
+  fields refused, 1 MiB at most, 64 of each kind, read all or nothing.
+
+In the app (`src/presets.rs`): Save as preset in the Paper and Material
+dialogs, presets in the Paper button, New canvas and New material layer,
+right-click to delete; Templates in New canvas and Canvas › Save as
+template…; File › Import and Export › Presets and templates….
+
+Not yet: image papers, the built-ins loaded from embedded files, plugins
+adding presets, guides and backgrounds in templates, and an asset registry
+with ids and sources.
