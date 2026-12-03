@@ -706,3 +706,38 @@ Per dab, 300 px (pump, µs; last commit → now): Watercolor wash 3081 →
 2. Was the lag while painting (the line trailing the pen), or right after
    (stutter for a few seconds while the paint dries)? The second is what
    the fixes here mostly address.
+
+## 8. The Pixel pencil at 300 px (2026-12-02)
+
+The owner saw heavy lag with the Pixel pencil at 300 px. A pixel brush
+lays a dab on every pixel it crosses (`PixelPath`, so lines have no gaps),
+and each 300 px dab repainted its whole disc, some 70,000 pixels, almost all
+painted by the dab one pixel back. Profile case "Pixel pencil 300 px, 2048
+canvas" (no paper, frames back to back, 1,800 px/s):
+
+| | per dab | frames p50 / p95 | behind the pen |
+|---|---|---|---|
+| before | 2.9 ms | 22 / 33 ms | 4,083 dabs, then **the stroke was canceled** |
+| covered pixels skipped | 1.1 ms | 22 / 29 ms | 3,368 at pen lift, 4.7 s to catch up |
+| and only new runs visited | 0.2 ms (paint 57 µs) | 0.9 / 13.5 ms | 0 at pen lift |
+
+Fixed bit-exactly (`StrokeBuffer::covered_by`, `dab_rows::new_pixel_runs`,
+test `solid_pixel_dabs_skip_painted_pixels_without_changing_any`): a pixel
+dab at full flow with plain paint (no grain, paper, material or taper)
+leaves every pixel it reaches at the stroke's full strength, so painting
+the same dab again changes nothing where it overlaps the dab before. Each
+dab now paints only the pixels the previous one did not, and for round
+and square tips (each row one run of pixels) visits only those, found by
+binary search per row. The 32 px case is byte-identical and twice as fast.
+
+Still open:
+
+- [ ] **A stroke that falls 4,096 dabs behind is canceled** ("Rendering
+      input overflow canceled the affected stroke"): the line vanishes. Any
+      brush slow enough can hit it. Better: hold pen samples (not dabs)
+      when the queue is that long, or merge waiting dabs, rather than
+      dropping the stroke.
+- [ ] Display damage is still each dab's whole box (104 µs a dab and
+      35 MiB of uploads for the 300 px stroke); the new runs' box would do.
+- [ ] Image tips (not one run per row) and partial flow still repaint the
+      whole dab.

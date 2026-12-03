@@ -1638,17 +1638,13 @@ fn brush_studio_compact_creation_revert_and_sections_fit_after_viewport_resize()
 #[test]
 fn window_buttons_stay_reachable_when_the_title_bar_runs_out_of_room() {
     use dudel_ui::style::Layout;
+    // The floating Close button, if it was drawn on the last frame.
     let floating = |w: &Workspace| {
         w.ctx
-            .memory(|m| m.area_rect(egui::Id::new("floating window controls")))
-            .filter(|_| {
-                w.ctx.memory(|m| {
-                    m.areas().visible_last_frame(&egui::LayerId::new(
-                        egui::Order::Foreground,
-                        egui::Id::new("floating window controls"),
-                    ))
-                })
-            })
+            .read_response(
+                egui::Id::new("floating window controls").with(("window-control", "Close")),
+            )
+            .map(|close| close.rect)
     };
     let mut overflowed = 0;
     for layout in [

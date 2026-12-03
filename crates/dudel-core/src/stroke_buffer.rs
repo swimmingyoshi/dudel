@@ -62,6 +62,24 @@ pub struct StrokeBuffer {
     /// The stroke's mixed color per pixel, for brushes whose graph varies
     /// color; allocated per block only when such a dab reaches it.
     colors: Vec<Option<Box<[[f32; 3]]>>>,
+    /// The solid pixel dab painted last, per symmetry copy.
+    solid: Vec<Option<SolidDab>>,
+}
+
+/// A pixel brush dab that leaves every pixel it reaches at the stroke's
+/// full strength: painting it again, anywhere it overlaps, changes nothing.
+#[derive(Clone, PartialEq)]
+struct SolidDab {
+    position: [f32; 2],
+    radius: f32,
+    opacity: f32,
+    turn: [f32; 2],
+    map: crate::symmetry::Map,
+    color: [u8; 3],
+    erase: bool,
+    layer: usize,
+    selection: Option<crate::selection::Selection>,
+    selection_mask: Option<crate::selection_mask::Mask>,
 }
 /// Own original pixels until rollback completes. The controller must prevent
 /// document replacement/edits and retain the history checkpoint during restore.
@@ -544,6 +562,57 @@ impl StrokeBuffer {
             complete: false,
         }
     }
+    /// Where the same solid pixel dab was painted last for this symmetry
+    /// copy, if `raster` is one: a pixel brush lays a dab on every pixel it
+    /// crosses, so at 300 px each dab would repaint some 70,000 pixels the
+    /// one before had just painted. Only plain paint at full flow, without
+    /// grain, paper, a material or a taper, leaves them so.
+    pub fn covered_by(
+        &mut self,
+        copy: usize,
+        raster: &crate::document::DabRaster,
+        settings: &Settings,
+        doc: &crate::document::Document,
+    ) -> Option<[f32; 2]> {
+        let brush = &settings.brush;
+        let solid = brush.pixel
+            && !self.prefix_pass
+            && brush.blend.is_paint()
+            && brush.tail_length() == 0.0
+            && brush.opacity > 0.0
+            && raster.opacity >= brush.opacity
+            && brush.grain_amount == 0.0
+            && raster.interval_ratio.is_none()
+            && raster.held.is_none()
+            && raster.color_shift.is_none()
+            && doc
+                .layers
+                .get(doc.active)
+                .is_some_and(|layer| !settings.target.is_raster() || layer.material.is_none())
+            && (doc.paper.is_none() || (raster.paper_response <= 0.0 && raster.granulation <= 0.0));
+        let now = solid.then(|| SolidDab {
+            position: raster.position,
+            radius: raster.radius,
+            opacity: raster.opacity,
+            turn: [raster.sin, raster.cos],
+            map: raster.map,
+            color: settings.color,
+            erase: settings.erase,
+            layer: doc.active,
+            selection: doc.selection,
+            selection_mask: doc.selection_mask.clone(),
+        });
+        if self.solid.len() <= copy {
+            self.solid.resize(copy + 1, None);
+        }
+        let before = std::mem::replace(&mut self.solid[copy], now.clone())?;
+        let now = now?;
+        (SolidDab {
+            position: now.position,
+            ..before.clone()
+        } == now)
+            .then_some(before.position)
+    }
     pub fn is_prefix_pass(&self) -> bool {
         self.prefix_pass
     }
@@ -655,6 +724,7 @@ impl StrokeBuffer {
             );
             raster.smear = moves.get(copy).copied().unwrap_or_default();
             raster.secondary = Some(settings.secondary);
+            raster.covered = self.covered_by(copy, &raster, settings, doc);
             let (top, bottom) = (raster.top, raster.bottom);
             doc.paint_dab_rows(
                 &raster,

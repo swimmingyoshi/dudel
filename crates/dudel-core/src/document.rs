@@ -117,6 +117,10 @@ pub struct DabRaster {
     pub thickness: f32,
     pub paper_response: f32,
     pub granulation: f32,
+    /// A solid pixel dab: where the same dab was painted just before, at
+    /// full strength. Pixels it covered are already as this dab would leave
+    /// them, so only the rest are painted (`StrokeBuffer::covered_by`).
+    pub covered: Option<[f32; 2]>,
 }
 /// How far a tip reaches left and right, and up and down, of its center:
 /// the extent of the turned ellipse or rectangle with its soft outer pixel
@@ -229,6 +233,7 @@ impl DabRaster {
             thickness: brush.thickness * factors.material.thickness,
             paper_response: brush.paper_response * factors.material.paper,
             granulation: brush.granulation * factors.material.granulation,
+            covered: None,
         }
     }
 }

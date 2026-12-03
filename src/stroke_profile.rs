@@ -232,6 +232,28 @@ fn cases() -> Vec<Case> {
             "Chisel marker 300 px, wet 50%, pigment 76%, thick paint layer",
             Some(Kind::Paint),
         ),
+        // The owner's report of 2026-12-02: the Pixel pencil at 300 px lays
+        // a dab on every pixel it crosses.
+        Case {
+            paper: false,
+            canvas: [2048, 2048],
+            display_paced: false,
+            ..case(
+                "Pixel pencil 300 px, 2048 canvas",
+                Some("Pixel pencil"),
+                Some(300.0),
+            )
+        },
+        Case {
+            paper: false,
+            canvas: [2048, 2048],
+            display_paced: false,
+            ..case(
+                "Pixel pencil 32 px, 2048 canvas",
+                Some("Pixel pencil"),
+                Some(32.0),
+            )
+        },
         knife("Palette knife 64 px (as built in), thick paint layer", None),
         knife("Palette knife 300 px, thick paint layer", Some(300.0)),
         // The other built-in tips that turn with the stroke.

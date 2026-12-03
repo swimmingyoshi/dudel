@@ -51,6 +51,13 @@ impl Coverage<'_> {
         if brush.tip == crate::brush::Tip::Image && u.abs().max(v.abs()) >= 1.0 {
             return None;
         }
+        // Worked out as the dab before worked it out, so a pixel it painted
+        // is never painted twice.
+        if let Some(before) = raster.covered
+            && pixel_inside(raster, brush, before, px, py)
+        {
+            return None;
+        }
         let coverage = if brush.pixel {
             brush.pixel_coverage(u, v, radius)
         } else if brush.tip == crate::brush::Tip::Image {
@@ -144,6 +151,99 @@ impl Coverage<'_> {
     }
 }
 
+/// Whether a pixel brush dab centered at `center`, otherwise `raster`,
+/// paints the pixel: the arithmetic of `Coverage::at`.
+#[inline]
+fn pixel_inside(raster: &DabRaster, brush: &Brush, center: [f32; 2], px: i32, py: i32) -> bool {
+    let (radius, map, sin, cos) = (raster.radius, raster.map, raster.sin, raster.cos);
+    let (dx, dy) = (px as f32 + 0.5 - center[0], py as f32 + 0.5 - center[1]);
+    let (dx, dy) = (map[0] * dx + map[1] * dy, map[2] * dx + map[3] * dy);
+    let u = (dx * cos + dy * sin) / radius;
+    let v = (-dx * sin + dy * cos) / (radius * brush.aspect);
+    (brush.tip != crate::brush::Tip::Image || u.abs().max(v.abs()) < 1.0)
+        && brush.pixel_coverage(u, v, radius) > 0.0
+}
+
+/// A solid pixel dab's new pixels row by row, for a tip whose rows are each
+/// one run of pixels (all but image tips): from `left` to `right` of each
+/// row from `top`, at most two runs (left, right, left, right; empty where
+/// left > right) holding every pixel the dab paints and the dab before it
+/// did not. A 300 px dab a pixel from the last then visits a few hundred
+/// pixels, not 90,000.
+fn new_pixel_runs(raster: &DabRaster, brush: &Brush, rect: [i32; 4]) -> Option<Vec<[i32; 4]>> {
+    let before = raster.covered?;
+    if !brush.pixel || brush.tip == crate::brush::Tip::Image {
+        return None;
+    }
+    let [left, top, right, bottom] = rect;
+    let now = raster.position;
+    let inside = |center, x, y| pixel_inside(raster, brush, center, x, y);
+    // The first x from `from` toward `to` where `inside` is `want`, if any,
+    // given it changes once at most between them.
+    let edge = |y: i32, mut from: i32, mut to: i32, center, want: bool| -> i32 {
+        // `from` is known not to be `want`, `to` is.
+        while (to - from).abs() > 1 {
+            let mid = from + (to - from) / 2;
+            if inside(center, mid, y) == want {
+                to = mid;
+            } else {
+                from = mid;
+            }
+        }
+        to
+    };
+    let mut hint = (now[0].floor() as i32).clamp(left, right);
+    let mut runs = Vec::with_capacity((bottom - top + 1).max(0) as usize);
+    for y in top..=bottom {
+        const EMPTY: [i32; 4] = [1, 0, 1, 0];
+        // A pixel the dab paints on this row: near the last row's run, or
+        // found by looking along the row.
+        let found = if inside(now, hint, y) {
+            Some(hint)
+        } else {
+            (left..=right).find(|&x| inside(now, x, y))
+        };
+        let Some(at) = found else {
+            runs.push(EMPTY);
+            continue;
+        };
+        let l = if inside(now, left, y) {
+            left
+        } else {
+            edge(y, left, at, now, true)
+        };
+        let r = if inside(now, right, y) {
+            right
+        } else {
+            edge(y, right, at, now, true)
+        };
+        hint = l + (r - l) / 2;
+        // Take away what the dab before painted of this run: one run too,
+        // so it holds one end or the other, or lies inside.
+        let (has_l, has_r) = (inside(before, l, y), inside(before, r, y));
+        runs.push(match (has_l, has_r) {
+            (true, true) => EMPTY,
+            (true, false) => [edge(y, r, l, before, true) + 1, r, 1, 0],
+            (false, true) => [l, edge(y, l, r, before, true) - 1, 1, 0],
+            (false, false) => {
+                // Inside the run, if anywhere: look from the middle.
+                let mid = l + (r - l) / 2;
+                if l < r && inside(before, mid, y) {
+                    [
+                        l,
+                        edge(y, l, mid, before, true) - 1,
+                        edge(y, r, mid, before, true) + 1,
+                        r,
+                    ]
+                } else {
+                    [l, r, 1, 0]
+                }
+            }
+        });
+    }
+    Some(runs)
+}
+
 /// A dab's pass over its rows, once the layer and the selection allow it:
 /// what each way of painting needs to know.
 #[derive(Clone, Copy)]
@@ -173,6 +273,8 @@ struct Pass<'a> {
     tracking: bool,
     /// A stroke buffer's first pass: record coverage and write nothing.
     prefix_pass: bool,
+    /// Only these runs of each row from the top can change (`new_pixel_runs`).
+    runs: Option<&'a [[i32; 4]]>,
 }
 
 impl Document {
@@ -354,7 +456,11 @@ impl Document {
                 &coverage_at,
             );
         }
+        let runs = (!prefix_pass && !blending)
+            .then(|| new_pixel_runs(raster, brush, [left, top, right, bottom]))
+            .flatten();
         let pass = Pass {
+            runs: runs.as_deref(),
             raster,
             brush,
             target,
@@ -733,6 +839,7 @@ fn paint_rows(
     });
     // Large dabs on raster tiles blend in row bands across cores.
     if !prefix_pass
+        && pass.runs.is_none()
         && !tracking
         && target.is_raster()
         && layer.pixels.is_tiled()
@@ -768,8 +875,15 @@ fn paint_rows(
     // while retaining pixel order and the existing blending arithmetic.
     let mut delivery = [0.0f32; 1024];
     for py in top..=bottom {
-        for chunk_left in (left..=right).step_by(512) {
-            let chunk_right = right.min(chunk_left + 511);
+        let [l1, r1, l2, r2] = pass
+            .runs
+            .map_or([left, right, 1, 0], |runs| runs[(py - top) as usize]);
+        let chunks = (l1..=r1)
+            .step_by(512)
+            .map(move |at| (at, r1))
+            .chain((l2..=r2).step_by(512).map(move |at| (at, r2)));
+        for (chunk_left, run_right) in chunks {
+            let chunk_right = run_right.min(chunk_left + 511);
             let count = (chunk_right - chunk_left + 1) as usize;
             if !prefix_pass && !scalar_writes {
                 delivery[..count * 2].fill(0.0);

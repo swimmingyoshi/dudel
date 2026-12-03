@@ -71,6 +71,8 @@ impl Copies {
             drop(timed);
             raster.smear = self.moves.get(self.at).copied().unwrap_or_default();
             raster.secondary = Some(settings.secondary);
+            buffer.prefix_pass = prefix;
+            raster.covered = buffer.covered_by(self.at, &raster, settings, doc);
             let row = raster.top;
             self.raster = Some((raster, row));
             self.peak_payload = self.peak_payload.max(self.payload_capacity_bytes());
@@ -591,5 +593,144 @@ mod tests {
         buffer.finish_tail(&mut sliced, &settings);
         reference.finish_tail(&mut expected, &settings);
         assert_eq!(sliced.layers[0].pixels, expected.layers[0].pixels);
+    }
+
+    /// A pixel brush lays a dab on every pixel it crosses; painting only what
+    /// the dab before left unpainted gives the same pixels as painting each
+    /// dab whole, for every tip, turned, mirrored, inside a selection and
+    /// erasing, through both ways the stroke buffer paints.
+    #[test]
+    fn solid_pixel_dabs_skip_painted_pixels_without_changing_any() {
+        use crate::brush::{Brush, Tip};
+        use crate::symmetry::{Mode, Symmetry};
+        let image = crate::brush::TipImage {
+            width: 4,
+            height: 4,
+            alpha: vec![
+                0, 255, 255, 0, 255, 255, 255, 255, 255, 90, 255, 255, 0, 255, 255, 0,
+            ]
+            .into(),
+        };
+        let cases = [
+            (9.0, Tip::Round, 0.0, false, Mode::Off, false, 1.0),
+            (24.0, Tip::Round, 0.0, false, Mode::FourWay, true, 0.6),
+            (10.0, Tip::Square, 30.0, true, Mode::Off, false, 1.0),
+            (7.0, Tip::Image, 15.0, false, Mode::Radial, true, 1.0),
+            (1.0, Tip::Round, 0.0, false, Mode::Off, false, 1.0),
+            (2.0, Tip::Square, 0.0, false, Mode::Off, false, 0.8),
+            (48.0, Tip::Round, 0.0, false, Mode::Off, false, 1.0),
+            (44.0, Tip::Square, 20.0, true, Mode::Off, true, 1.0),
+        ];
+        for (case, (size, tip, angle, erase, mode, select, opacity)) in
+            cases.into_iter().enumerate()
+        {
+            let brush = Brush {
+                size,
+                tip,
+                angle,
+                opacity,
+                // Building up over several dabs: each one changes what the
+                // one before painted.
+                flow: if case == 5 { 0.5 } else { 1.0 },
+                aspect: if tip == Tip::Square { 0.6 } else { 1.0 },
+                image: (tip == Tip::Image).then(|| image.clone()),
+                pixel: true,
+                pressure_size: false,
+                pressure_opacity: false,
+                ..Brush::default()
+            };
+            let mut doc = Document::new(80, 70);
+            for i in 0..80 * 70 {
+                doc.layers[0].pixels.writer().rgba_mut(i).copy_from_slice(&[
+                    (i * 7 % 256) as u8,
+                    90,
+                    200,
+                    if i % 5 == 0 { 0 } else { 210 },
+                ]);
+            }
+            if select {
+                doc.selection = Some(crate::selection::Selection {
+                    left: 12,
+                    top: 8,
+                    right: 66,
+                    bottom: 58,
+                });
+            }
+            let settings = Arc::new(Settings {
+                target: crate::paint_target::Target::Raster,
+                brush: brush.clone(),
+                color: [200, 40, 30],
+                secondary: [200, 40, 30],
+                erase,
+                layer: 0,
+                symmetry: Symmetry {
+                    mode,
+                    segments: 3,
+                    ..Default::default()
+                },
+            });
+            let mut stroke = crate::stroke::Stroke::default();
+            let mut dabs = Vec::new();
+            let points = [
+                [6.3, 9.1],
+                [41.7, 12.2],
+                [52.4, 47.9],
+                [18.6, 55.3],
+                [30.2, 30.8],
+            ];
+            for (i, [x, y]) in points.into_iter().enumerate() {
+                let sample = Sample {
+                    x,
+                    y,
+                    pressure: 1.0,
+                    time: Some(i as f64 * 0.04),
+                    ..Default::default()
+                };
+                dabs.extend(if i + 1 == points.len() {
+                    stroke.finish(sample, &brush)
+                } else {
+                    stroke.sample(sample, &brush)
+                });
+            }
+            assert!(dabs.len() > 60, "case {case}");
+            let mut expected = doc.clone();
+            let mut reference = StrokeBuffer::default();
+            let mut painted = doc.clone();
+            let mut whole = StrokeBuffer::default();
+            let mut buffer = StrokeBuffer::default();
+            for &sample in &dabs {
+                for ([x, y], map) in
+                    settings
+                        .symmetry
+                        .copies(sample.x, sample.y, expected.width, expected.height)
+                {
+                    expected.dab_sample_buffered(
+                        Sample { x, y, ..sample },
+                        &brush,
+                        settings.color,
+                        erase,
+                        map,
+                        Some(&mut reference),
+                    );
+                }
+                whole.paint(&mut painted, sample, &settings);
+                let mut cursor = buffer.begin_dab(&doc, sample, settings.clone()).unwrap();
+                while !cursor.step(&mut buffer, &mut doc, 2).unwrap().complete {}
+            }
+            let solid = case != 5;
+            assert_eq!(
+                buffer.solid.iter().any(Option::is_some),
+                solid,
+                "case {case}"
+            );
+            assert_eq!(
+                painted.layers[0].pixels, expected.layers[0].pixels,
+                "case {case}"
+            );
+            assert_eq!(
+                doc.layers[0].pixels, expected.layers[0].pixels,
+                "case {case}"
+            );
+        }
     }
 }

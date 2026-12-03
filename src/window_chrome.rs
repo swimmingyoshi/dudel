@@ -2,11 +2,20 @@
 //! compositor, while every close entry point uses the document save workflow.
 use crate::{Dudel, document_actions::Action, egui};
 
-fn control(ui: &mut egui::Ui, name: &str) -> egui::Response {
-    let (_, rect) = ui.allocate_space(egui::vec2(38.0, 28.0));
+/// A window button's size.
+const CONTROL: egui::Vec2 = egui::vec2(38.0, 28.0);
+
+/// One window button; the floating copy's are told apart from the title
+/// bar's own.
+fn control(ui: &mut egui::Ui, name: &str, floating: bool) -> egui::Response {
+    let (_, rect) = ui.allocate_space(CONTROL);
     let response = ui.interact(
         rect,
-        egui::Id::new(("window-control", name)),
+        if floating {
+            floating_controls_id().with(("window-control", name))
+        } else {
+            egui::Id::new(("window-control", name))
+        },
         egui::Sense::click(),
     );
     response
@@ -71,6 +80,11 @@ fn controls_id() -> egui::Id {
     egui::Id::new("window-controls-fit")
 }
 
+/// The layer the window buttons float on when the title bar has no room.
+fn floating_controls_id() -> egui::Id {
+    egui::Id::new("floating window controls")
+}
+
 /// The window is never made smaller than this (screen points at 100%), nor
 /// larger than the screen it is on.
 const SMALLEST: egui::Vec2 = egui::vec2(960.0, 640.0);
@@ -78,21 +92,21 @@ const SMALLEST: egui::Vec2 = egui::vec2(960.0, 640.0);
 impl Dudel {
     /// Close, maximize or restore, and minimize, right to left; the close
     /// button's rectangle.
-    fn window_controls(&mut self, ui: &mut egui::Ui) -> egui::Rect {
+    fn window_controls(&mut self, ui: &mut egui::Ui, floating: bool) -> egui::Rect {
         let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
         let fullscreen = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
         ui.spacing_mut().item_spacing.x = 2.0;
-        let close = control(ui, "Close");
+        let close = control(ui, "Close", floating);
         if close.clicked() {
             self.request_replace(Action::Close);
         }
         ui.add_enabled_ui(!fullscreen, |ui| {
-            if control(ui, if maximized { "Restore" } else { "Maximize" }).clicked() {
+            if control(ui, if maximized { "Restore" } else { "Maximize" }, floating).clicked() {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
             }
         });
-        if control(ui, "Minimize").clicked() {
+        if control(ui, "Minimize", floating).clicked() {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
@@ -106,7 +120,7 @@ impl Dudel {
             egui::vec2(ui.available_width(), 28.0),
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
-                let close = self.window_controls(ui);
+                let close = self.window_controls(ui, false);
                 // Menus that fill the row push the buttons out of sight; the
                 // next frame then shows them floating (`window_resize_ui`).
                 let fitted = ui.clip_rect().contains_rect(close)
@@ -150,16 +164,33 @@ impl Dudel {
         if !matches!(shown, Some((frame, false)) if frame >= previous) {
             return;
         }
-        egui::Area::new(egui::Id::new("floating window controls"))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-2.0, 2.0))
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.window_controls(ui);
-                    });
-                });
-            });
+        // A fixed corner on a layer of its own, not an `Area`: an area's
+        // first frame keeps clicks elsewhere in the window from landing.
+        let size = egui::vec2(3.0 * CONTROL.x + 2.0 * 2.0, CONTROL.y) + egui::vec2(8.0, 8.0);
+        let content = ctx.content_rect();
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(content.right() - size.x - 2.0, content.top() + 2.0),
+            size,
+        );
+        let layer = egui::LayerId::new(egui::Order::Foreground, floating_controls_id());
+        let mut ui = egui::Ui::new(
+            ctx.clone(),
+            floating_controls_id(),
+            egui::UiBuilder::new()
+                .layer_id(layer)
+                .max_rect(rect)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        let visuals = &ui.style().visuals;
+        ui.painter().rect(
+            rect,
+            visuals.menu_corner_radius,
+            visuals.window_fill,
+            visuals.window_stroke,
+            egui::StrokeKind::Inside,
+        );
+        ui.add_space(4.0);
+        self.window_controls(&mut ui, true);
     }
 
     /// Keeps the window within its screen: the smallest size allowed never
