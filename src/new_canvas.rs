@@ -57,6 +57,9 @@ pub struct Prefs {
     pub presets: Vec<Size>,
     #[serde(default)]
     pub recent: Vec<Size>,
+    /// The paper the last canvas was made on; new canvases start on it.
+    #[serde(default)]
+    pub paper: Option<crate::paper::Paper>,
 }
 impl Prefs {
     /// Drops entries an edited or older settings file could make invalid.
@@ -66,6 +69,9 @@ impl Prefs {
         self.presets.truncate(MAX_PRESETS);
         self.recent.retain(Size::valid);
         self.recent.truncate(MAX_RECENT);
+        if self.paper.is_some_and(|paper| paper.validate().is_err()) {
+            self.paper = None;
+        }
         self
     }
     fn remember(&mut self, width: usize, height: usize, dpi: f64) {
@@ -97,6 +103,9 @@ pub(crate) struct Form {
     pub(crate) pixel_art: bool,
     /// Set up the canvas being created for pixel art (`apply_action`).
     pub(crate) pixel_art_pending: bool,
+    /// The paper for the canvas being created (`apply_action`).
+    pub(crate) paper_pending: Option<Option<crate::paper::Paper>>,
+    paper_preview: crate::paper::Preview,
 }
 
 impl Default for Form {
@@ -111,6 +120,8 @@ impl Default for Form {
             saving: None,
             pixel_art: false,
             pixel_art_pending: false,
+            paper_pending: None,
+            paper_preview: None,
         }
     }
 }
@@ -355,6 +366,45 @@ fn canvas_preview(ui: &mut egui::Ui, width: usize, height: usize, name: Option<&
     }
 }
 
+/// New canvas: the paper to paint on, with strokes on it to show how it
+/// takes paint. True when a paper was chosen.
+fn paper_ui(ui: &mut egui::Ui, form: &mut Form) -> bool {
+    use crate::paper::Paper;
+    let mut changed = false;
+    group(ui, "Paper");
+    let current = form.prefs.paper;
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(current.is_none(), "Smooth")
+            .on_hover_text("No paper texture: brushes paint as on a plain canvas")
+            .clicked()
+        {
+            form.prefs.paper = None;
+            changed = true;
+        }
+        for (name, preset) in Paper::presets() {
+            if ui.selectable_label(current == Some(preset), name).clicked() {
+                form.prefs.paper = Some(preset);
+                changed = true;
+            }
+        }
+        if current.is_some_and(|p| p.preset_name().is_none()) {
+            let _ = ui.selectable_label(true, "Custom");
+        }
+    });
+    ui.add_space(2.0);
+    let width = ui.available_width().min(240.0);
+    if let Some(preview) =
+        crate::paper::paper_preview(ui, &mut form.paper_preview, form.prefs.paper, width)
+    {
+        preview.on_hover_text(
+            "A soft and a firm stroke on this paper. Change it any time with the Paper button \
+             beside a layer's Material, or Canvas › Paper…",
+        );
+    }
+    changed
+}
+
 impl Dudel {
     /// New canvas: the sizes to start from. True when one was chosen, so
     /// Enter that chose it does not also create the canvas.
@@ -485,6 +535,7 @@ impl Dudel {
                 }
             });
         }
+        changed_option |= paper_ui(ui, form);
         changed_option
     }
 
@@ -722,11 +773,13 @@ impl Dudel {
             self.new_canvas_form.prefs.remember(width, height, dpi);
             self.new_canvas_form.saving = None;
             let pixel_art = self.new_canvas_form.pixel_art;
+            let paper = self.new_canvas_form.prefs.paper;
             // A new canvas gets its own tab unless the current one is untouched.
             self.open_in_tab(move |app| {
                 app.new_canvas_form.focus_width = true;
                 app.new_canvas_form.feedback = None;
                 app.new_canvas_form.pixel_art_pending = pixel_art;
+                app.new_canvas_form.paper_pending = Some(paper);
                 app.request_replace(Action::New(width, height, dpi));
             });
         }
@@ -815,6 +868,31 @@ mod tests {
             assert!(form.dimensions().is_ok(), "{width} x {height}");
         }
     }
+    #[test]
+    fn a_new_canvas_starts_on_the_paper_chosen_for_it() {
+        let rough = crate::paper::Paper::presets()[1].1;
+        let mut app = Dudel::default();
+        app.new_canvas_form.paper_pending = Some(Some(rough));
+        app.apply_action(Action::New(16, 16, 300.0));
+        assert_eq!(app.doc.paper, Some(rough));
+        assert!(
+            !app.history.can_undo(),
+            "part of the new canvas, not an edit"
+        );
+        // Only that canvas: the next one made otherwise is smooth.
+        app.apply_action(Action::New(16, 16, 300.0));
+        assert_eq!(app.doc.paper, None);
+        // A paper an edited settings file broke is dropped.
+        let prefs = Prefs {
+            paper: Some(crate::paper::Paper {
+                roughness: 7.0,
+                ..rough
+            }),
+            ..Default::default()
+        };
+        assert_eq!(prefs.sanitized().paper, None);
+    }
+
     #[test]
     fn opening_shortcut_owns_other_keys_in_the_same_input_frame() {
         let mut app = Dudel {

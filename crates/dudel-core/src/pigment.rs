@@ -181,11 +181,28 @@ const STEPS: f32 = 256.0;
 /// mixes the same few colors over and over, so recent results are kept in
 /// a small table per thread.
 pub fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    cached(0, a, b, t, compute)
+}
+
+/// A transparent wash of `b` over dry paint `a`, `t` (0 to 1) of full
+/// strength: light passes through the wash, so the colors multiply as
+/// filters do. Yellow over dry blue makes green, and every glaze darkens.
+pub fn glaze(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    cached(1, a, b, t, compute_glaze)
+}
+
+fn cached(
+    kind: u64,
+    a: [u8; 3],
+    b: [u8; 3],
+    t: f32,
+    compute: fn([u8; 3], [u8; 3], f32) -> [u8; 3],
+) -> [u8; 3] {
     let step = (t.clamp(0.0, 1.0) * STEPS).round() as u32;
-    if a == b || step == 0 {
+    if step == 0 || (a == b && kind == 0) {
         return a;
     }
-    if step >= STEPS as u32 {
+    if step >= STEPS as u32 && kind == 0 {
         return b;
     }
     const SLOTS: usize = 4096;
@@ -199,6 +216,7 @@ pub fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
         | u64::from(b[0]) << 32
         | u64::from(b[1]) << 24
         | u64::from(b[2]) << 16
+        | kind << 12
         | u64::from(step);
     let slot = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 52) as usize % SLOTS;
     if let Some(hit) = RECENT.with(|recent| {
@@ -210,6 +228,30 @@ pub fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     let mixed = compute(a, b, step as f32 / STEPS);
     RECENT.with(|recent| recent.borrow_mut()[slot] = (key, mixed));
     mixed
+}
+
+/// Each band of what lies under is filtered by the wash: it lets through
+/// what it reflects on white paper, more of it as the wash is stronger.
+fn compute_glaze(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let model = model();
+    let la = a.map(linear);
+    let lb = b.map(linear);
+    let darkest = linear(10);
+    let (ma, mb) = (la.map(|v| v.max(darkest)), lb.map(|v| v.max(darkest)));
+    let (ra, rb) = (spectrum(model, ma), spectrum(model, mb));
+    let filtered: [f32; BANDS] = std::array::from_fn(|i| ra[i] * (1.0 - t + t * rb[i]));
+    let out = project(model, &filtered);
+    // The model's error on the color under, carried through the same
+    // filter, so a glaze over white paper gives the wash's own color.
+    let (pa, pb) = (project(model, &ra), project(model, &rb));
+    let pass = |c: usize| {
+        if pb[c] > 1e-4 {
+            (1.0 - t + t * lb[c] / pb[c]).max(0.0)
+        } else {
+            1.0
+        }
+    };
+    std::array::from_fn(|c| encode(out[c] * pass(c) + (la[c] - pa[c]) * (1.0 - t + t * lb[c])))
 }
 
 fn compute(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
@@ -254,6 +296,25 @@ mod tests {
             (r - g) / d + 4.0
         };
         h * 60.0
+    }
+
+    #[test]
+    fn a_glaze_filters_what_lies_under_it() {
+        // Over white paper a glaze is its own color.
+        let wash = [40, 120, 230];
+        let on_white = glaze([255, 255, 255], wash, 1.0);
+        for c in 0..3 {
+            assert!(on_white[c].abs_diff(wash[c]) < 12, "{on_white:?}");
+        }
+        // Blue over yellow: green, and darker than either.
+        let yellow = [250, 220, 20];
+        let green = glaze(yellow, [40, 120, 230], 1.0);
+        assert!(green[1] > green[0] && green[1] > green[2], "{green:?}");
+        let sum = |c: [u8; 3]| c.iter().map(|v| u32::from(*v)).sum::<u32>();
+        assert!(sum(green) < sum(yellow) && sum(green) < sum([40, 120, 230]));
+        // No glaze, no change; more glaze, darker.
+        assert_eq!(glaze(yellow, wash, 0.0), yellow);
+        assert!(sum(glaze(yellow, wash, 0.5)) > sum(green));
     }
 
     #[test]

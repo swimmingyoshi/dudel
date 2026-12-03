@@ -66,6 +66,13 @@ seam paints both sides of it, so the seam leaves no cut; where the pen leaves
 the model, the line lifts until it comes back. The model shows each stroke
 at full sharpness as you paint.
 
+**Alt + click** on the model picks the color it shows there (the canvas, or
+the model's own colors; Clay has none). With the **Fill** tool, a click on
+the model fills that piece of its texture layout (its island) with the
+current color on the active layer, the quickest way to lay base colors. While
+the pointer is over the canvas, a ring on the model marks the same point
+(faint where it is turned away or hidden).
+
 **Texture > Brush size** is **On screen** at first: a 20 px brush paints a line
 20 px wide on the model wherever it goes. **In texture pixels** keeps the
 brush its size on the canvas instead, for exact work on small textures.
@@ -84,6 +91,11 @@ canvas paints nothing until **Done arranging**). **Turn** and **Mirror** turn or
 flip it, **At** and **Size** place it exactly, and **Reset** puts it back on the
 whole canvas. The model wears whatever is under the layout, so a texture can
 share a canvas with other art.
+
+**Bleed edges** (under **Texture**) carries each island's edge colors
+outward by the width beside it (8 px at first) onto a new layer, so a game
+engine's smaller copies of the texture don't pull in the background around
+the islands.
 
 ## Find actions and keep track of your target
 
@@ -345,15 +357,32 @@ can be undone. A brush's **Paper texture** setting (Brush settings > Texture)
 says how much it feels the paper; erasing, smudge and blur ignore it, and
 Brush Studio's test pad uses the project's paper.
 
+The quickest way to switch paper is the **Paper** button beside a layer's
+**Material** in the Layers panel: one click picks Smooth or a preset, and
+**Paper settings…** opens the full dialog. **New canvas** has a Paper row
+too, with a preview of a soft and a firm stroke on each paper; a new canvas
+starts on the paper you chose last.
+
 **Wet paint:** a brush in **Wet** mode (the **Watercolor wash** and
 **Watercolor round** presets, or Mode > Wet on any brush) paints with water.
 Painting into paint that is still wet blends the two; on dry paint or paper
 the stroke stays crisp. After you lift the pen, wet areas keep running
 together and dry over a few seconds; one Undo takes back the stroke and the
 drying that followed it, and water waits while you are painting. **Water** sets how long a stroke stays
-wet, and Flow how fast paint builds. One layer is wet at a time, and undo
-dries the canvas. **Granulation** (Brush settings > Texture) makes paint
-settle into the paper's valleys, on canvases with a paper.
+wet, and Flow how fast paint builds. Several layers can be wet at once, each
+drying on its own, and undo dries the canvas. **Granulation** (Brush settings
+> Texture) makes paint settle into the paper's valleys, on canvases with a
+paper.
+
+**When paint dries** (the Paper button's menu, or **Canvas > Drying**):
+**Over time** is the default above. **After strokes** dries paint only as you
+paint: each stroke's paint stays wet through the number of strokes you set
+(1 to 20), however long you pause, and runs a little more with each stroke,
+so you can come back to a wash and still work into it. Less water dries
+sooner. **Keep wet** leaves paint wet until you choose **Dry now** (in the
+same menus and the command palette), which lets everything dry at once as it
+would if left. The choice is saved with the project. With After strokes,
+drying joins the undo step of the stroke that let it dry.
 
 The paper shows on the canvas: its grain shades the canvas and shows through
 paint, the way paper does, fading out as you zoom far out. Only the view
@@ -387,6 +416,12 @@ makes purple, white makes tints and a little black darkens strongly. This
 happens wherever paint mixes: wet-on-wet, wet paint landing on wet paint,
 wet paint running together as it dries, smudging and blending. On other
 layers mixing stays as it was.
+
+On a watercolor layer, a wash over paint that has dried glazes it, as
+transparent watercolor does: the colors filter each other, so blue over dried
+yellow reads green and every glaze darkens a little, and repeated passes in
+one stroke do not keep darkening it. On thick paint, thick paint already
+standing holds its color against thinner paint brushed into it.
 
 Clear water re-wets: a Wet brush's **Pigment** setting (beside **Water**)
 says how much paint it carries, and at 0% it is clear water (the **Water

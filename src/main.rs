@@ -403,7 +403,7 @@ struct Dudel {
     /// Sharing brushes: the open Export and Import dialogs, and the author
     /// and license last used, offered again next time.
     /// Wet paint drying on the open project.
-    drying: wet::Drying,
+    drying: wet::DryingState,
     /// The open Canvas > Paper dialog.
     paper_form: Option<paper::PaperForm>,
     material_form: Option<material::MaterialForm>,

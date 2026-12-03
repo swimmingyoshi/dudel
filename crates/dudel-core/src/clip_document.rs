@@ -169,6 +169,7 @@ pub fn assemble(
         references: Vec::new(),
         paper: None,
         animation: None,
+        drying: Default::default(),
         wet: Default::default(),
         canvas_frame: crate::canvas_size::Frame::identity(),
     };

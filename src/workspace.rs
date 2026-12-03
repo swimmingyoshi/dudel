@@ -590,6 +590,7 @@ impl Dudel {
             if menu_item(ui, &paper, "", true) {
                 self.open_paper_dialog();
             }
+            ui.menu_button("Drying", |ui| self.drying_menu_items(ui));
             let mut animated = self.doc.animation.is_some();
             if ui
                 .checkbox(&mut animated, "Animation timeline")

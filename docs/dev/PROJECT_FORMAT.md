@@ -45,6 +45,13 @@ lock and ruler visibility. Files without it open with default guides, and reader
 that predate it ignore it. Untrusted guide values are repaired or dropped on load
 rather than failing the document; guides are never part of undo history.
 
+An optional `paper` object holds the canvas paper (pattern, roughness, scale,
+direction, absorbency); without it the canvas is smooth. An optional `drying`
+value says when wet paint dries: absent means over time, `{"strokes": n}`
+(1 to 20) after that many more strokes, and `"hold"` only when asked (Dry
+now). Readers that predate `drying` ignore it, so such files dry over time
+there. Both are undoable edits and validated on load.
+
 Tile side is fixed at 256. Columns = ceil(width / 256), rows = ceil(height / 256).
 Index = tile_y * columns + tile_x. Tile count cannot exceed columns * rows;
 indexes must be strictly increasing and inside that grid. The valid rectangle is

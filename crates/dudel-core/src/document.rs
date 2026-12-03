@@ -32,6 +32,32 @@ pub fn paint_pigment(pixel: &mut [u8], a: f32, color: [u8; 3], alpha_locked: boo
     pixel[3] = (new_a * 255.0).round() as u8;
 }
 
+/// A transparent wash of `color`, `a` strong, over dry paint: where paint
+/// lies, the wash filters it (`pigment::glaze`); where the pixel is partly
+/// clear, the wash lies on the paper as itself.
+pub fn paint_glaze(pixel: &mut [u8], a: f32, color: [u8; 3], alpha_locked: bool) {
+    if a <= 0.0 {
+        return;
+    }
+    let a = a.min(1.0);
+    let old_a = f32::from(pixel[3]) / 255.0;
+    let filtered = crate::pigment::glaze([pixel[0], pixel[1], pixel[2]], color, a);
+    if alpha_locked {
+        pixel[..3].copy_from_slice(&filtered);
+        return;
+    }
+    let new_a = old_a + a * (1.0 - old_a);
+    if new_a <= 0.0 {
+        return;
+    }
+    for c in 0..3 {
+        let value =
+            (old_a * f32::from(filtered[c]) + a * (1.0 - old_a) * f32::from(color[c])) / new_a;
+        pixel[c] = value.round().clamp(0.0, 255.0) as u8;
+    }
+    pixel[3] = (new_a * 255.0).round() as u8;
+}
+
 pub fn paint_pixel(pixels: &mut [u8], a: f32, color: [u8; 3], erase: bool, alpha_locked: bool) {
     if a <= 0.0 {
         return;
@@ -724,6 +750,10 @@ pub struct Document {
     /// picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<crate::animation::Animation>,
+    /// When wet paint dries: over time (the default), after strokes, or
+    /// not until asked.
+    #[serde(default, skip_serializing_if = "crate::wet::Drying::is_time")]
+    pub drying: crate::wet::Drying,
     /// Where paint is still wet. Never saved.
     #[serde(skip)]
     pub wet: crate::wet::Field,
@@ -772,6 +802,7 @@ impl Document {
             references: Vec::new(),
             paper: None,
             animation: None,
+            drying: Default::default(),
             wet: Default::default(),
         }
     }
@@ -853,6 +884,7 @@ impl Document {
     }
     pub fn validate_metadata(&self) -> Result<(), String> {
         validate_dpi(self.dpi)?;
+        self.drying.validate()?;
         if let Some(paper) = &self.paper {
             paper.validate()?;
         }
@@ -2178,6 +2210,7 @@ fn compact_layer(before: &Document, after: &Document) -> Option<Option<usize>> {
         || before.height != after.height
         || before.dpi != after.dpi
         || before.paper != after.paper
+        || before.drying != after.drying
         || before.animation != after.animation
         || before.canvas_frame != after.canvas_frame
         || before.layers.len() != after.layers.len()
@@ -2545,15 +2578,16 @@ impl History {
     }
     /// Open the newest action again, so that what changes next joins it:
     /// paint drying after a wet stroke then undoes and redoes with that
-    /// stroke. Only for an action that painted `layer` (the wet one), when
+    /// stroke. Only for an action that painted one layer for which `layer`
+    /// holds (a wet one, or any while paint dries after strokes), when
     /// nothing waits to be redone; false otherwise.
-    pub fn reopen_last(&mut self, doc: &Document, layer: usize) -> bool {
+    pub fn reopen_last(&mut self, doc: &Document, layer: impl Fn(usize) -> bool) -> bool {
         if !self.redo.is_empty() || self.pending_redo.as_ref().is_some_and(|r| !r.is_empty()) {
             return false;
         }
         if !matches!(
             self.undo.last(),
-            Some(Entry::Patch(patch)) if patch.layer == layer && !patch.regions.is_empty()
+            Some(Entry::Patch(patch)) if layer(patch.layer) && !patch.regions.is_empty()
         ) {
             return false;
         }

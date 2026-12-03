@@ -340,6 +340,9 @@ impl Dudel {
         let (space, alt) = ctx.input(|i| (i.key_down(egui::Key::Space), i.modifiers.alt));
         let space = space && !ctx.wants_keyboard_input();
         let painting = self.model_view.painting();
+        // The Fill tool fills the island pressed instead of painting.
+        let filling = self.tool == Tool::Fill;
+        let mut fill_at = None;
         let mut points = Vec::new();
         for packet in self.frame_packets.clone() {
             match packet {
@@ -361,6 +364,10 @@ impl Dudel {
                         && view.picture_layer.is_some()
                         && ctx.layer_id_at(pos) == view.picture_layer
                     {
+                        if filling && !sample.eraser {
+                            fill_at = Some(pos);
+                            continue;
+                        }
                         view.pen = None;
                         points.extend(view.pen_points(sample, true, false, canvas, tip));
                     }
@@ -390,6 +397,9 @@ impl Dudel {
         }
         if !points.is_empty() {
             self.model_paint(points);
+        }
+        if let Some(pos) = fill_at {
+            self.fill_model_island(pos);
         }
         // A stroke the pen no longer holds (a new model came in under it).
         if self.model_view.model_stroke && self.model_view.pen.is_none() {
@@ -663,6 +673,54 @@ impl Dudel {
         }
         if !end {
             self.model_view.seams = kept;
+        }
+    }
+
+    /// Fills the texture island under `pos` on the picture with the current
+    /// color, on the active layer: one undo step, through the selection and
+    /// the layer's locks, as the Lasso tool fills.
+    pub(crate) fn fill_model_island(&mut self, pos: egui::Pos2) {
+        let canvas = [self.doc.width, self.doc.height];
+        let Some((surface, _)) = self.model_view.surface_once(pos, canvas) else {
+            return;
+        };
+        if self.canvas_edit_ticket.is_some() {
+            self.status = "Wait for the canvas bounds change to finish".into();
+            return;
+        }
+        let paint_target = self.input_stroke_target();
+        if let Some(blocker) = self.stroke_target_blocker(paint_target, false) {
+            self.status = blocker.into();
+            return;
+        }
+        let Some(target) = self.input_target() else {
+            self.status = "Selected layer no longer exists".into();
+            return;
+        };
+        let Some(cover) = self.model_view.island_cover(surface.triangle, canvas) else {
+            return;
+        };
+        let mask =
+            match dudel_core::selection_mask::Mask::from_coverage(canvas[0], canvas[1], cover) {
+                Ok(mask) => mask,
+                Err(error) => {
+                    self.status = error;
+                    return;
+                }
+            };
+        self.close_input_gestures();
+        let edit = crate::document_edits::Edit::ShapePaint {
+            mask,
+            settings: dudel_core::lasso_paint::Settings {
+                target,
+                paint_target,
+                color: self.paint_color(),
+                opacity: self.brush.opacity,
+                erase: false,
+            },
+        };
+        if self.dispatch_document_edit(edit, "Filled the island", "Fill made no changes") {
+            self.note_recent_color();
         }
     }
 

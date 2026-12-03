@@ -98,8 +98,14 @@ The canvas as a surface that paint reacts to, in stages:
        Pigment setting; water re-wets dried paint and lifts a little.
        Palette knife: Smudge on thick paint carries the relief with the
        paint, Blur smooths it. Drying mixes too: paint running in from each
-       wet neighbor mixes as pigment where its color differs. Not yet: paint
-       thickness changing how colors mix.
+       wet neighbor mixes as pigment where its color differs.
+6. [x] Drying and layering (2026-12-02): watercolor glazing (a pigmented
+       wash over dried paint filters it, `pigment::glaze`, worked out per
+       stroke from the paint as it was so overlaps do not compound); thick
+       paint standing resists thinner paint mixing in; several layers wet at
+       once (`wet::Field` per layer); drying modes per project (`Drying`:
+       over time, after N strokes, keep wet) with Dry now; a Paper button
+       beside Material and paper in New canvas with a stroke preview.
 
 ## 0.5: installing, updating and painting speed
 
@@ -181,7 +187,7 @@ planned as 0.6.3 ship with it.
       model beside its controls (2026-11-27).
 - [x] Color sphere; Timelapse thumbnails; canvas notices float over the
       canvas (2026-11-27).
-- [ ] The owner's pen pass on 3D models.
+- [x] The owner's pen pass on 3D models (confirmed 2026-12-02).
 - [x] A light design pass: welcome and first-time setup (2026-11-27); the
       rest of the windows below.
 
@@ -221,7 +227,8 @@ and starts on, since each waits until used.
 - [x] 3D: paint on the model itself (strokes through the texture point under
       the pen, breaking at seams) and place the UV layout on the canvas
       (move, scale from corners, turn, mirror; `src/model_paint.rs`).
-- [ ] The owner's pen pass on all of the above.
+- [x] The owner's pen pass on all of the above: 3D and animation
+      confirmed 2026-12-02; nothing further planned to test.
 - [x] 3D painting, phase 1 of `docs/dev/3D_WORKFLOW_PLAN.md` (2026-11-29):
       the brush tip on the model's surface and as a ghost on the canvas,
       the pen's full packets (pressure, tilt, timing, eraser end) followed
@@ -237,7 +244,10 @@ and starts on, since each waits until used.
       triangles, 2048 px canvas: about 20 ms per update with the model's
       redraw, against 92-108 ms made afresh), so no blurry stand-in while
       painting.
-- [ ] 3D painting, phase 4: everyday extras.
+- [x] 3D painting, phase 4 (2026-12-02): Alt + click picks a color on the
+      model, the Fill tool fills a texture island from the model, a marker
+      on the model follows the pointer over the canvas, Texture > Bleed
+      edges.
 
 0.8: 3D layers (editable camera, saved in the project). Painting directly on
 the model is decided after that; posable figures are not planned.
@@ -290,6 +300,10 @@ These wait for tester feedback or for a reason to do them:
 - Code signing.
 - Color management for print work.
 - Plugin manager: version ordering and updates; a stable panel widget list.
+- Open papers, materials and canvas templates to users and plugins, texture
+  node graphs, and document access for plugins: proposal in
+  [EXTENSIBILITY_PLAN.md](EXTENSIBILITY_PLAN.md), awaiting the owner's
+  answers (2026-12-02).
 - Store distribution.
 
 ## Known gaps in imports and exports

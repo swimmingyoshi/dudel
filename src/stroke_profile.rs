@@ -316,6 +316,25 @@ struct Third {
     expand_ms_per_frame: f64,
 }
 
+/// After the pen lifts: the paint drying over time, as the app runs it.
+#[derive(serde::Serialize)]
+struct DryingSummary {
+    /// Wet pixels when the stroke ended (whole 32 px water tiles).
+    wet_px: usize,
+    /// One step worked out on a copy: the worker's part and the frame's.
+    plan_ms: f64,
+    commit_ms: f64,
+    /// Until nothing is wet (or the time limit).
+    seconds: f64,
+    dried: bool,
+    steps: u64,
+    frames: usize,
+    frame_ms_p50: f64,
+    frame_ms_p95: f64,
+    frame_ms_max: f64,
+    upload_mib: f64,
+}
+
 #[derive(serde::Serialize)]
 struct Summary {
     name: &'static str,
@@ -355,6 +374,7 @@ struct Summary {
     other_ms: f64,
     /// The stroke in three equal parts of its frames, first to last.
     thirds: Vec<Third>,
+    drying: Option<DryingSummary>,
     rows: Vec<Row>,
 }
 
@@ -578,6 +598,7 @@ fn run_case(case: &Case, images: Option<&std::path::Path>) -> Result<Summary, St
     if let Some(folder) = images {
         save_image(&app, folder, case.name)?;
     }
+    let drying = (!app.doc.wet.is_empty()).then(|| dry(&mut app, &ctx, began, &mut previous));
 
     let dabs: usize = rows.iter().map(|r| r.frame.dabs).sum();
     let mut frame_ms: Vec<f64> = rows.iter().map(|r| r.frame.frame_ms).collect();
@@ -657,8 +678,50 @@ fn run_case(case: &Case, images: Option<&std::path::Path>) -> Result<Summary, St
         stage_us_per_dab,
         other_ms,
         thirds,
+        drying,
         rows,
     })
+}
+
+/// Let the stroke's paint dry as the app would, measuring the frames.
+fn dry(
+    app: &mut Dudel,
+    ctx: &egui::Context,
+    began: Instant,
+    previous: &mut Instant,
+) -> DryingSummary {
+    let wet_px = app.doc.wet.tile_count() * crate::wet::TILE * crate::wet::TILE;
+    let mut copy = app.doc.clone();
+    let (plan_ms, commit_ms) = crate::wet::inputs(&mut copy).map_or((0.0, 0.0), |inputs| {
+        let start = Instant::now();
+        let plan = crate::wet::plan(inputs);
+        let planned = start.elapsed().as_secs_f64() * 1000.0;
+        let start = Instant::now();
+        crate::wet::commit(&mut copy, plan);
+        (planned, start.elapsed().as_secs_f64() * 1000.0)
+    });
+    drop(copy);
+    let start = Instant::now();
+    let revision = app.content_revision;
+    let mut rows = Vec::new();
+    while !app.doc.wet.is_empty() && start.elapsed() < Duration::from_secs(20) {
+        rows.push(frame(app, ctx, began, previous, &[], true));
+    }
+    let mut frame_ms: Vec<f64> = rows.iter().map(|r| r.frame.frame_ms).collect();
+    frame_ms.sort_unstable_by(f64::total_cmp);
+    DryingSummary {
+        wet_px,
+        plan_ms,
+        commit_ms,
+        seconds: start.elapsed().as_secs_f64(),
+        dried: app.doc.wet.is_empty(),
+        steps: app.content_revision.wrapping_sub(revision),
+        frames: rows.len(),
+        frame_ms_p50: percentile(&frame_ms, 50),
+        frame_ms_p95: percentile(&frame_ms, 95),
+        frame_ms_max: frame_ms.last().copied().unwrap_or(0.0),
+        upload_mib: rows.iter().map(|r| r.upload_bytes).sum::<usize>() as f64 / (1024.0 * 1024.0),
+    }
 }
 
 fn print(summary: &Summary) {
@@ -702,6 +765,21 @@ fn print(summary: &Summary) {
         "   other (interface, bookkeeping) {:.0} ms; textures to GPU {:.1} MiB",
         summary.other_ms, summary.upload_mib
     );
+    if let Some(d) = &summary.drying {
+        println!(
+            "   drying: {:.2} MP wet; one step {:.1} ms worked out + {:.1} ms written; {} steps in {:.1} s{}; frames p50 {:.1} / p95 {:.1} / max {:.1} ms; textures to GPU {:.1} MiB",
+            d.wet_px as f64 / 1e6,
+            d.plan_ms,
+            d.commit_ms,
+            d.steps,
+            d.seconds,
+            if d.dried { "" } else { " (not dry yet)" },
+            d.frame_ms_p50,
+            d.frame_ms_p95,
+            d.frame_ms_max,
+            d.upload_mib,
+        );
+    }
     for (third, name) in summary.thirds.iter().zip(["first", "middle", "last"]) {
         println!(
             "   {name} third: frame {:.1} ms, pump {:.2} ms/dab, display {:.2} ms/frame, expand {:.2} ms/frame, {} dabs",

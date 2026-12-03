@@ -39,6 +39,8 @@ pub(crate) enum Action {
     Group,
     Effects,
     Material,
+    Paper,
+    DryNow,
     SelectAll,
     Deselect,
     InvertSelection,
@@ -270,6 +272,20 @@ pub(crate) const COMMANDS: &[Command] = &[
         "",
         "watercolor dry media pastel charcoal thick paint impasto oil relief light",
         Action::Material
+    ),
+    command!(
+        "canvas.paper",
+        "Paper…",
+        "",
+        "canvas texture grain surface absorbency watercolor drying",
+        Action::Paper
+    ),
+    command!(
+        "canvas.dry_now",
+        "Dry now",
+        "",
+        "wet paint watercolor drying dry",
+        Action::DryNow
     ),
     command!(
         "selection.all",
@@ -731,6 +747,7 @@ impl Dudel {
             Action::NewFolder | Action::Group if !self.doc.has_room(0, 1) => {
                 Some("Layer limit reached")
             }
+            Action::DryNow if self.doc.wet.is_empty() => Some("No paint is wet"),
             Action::Effects | Action::Material | Action::Duplicate | Action::Group
                 if self.input_target().is_none() =>
             {
@@ -817,6 +834,8 @@ impl Dudel {
             Action::Group => self.group_into_folder(),
             Action::Effects => self.effects_window_open = true,
             Action::Material => self.open_material_dialog(),
+            Action::Paper => self.open_paper_dialog(),
+            Action::DryNow => self.dry_now(),
             Action::SelectAll => self.select_all(),
             Action::Deselect => self.set_selection(None),
             Action::InvertSelection => self.invert_selection(),

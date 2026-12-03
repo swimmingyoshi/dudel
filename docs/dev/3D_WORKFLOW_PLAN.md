@@ -2,7 +2,7 @@
 
 Status: agreed 2026-11-29 (owner: brush size on screen as recommended;
 Space + drag or the right button turns the model while painting). Phase 1
-built 2026-11-29; phases 2 and 3 built 2026-11-29; phase 4 to come. Covers the 3D model window and
+built 2026-11-29; phases 2 and 3 built 2026-11-29; phase 4 built 2026-12-02. Covers the 3D model window and
 palette (`src/model_view.rs`), painting on the model (`src/model_paint.rs`)
 and the engine pieces they use (`crates/dudel-core/src/mesh_render.rs`).
 
@@ -338,7 +338,20 @@ alone 14-16 ms, patch + model 19-23 ms, made afresh + model 92-108 ms.
   either side; painting a 2048 px canvas updates the model in ≤ 2 frames
   in the benchmark.
 
-**4. Everyday extras**
+**4. Everyday extras** — built 2026-12-02. As built: islands are
+triangles of one material joined by edges whose two corners share texture
+points (`dudel_core::uv_islands`). Alt + click (Look or Paint) picks the
+unlit color: the canvas, or a part folder's texture, under Canvas; the
+material's texture times its color under Own; nothing in Clay. The Fill tool
+in Paint fills the island under the pen through the new
+`Edit::ShapePaint` (the lasso fill's path with a coverage mask: selection,
+locks, one undo step); the island is grown by a pixel so it reaches under
+the seam. The marker: the canvas point under the pointer, through a grid
+index of the layout (built on a worker on first use), projected with
+`Camera::project`; the picture keeps a hit buffer whenever it wears the
+canvas, to tell points in view from hidden ones. Bleed edges (Texture, width
+1-64 px, 8 by default) carries colors a ring at a time from all islands into
+a new layer above the active one, wrapping at the canvas's sides.
 - Alt + click color pick on the model; fill a UV island from the model;
   canvas-to-model marker; Bleed edges.
 - Saving the model with the project (path or embedded, camera, placement,

@@ -25,6 +25,9 @@ struct Metadata<'a> {
     /// Optional like the guides: older readers open an animation as layers.
     #[serde(skip_serializing_if = "Option::is_none")]
     animation: Option<crate::animation::Animation>,
+    /// Optional like the paper: older readers dry paint over time.
+    #[serde(skip_serializing_if = "crate::wet::Drying::is_time")]
+    drying: crate::wet::Drying,
     /// Reference layer settings; their images follow in the project trailer.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     references: &'a [crate::reference_layers::ReferenceLayer],
@@ -120,6 +123,7 @@ pub fn metadata(doc: &Document) -> Result<Vec<u8>, String> {
         guides: doc.guides.as_deref(),
         paper: doc.paper,
         animation: doc.animation,
+        drying: doc.drying,
         references: &doc.references,
     };
     let data = serde_json::to_vec(&metadata).map_err(|e| e.to_string())?;

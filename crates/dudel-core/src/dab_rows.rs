@@ -14,7 +14,9 @@
 
 use crate::brush::Brush;
 use crate::dab_bands::Drawn;
-use crate::document::{DabRaster, Document, Layer, paint_pigment, paint_pixel, water_lift};
+use crate::document::{
+    DabRaster, Document, Layer, paint_glaze, paint_pigment, paint_pixel, water_lift,
+};
 use crate::material::Kind;
 use crate::paint_target::Target;
 use crate::stroke_buffer::StrokeBuffer;
@@ -24,8 +26,12 @@ use crate::stroke_buffer::StrokeBuffer;
 struct Coverage<'a> {
     raster: &'a DabRaster,
     brush: &'a Brush,
-    /// The paper this dab feels, if it feels one.
-    paper: Option<crate::paper::Surface>,
+    /// The paper this dab feels, if it feels one, and its heights kept
+    /// over the canvas (none on the largest canvases).
+    paper: Option<(
+        crate::paper::Surface,
+        Option<std::sync::Arc<crate::paper::Heights>>,
+    )>,
     paper_response: f32,
     selection_mask: Option<&'a crate::selection_mask::Mask>,
 }
@@ -100,11 +106,14 @@ impl Coverage<'_> {
                     |lookup| lookup.evaluate(a / opacity),
                 );
         }
-        if let Some(surface) = &self.paper
+        if let Some((surface, heights)) = &self.paper
             && (self.paper_response > 0.0 || raster.granulation > 0.0)
         {
             // Once per pixel for both.
-            let height = surface.height(px as usize, py as usize);
+            let height = match heights {
+                Some(heights) => heights.at(px as usize, py as usize),
+                None => surface.height(px as usize, py as usize),
+            };
             let paper = &surface.paper;
             if self.paper_response > 0.0 {
                 a *= paper.hold_at(
@@ -246,7 +255,12 @@ impl Document {
         // ignore the paper.
         let paper = paper
             .filter(|_| target.is_raster() && !erase && !brush.blend.moves_paint())
-            .map(|paper| paper.surface());
+            .map(|paper| {
+                (
+                    paper.surface(),
+                    crate::paper::Heights::of(paper, [self.width, self.height]),
+                )
+            });
         // A graph that sets color gives this dab its own color, mixed into
         // the stroke pixel by pixel.
         let tracking = raster.color_shift.is_some() && !erase;
@@ -300,6 +314,22 @@ impl Document {
                 None => coverage_at(px, py),
             }
         };
+        // Thick paint already standing, before this dab builds on it: thick
+        // paint resists thinner paint mixing into it.
+        let standing = (kind == Some(crate::material::Kind::Paint) && wet && !prefix_pass)
+            .then(|| layer.material.as_ref()?.relief.as_ref())
+            .flatten()
+            .and_then(|relief| {
+                // Read a row of tiles at a time; none at all where the
+                // canvas is still flat.
+                let _timed = crate::stage_timer::scope(crate::stage_timer::Stage::Relief);
+                if relief.region_is_clear(area) {
+                    return None;
+                }
+                let mut out = vec![0; span * rows];
+                relief.read_region(area, &mut out);
+                Some(out)
+            });
         // Thick paint: the dab builds, wears or carries the relief where it
         // paints (once per dab; a prefix pass repeats dabs already painted).
         if kind == Some(crate::material::Kind::Paint)
@@ -349,6 +379,7 @@ impl Document {
                 &coverage_at,
                 drawn.as_ref(),
                 buffer,
+                standing.as_deref(),
             );
         } else {
             paint_rows(layer, &pass, &coverage_at, drawn.as_ref(), buffer);
@@ -405,6 +436,26 @@ fn prefix_coverage_rows(
     }
 }
 
+/// A wet stroke's pixel that does not glaze (its stroke state's second
+/// value; a glazing pixel keeps there how strongly it is glazed, 0 to 1).
+pub const NOT_GLAZED: f32 = 2.0;
+
+/// A wash glazing dry paint: the stroke's strength builds there as plain
+/// paint's does, and the glaze is worked out afresh from the paint as it was
+/// before the stroke, so overlapping dabs neither darken it again and again
+/// nor run into it as wet paint.
+fn glaze_dry_paint(
+    state: &mut crate::stroke_buffer::PixelState,
+    pixel: &mut [u8],
+    amount: f32,
+    color: [u8; 3],
+    alpha_locked: bool,
+) {
+    state.1 += amount.clamp(0.0, 1.0) * (1.0 - state.1);
+    pixel.copy_from_slice(&state.0);
+    paint_glaze(pixel, state.1, color, alpha_locked);
+}
+
 /// Smudge, blur and wet dabs: each pixel is mixed with what the dab read
 /// from the layer, and a wet dab leaves water in `field`.
 fn blend_rows(
@@ -414,6 +465,7 @@ fn blend_rows(
     coverage_at: &(impl Fn(i32, i32) -> Option<(f32, f32)> + Sync),
     drawn: Option<&Drawn>,
     mut buffer: Option<&mut StrokeBuffer>,
+    standing: Option<&[u8]>,
 ) {
     let Pass {
         raster,
@@ -452,6 +504,26 @@ fn blend_rows(
     // Dry media stays dry.
     let watering = wet && target.is_raster() && kind != Some(crate::material::Kind::Dry);
     let span = (right - left + 1) as usize;
+    // On a watercolor layer, a wash carrying pigment over dry paint glazes
+    // it: the colors multiply as filters do instead of covering. Clear water
+    // rewets and lifts instead.
+    let glazing = kind == Some(crate::material::Kind::Watercolor) && raster.pigment > 0.0;
+    // How readily the paint at a pixel takes new paint: thick paint
+    // standing there holds its color against thinner paint.
+    let (origin_x, origin_y) = (left as usize, top as usize);
+    // One entry per height, worked out once per dab rather than per pixel.
+    let resists: Option<[f32; 256]> = standing.map(|_| {
+        let new = 0.5 + raster.thickness.clamp(0.0, 1.0);
+        std::array::from_fn(|v| new / (new + v as f32 / 255.0))
+    });
+    let held = |px: usize, py: usize| -> f32 {
+        match (standing, &resists) {
+            (Some(standing), Some(resists)) => standing
+                .get((py - origin_y) * span + (px - origin_x))
+                .map_or(1.0, |v| resists[usize::from(*v)]),
+            _ => 1.0,
+        }
+    };
     // Water already here, and water this dab leaves, per row.
     let (mut was_wet, mut water) = if wet {
         (vec![0.0f32; span], vec![0.0f32; span])
@@ -483,8 +555,17 @@ fn blend_rows(
             drawn,
             watering,
             |px, py, a, ceiling, entry, pixel| {
+                let damp = damp
+                    .get((py - top) * span + (px - left))
+                    .copied()
+                    .unwrap_or(0.0);
                 if entry.1 < 0.0 {
-                    *entry = ((&*pixel).try_into().unwrap(), 0.0);
+                    // Dry paint the stroke reaches first glazes.
+                    let glazes = glazing && wet && pixel[3] > 0 && damp <= 0.0;
+                    *entry = (
+                        (&*pixel).try_into().unwrap(),
+                        if glazes { 0.0 } else { NOT_GLAZED },
+                    );
                 }
                 if liquify {
                     let source =
@@ -498,15 +579,17 @@ fn blend_rows(
                     return 0.0;
                 }
                 let strength = a / ceiling.max(f32::MIN_POSITIVE);
-                let damp = damp
-                    .get((py - top) * span + (px - left))
-                    .copied()
-                    .unwrap_or(0.0);
+                if entry.1 <= 1.0 {
+                    glaze_dry_paint(entry, pixel, a * load, color, alpha_locked);
+                    return strength.min(1.0) * raster.wetness;
+                }
+                // Only wet paint mixes, so only there does it matter.
+                let held = if damp > 0.0 { held(px, py) } else { 1.0 };
                 if damp > 0.0 {
                     crate::blend_brush::mix(
                         pixel,
                         source,
-                        (damp * strength).min(1.0) * 0.7,
+                        (damp * strength).min(1.0) * 0.7 * held,
                         alpha_locked,
                         pigment,
                     );
@@ -516,7 +599,7 @@ fn blend_rows(
                     pixel[3] = (f32::from(pixel[3]) * (1.0 - lift)).round() as u8;
                 }
                 if pigment && damp > 0.0 && pixel[3] > 0 {
-                    paint_pigment(pixel, a * load, color, alpha_locked);
+                    paint_pigment(pixel, a * load * held, color, alpha_locked);
                 } else {
                     paint_pixel(pixel, a * load, color, false, alpha_locked);
                 }
@@ -553,31 +636,41 @@ fn blend_rows(
                 (scratch.source(brush.blend, raster.smear, px, py), a)
             };
             writer.edit(px, py, |pixel| {
-                if let Some(buffer) = buffer.as_deref_mut() {
-                    buffer.remember_at(active, px, py, pixel);
-                }
+                let damp = was_wet.get(column).copied().unwrap_or(0.0);
+                let state = buffer.as_deref_mut().map(|buffer| {
+                    let glazes = glazing && wet && pixel[3] > 0 && damp <= 0.0;
+                    buffer.wet_state_at(active, px, py, pixel, glazes)
+                });
                 if wet {
+                    let strength = a / ceiling.max(f32::MIN_POSITIVE);
+                    let load = raster.pigment;
+                    if let Some(state) = state.filter(|state| state.1 <= 1.0) {
+                        glaze_dry_paint(state, pixel, a * load, color, alpha_locked);
+                        if watering {
+                            water[column] = strength.min(1.0) * raster.wetness;
+                        }
+                        return;
+                    }
                     // Wet-on-wet: paint still wet here runs together
                     // before the new paint lands. Dry paint stays put.
-                    let strength = a / ceiling.max(f32::MIN_POSITIVE);
-                    let damp = was_wet.get(column).copied().unwrap_or(0.0);
+                    // Only wet paint mixes, so only there does it matter.
+                    let held = if damp > 0.0 { held(px, py) } else { 1.0 };
                     if damp > 0.0 {
                         crate::blend_brush::mix(
                             pixel,
                             source,
-                            (damp * strength).min(1.0) * 0.7,
+                            (damp * strength).min(1.0) * 0.7 * held,
                             alpha_locked,
                             pigment,
                         );
                     }
                     // Clear water lifts a little of what is there.
-                    let load = raster.pigment;
                     if load < 1.0 && !alpha_locked {
                         let lift = water_lift(strength, load);
                         pixel[3] = (f32::from(pixel[3]) * (1.0 - lift)).round() as u8;
                     }
                     if pigment && damp > 0.0 && pixel[3] > 0 {
-                        paint_pigment(pixel, a * load, color, alpha_locked);
+                        paint_pigment(pixel, a * load * held, color, alpha_locked);
                     } else {
                         paint_pixel(pixel, a * load, color, false, alpha_locked);
                     }

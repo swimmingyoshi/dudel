@@ -123,6 +123,78 @@ impl Paper {
     }
 }
 
+/// A paper's heights over a canvas, each worked out the first time a dab
+/// asks and kept: a wet stroke's dabs overlap so much that every pixel was
+/// asked dozens of times. The values are exactly `Surface::height`'s.
+pub struct Heights {
+    surface: Surface,
+    size: [usize; 2],
+    columns: usize,
+    blocks: Vec<std::sync::OnceLock<Box<[f32]>>>,
+}
+
+impl Heights {
+    const BLOCK: usize = 64;
+    /// Larger canvases work heights out each time instead (64 MiB at most).
+    const MOST_PIXELS: usize = 16 * 1024 * 1024;
+
+    /// The heights of `paper` over a canvas this size, shared with any
+    /// earlier caller asking for the same; None for very large canvases.
+    pub fn of(paper: Paper, size: [usize; 2]) -> Option<std::sync::Arc<Heights>> {
+        use std::sync::{Arc, Mutex};
+        static RECENT: Mutex<Vec<Arc<Heights>>> = Mutex::new(Vec::new());
+        if size[0] * size[1] > Self::MOST_PIXELS {
+            return None;
+        }
+        let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(index) = recent
+            .iter()
+            .position(|h| h.surface.paper == paper && h.size == size)
+        {
+            let found = recent.remove(index);
+            recent.push(found.clone());
+            return Some(found);
+        }
+        let columns = size[0].div_ceil(Self::BLOCK);
+        let heights = Arc::new(Heights {
+            surface: paper.surface(),
+            size,
+            columns,
+            blocks: (0..columns * size[1].div_ceil(Self::BLOCK))
+                .map(|_| std::sync::OnceLock::new())
+                .collect(),
+        });
+        // A few papers: the canvas's and the dry media layers' own.
+        if recent.len() >= 3 {
+            recent.remove(0);
+        }
+        recent.push(heights.clone());
+        Some(heights)
+    }
+
+    /// How high the paper stands at a pixel on the canvas.
+    #[inline]
+    pub fn at(&self, x: usize, y: usize) -> f32 {
+        if x >= self.size[0] || y >= self.size[1] {
+            return self.surface.height(x, y);
+        }
+        let (bx, by) = (x / Self::BLOCK, y / Self::BLOCK);
+        let block = &self.blocks[by * self.columns + bx];
+        let block = block.get_or_init(|| {
+            let (left, top) = (bx * Self::BLOCK, by * Self::BLOCK);
+            let mut values = vec![0.0; Self::BLOCK * Self::BLOCK].into_boxed_slice();
+            for (i, value) in values.iter_mut().enumerate() {
+                let (px, py) = (left + i % Self::BLOCK, top + i / Self::BLOCK);
+                if px < self.size[0] && py < self.size[1] {
+                    *value = self.surface.height(px, py);
+                }
+            }
+            values
+        });
+        block[(y % Self::BLOCK) * Self::BLOCK + x % Self::BLOCK]
+    }
+}
+
 /// A paper with its direction worked out (`Paper::surface`).
 #[derive(Clone, Copy, Debug)]
 pub struct Surface {
@@ -295,6 +367,27 @@ mod tests {
             ..p
         });
         assert!(coverage(thirsty, &soft).0 > rough_painted);
+    }
+
+    #[test]
+    fn kept_heights_are_the_papers_own() {
+        for (_, paper) in Paper::presets() {
+            let surface = paper.surface();
+            let heights = Heights::of(paper, [150, 97]).unwrap();
+            for (x, y) in [(0, 0), (63, 64), (64, 63), (149, 96), (149, 0), (77, 31)] {
+                assert_eq!(heights.at(x, y).to_bits(), surface.height(x, y).to_bits());
+            }
+            // Outside the canvas: worked out, not a zero from the edge block.
+            assert_eq!(
+                heights.at(160, 10).to_bits(),
+                surface.height(160, 10).to_bits()
+            );
+            assert!(std::sync::Arc::ptr_eq(
+                &heights,
+                &Heights::of(paper, [150, 97]).unwrap()
+            ));
+        }
+        assert!(Heights::of(Paper::presets()[0].1, [5000, 5000]).is_none());
     }
 
     #[test]

@@ -228,8 +228,17 @@ pub(crate) struct ModelView {
     layout: Option<Layout>,
     layout_job: Option<Handle<Layout>>,
     place: Option<Handle<Result<Placed, String>>>,
-    /// The placing under way is a shading guide, not the model.
-    placing_guide: bool,
+    /// What the placing under way is.
+    placing: Placing,
+    /// How far Bleed edges carries colors past the islands, in pixels;
+    /// `BLEED` until chosen.
+    bleed: Option<u32>,
+    /// Finds the model's point under a canvas point, for the marker.
+    uv_index: Option<Arc<dudel_core::uv_islands::UvIndex>>,
+    uv_index_job: Option<Handle<dudel_core::uv_islands::UvIndex>>,
+    /// The canvas point under the pointer and the frame it was seen, to
+    /// mark that point on the model.
+    pub(crate) marker: std::cell::Cell<Option<([f32; 2], u64)>>,
     /// Offer Place shading guide (Settings › Optional features).
     shading_guides: bool,
     ruler: Option<Ruler>,
@@ -263,6 +272,18 @@ pub(crate) struct ModelView {
     /// Screenshots: the pen hovers here, as a share of the picture.
     pub(crate) capture_hover: Option<[f32; 2]>,
 }
+
+/// What a placing makes into a layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Placing {
+    #[default]
+    Model,
+    Guide,
+    Bleed,
+}
+
+/// Bleed edges' width until one is chosen, in canvas pixels.
+const BLEED: u32 = 8;
 
 /// The model as it goes onto a layer, cut to its bounds.
 struct Placed {
@@ -470,9 +491,15 @@ impl ModelView {
             visit(texture);
         }
     }
-    /// The canvas changed: a texture of it is out of date.
-    pub(crate) fn note_damage(&mut self, full: bool, damage: &crate::render_region::Damage) {
-        if full || !damage.is_empty() {
+    /// The canvas changed: a texture of it is out of date. Gives whether
+    /// the model wears the canvas and so needs drawing again.
+    pub(crate) fn note_damage(
+        &mut self,
+        full: bool,
+        damage: &crate::render_region::Damage,
+    ) -> bool {
+        let changed = full || !damage.is_empty();
+        if changed {
             self.stamp = self.stamp.wrapping_add(1);
             self.changed = Some(Instant::now());
         }
@@ -489,6 +516,7 @@ impl ModelView {
                 None => bounds,
             });
         }
+        changed && self.paint && self.model.is_some()
     }
     fn show(&mut self, name: String, mesh: Mesh) {
         *self = Self {
@@ -557,6 +585,204 @@ impl ModelView {
             per_point,
             canvas,
         ))
+    }
+    /// The surface under `pos` for a single click: from the hit buffer
+    /// when there is one, else by trying every triangle, however many.
+    pub(crate) fn surface_once(
+        &self,
+        pos: egui::Pos2,
+        canvas: [usize; 2],
+    ) -> Option<(crate::model_paint::Surface, [f32; 2])> {
+        let mesh = &self.model.as_ref()?.mesh;
+        let rect = self.picture_rect?;
+        if !rect.contains(pos) {
+            return None;
+        }
+        let local = pos - rect.min;
+        let (hit, per_point) = match &self.hits {
+            Some(hits) if hits.camera == self.camera => {
+                let per_point = [
+                    hits.size[0] as f32 / rect.width().max(1.0),
+                    hits.size[1] as f32 / rect.height().max(1.0),
+                ];
+                let at = [local.x * per_point[0], local.y * per_point[1]];
+                let hit = mesh_render::hit_at(mesh, &self.camera, hits.size, &hits.ids, at)?;
+                (hit, per_point)
+            }
+            _ => {
+                let size = [rect.width(), rect.height()].map(|v| v.max(1.0) as usize);
+                let hit = mesh_render::hit(mesh, &self.camera, size, [local.x, local.y])?;
+                (hit, [1.0, 1.0])
+            }
+        };
+        let surface = crate::model_paint::Surface::new(&self.placement, &hit, per_point, canvas);
+        Some((surface, hit.uv))
+    }
+    /// The color the model shows at `surface` (texture point `uv`), without
+    /// light: the canvas where it is the texture, else the model's own
+    /// texture or color. None in Clay, which shows no colors.
+    pub(crate) fn seen_color(
+        &self,
+        surface: &crate::model_paint::Surface,
+        uv: [f32; 2],
+        doc: &Document,
+    ) -> Option<[u8; 3]> {
+        let mesh = &self.model.as_ref()?.mesh;
+        let texel = |texture: &Texture, at: [f32; 2]| {
+            let [w, h] = texture.size();
+            let [x, y] = [0, 1].map(|i| {
+                let side = [w, h][i];
+                ((at[i].rem_euclid(1.0) * side as f32) as usize).min(side - 1)
+            });
+            let [r, g, b, _] = texture.texel(x, y);
+            [r, g, b]
+        };
+        match self.wear() {
+            Wear::Clay => None,
+            Wear::Canvas => {
+                // A part wearing a folder of its own shows that folder.
+                let own = self.texture.as_ref().and_then(|(_, painted)| {
+                    painted
+                        .parts
+                        .iter()
+                        .find(|(m, _)| *m == surface.material)
+                        .map(|(_, t)| t.clone())
+                });
+                match own {
+                    Some(texture) => Some(texel(&texture, self.placement.apply(uv))),
+                    None => doc.pick_color(surface.at[0] as usize, surface.at[1] as usize),
+                }
+            }
+            Wear::Own => {
+                let material = mesh.materials.get(surface.material as usize)?;
+                Some(match &material.texture {
+                    Some(texture) => {
+                        let seen = texel(texture, uv);
+                        let tint = material.color;
+                        [0, 1, 2].map(|i| (u16::from(seen[i]) * u16::from(tint[i]) / 255) as u8)
+                    }
+                    None => material.color,
+                })
+            }
+        }
+    }
+    /// Which canvas pixels the island of `triangle` covers, as the texture
+    /// is placed; grown by a pixel so its edge reaches under the seam.
+    pub(crate) fn island_cover(&self, triangle: u32, canvas: [usize; 2]) -> Option<Vec<u8>> {
+        let mesh = &self.model.as_ref()?.mesh;
+        let size = canvas.map(|v| v as f32);
+        let triangles: Vec<[[f32; 2]; 3]> = dudel_core::uv_islands::island(mesh, triangle)
+            .into_iter()
+            .map(|t| {
+                mesh.triangles[t as usize].map(|v| {
+                    let at = self.placement.apply(mesh.vertices[v as usize].uv);
+                    [at[0] * size[0], at[1] * size[1]]
+                })
+            })
+            .collect();
+        Some(dudel_core::uv_islands::cover(canvas, &triangles, 1))
+    }
+    /// Where the canvas point under the pointer is on the model: each point
+    /// of the picture showing it, and whether it is in view there rather
+    /// than behind another part of the model.
+    fn marker_points(&mut self, frame: u64, canvas: [usize; 2]) -> Vec<(egui::Pos2, bool)> {
+        let Some((at, seen)) = self.marker.get() else {
+            return Vec::new();
+        };
+        let (Some(model), Some(rect)) = (&self.model, self.picture_rect) else {
+            return Vec::new();
+        };
+        if seen + 1 < frame || !self.paint || !model.mesh.has_uv {
+            return Vec::new();
+        }
+        let mesh = model.mesh.clone();
+        if let Some(job) = self.uv_index_job.take_if(|j| j.is_finished())
+            && let Ok(index) = job.join()
+        {
+            self.uv_index = Some(Arc::new(index));
+        }
+        let Some(index) = self.uv_index.clone() else {
+            if self.uv_index_job.is_none() {
+                let for_job = mesh.clone();
+                self.uv_index_job = Some(background::spawn(move || {
+                    dudel_core::uv_islands::UvIndex::new(&for_job)
+                }));
+            }
+            return Vec::new();
+        };
+        let size = canvas.map(|v| v as f32);
+        let share = [at[0] / size[0], at[1] / size[1]];
+        let picture = [rect.width(), rect.height()].map(|v| v.max(1.0) as usize);
+        let mut out: Vec<(egui::Pos2, bool)> = Vec::new();
+        // The texture repeats: the point may come from a square beside.
+        for dy in [0.0, -1.0, 1.0] {
+            for dx in [0.0, -1.0, 1.0] {
+                let uv = self.placement.invert([share[0] + dx, share[1] + dy]);
+                for (triangle, point) in index.find(&mesh, uv) {
+                    let Some(p) = self.camera.project(point, picture) else {
+                        continue;
+                    };
+                    if !(0.0..picture[0] as f32).contains(&p[0])
+                        || !(0.0..picture[1] as f32).contains(&p[1])
+                    {
+                        continue;
+                    }
+                    let visible = self.hits.as_ref().is_none_or(|hits| {
+                        if hits.camera != self.camera {
+                            return true;
+                        }
+                        let q = [0, 1].map(|i| p[i] / picture[i] as f32 * hits.size[i] as f32);
+                        let [x, y] = [0, 1].map(|i| (q[i] as usize).min(hits.size[i] - 1));
+                        let shown = hits.ids[y * hits.size[0] + x];
+                        // The same triangle, or one showing the same texture
+                        // point (a neighbor in the layout).
+                        shown == triangle
+                            || (shown != mesh_render::NO_HIT
+                                && mesh_render::hit_on(&mesh, &self.camera, hits.size, shown, q)
+                                    .is_some_and(|hit| {
+                                        (hit.uv[0] - uv[0]).hypot(hit.uv[1] - uv[1]) < 0.01
+                                    }))
+                    });
+                    let pos = rect.min + egui::vec2(p[0], p[1]);
+                    if !out.iter().any(|(o, _)| o.distance(pos) < 3.0) {
+                        out.push((pos, visible));
+                    }
+                    if out.len() >= 8 {
+                        return out;
+                    }
+                }
+            }
+        }
+        out
+    }
+    /// Draws the marker where the canvas point under the pointer is on the
+    /// model: a ring with a dot, hollow and faint where the point is turned
+    /// away or behind another part.
+    pub(crate) fn paint_marker(&mut self, ctx: &egui::Context, canvas: [usize; 2]) {
+        let frame = ctx.cumulative_frame_nr();
+        let points = self.marker_points(frame, canvas);
+        let (Some(rect), Some(layer)) = (self.picture_rect, self.picture_layer) else {
+            return;
+        };
+        if points.is_empty() {
+            return;
+        }
+        let painter = ctx.layer_painter(layer).with_clip_rect(rect);
+        let accent = egui::Color32::from_rgb(255, 170, 40);
+        for (pos, visible) in points {
+            let dark = egui::Stroke::new(3.0_f32, egui::Color32::from_black_alpha(130));
+            if visible {
+                painter.circle_stroke(pos, 6.0, dark);
+                painter.circle_stroke(pos, 6.0, egui::Stroke::new(1.5_f32, accent));
+                painter.circle_filled(pos, 1.5, accent);
+            } else {
+                painter.circle_stroke(
+                    pos,
+                    5.0,
+                    egui::Stroke::new(1.0_f32, accent.gamma_multiply(0.45)),
+                );
+            }
+        }
     }
     /// Where the tip at `pos` also lands across a seam: the surface under
     /// it whose texture continues elsewhere on the canvas. Each triangle the
@@ -741,7 +967,9 @@ impl ModelView {
             placement: self.placement,
             size,
             samples: if moving || (busy && self.paint) { 1 } else { 2 },
-            hits: self.painting(),
+            // Painting reads the surface under the pen; the canvas's
+            // marker on the model, whether its point is in view.
+            hits: self.painting() || self.paint,
         }
     }
 }
@@ -764,6 +992,10 @@ struct Asked {
     part: Option<Option<u16>>,
     /// The canvas and the model side by side, or back as they were.
     side_by_side: bool,
+    /// Take the color seen at this point of the picture.
+    pick: Option<egui::Pos2>,
+    /// Carry the texture's colors past the islands' edges on a new layer.
+    bleed: bool,
 }
 
 /// A model with parts that can each have a folder.
@@ -936,7 +1168,7 @@ fn controls_ui(
     view.shown_mode = Some(view.mode);
     let when = |open: bool| changed.then_some(open);
     section(ui, "Texture", painting, when(painting), |ui| {
-        texture_ui(view, ui, mesh, canvas);
+        texture_ui(view, ui, mesh, canvas, asked);
     });
     if has_parts(mesh) {
         let title = format!("Parts ({})", mesh.materials.len());
@@ -948,7 +1180,13 @@ fn controls_ui(
     });
 }
 
-fn texture_ui(view: &mut ModelView, ui: &mut egui::Ui, mesh: &Mesh, canvas: [usize; 2]) {
+fn texture_ui(
+    view: &mut ModelView,
+    ui: &mut egui::Ui,
+    mesh: &Mesh,
+    canvas: [usize; 2],
+    asked: &mut Asked,
+) {
     if !mesh.has_uv {
         ui.weak("This model has no texture coordinates, so the canvas cannot go on it.");
         return;
@@ -1003,6 +1241,33 @@ fn texture_ui(view: &mut ModelView, ui: &mut egui::Ui, mesh: &Mesh, canvas: [usi
         .show(ui, |ui| {
             crate::model_paint::placement_ui(ui, &mut view.placement, &mut view.arranging, canvas);
         });
+    ui.horizontal_wrapped(|ui| {
+        asked.bleed = ui
+            .add_enabled(view.place.is_none(), egui::Button::new("Bleed edges"))
+            .on_hover_text(
+                "Carries each island's edge colors outward onto a new layer, so a game                  engine's smaller texture copies do not pull in what lies around the islands",
+            )
+            .clicked();
+        let mut width = view.bleed.unwrap_or(BLEED);
+        if ui
+            .add(
+                egui::DragValue::new(&mut width)
+                    .range(1..=64)
+                    .suffix(" px"),
+            )
+            .on_hover_text("How far past the islands the colors go")
+            .changed()
+        {
+            view.bleed = Some(width);
+        }
+    });
+    ui.label(
+        egui::RichText::new(
+            "Alt + click on the model picks a color; the Fill tool fills the island clicked.",
+        )
+        .small()
+        .weak(),
+    );
 }
 
 fn layout_colors_ui(view: &mut ModelView, ui: &mut egui::Ui) {
@@ -1403,9 +1668,17 @@ fn picture_ui(
             None => {}
         }
     }
+    // Alt + click takes the color seen there, as on the canvas.
+    if alt
+        && response.clicked()
+        && let Some(at) = response.interact_pointer_pos()
+    {
+        asked.pick = Some(at);
+    }
     // A click picks the part under it to paint.
     if has_parts(mesh)
         && !painting
+        && !alt
         && response.clicked()
         && let Some(at) = response.interact_pointer_pos()
     {
@@ -1513,10 +1786,10 @@ impl Dudel {
         {
             let name = view.model.as_ref().map(|m| m.name.clone());
             let name = name.unwrap_or_else(|| "3D model".into());
-            let name = if std::mem::take(&mut view.placing_guide) {
-                format!("Shading guide · {name}")
-            } else {
-                name
+            let name = match std::mem::take(&mut view.placing) {
+                Placing::Guide => format!("Shading guide · {name}"),
+                Placing::Bleed => format!("Bleed edges · {name}"),
+                Placing::Model => name,
             };
             let placed = joined(job.join()).and_then(|placed| {
                 if placed.canvas != [self.doc.width, self.doc.height] {
@@ -1684,6 +1957,7 @@ impl Dudel {
 
     /// The texture layout over the canvas.
     pub(crate) fn paint_model_layout(&self, painter: &egui::Painter, view: crate::view::View) {
+        self.note_model_marker(painter, view);
         self.paint_model_arrange(painter, view);
         self.paint_model_ghost(painter, view, painter.ctx().cumulative_frame_nr());
         let model = &self.model_view;
@@ -1727,6 +2001,88 @@ impl Dudel {
         }
     }
 
+    /// Notes the canvas point under the pointer, for the marker on the model
+    /// that shows where it is there.
+    fn note_model_marker(&self, painter: &egui::Painter, view: crate::view::View) {
+        let model = &self.model_view;
+        if !model.paint || model.ghost.is_some() || !self.model_shown() {
+            return;
+        }
+        let ctx = painter.ctx();
+        let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
+            return;
+        };
+        if !painter.clip_rect().contains(pos) || ctx.layer_id_at(pos) != Some(painter.layer_id()) {
+            return;
+        }
+        let at = view.to_doc(pos);
+        if at.x >= 0.0
+            && at.y >= 0.0
+            && at.x < self.doc.width as f32
+            && at.y < self.doc.height as f32
+        {
+            model
+                .marker
+                .set(Some(([at.x, at.y], ctx.cumulative_frame_nr())));
+        }
+    }
+
+    /// Takes the color the model shows at `pos` on its picture.
+    fn pick_on_model(&mut self, pos: egui::Pos2) {
+        let canvas = [self.doc.width, self.doc.height];
+        let Some((surface, uv)) = self.model_view.surface_once(pos, canvas) else {
+            self.status = "No model there to pick a color from".into();
+            return;
+        };
+        match self.model_view.seen_color(&surface, uv, &self.doc) {
+            Some(color) => {
+                self.color = color;
+                self.status = "Color sampled from the model".into();
+            }
+            None => self.status = "Clay shows no colors; choose Own or Canvas to pick".into(),
+        }
+    }
+
+    /// Carries the texture's colors past its islands' edges, on a new layer:
+    /// game engines' smaller copies of a texture then find the island's
+    /// colors around it, not the background.
+    fn bleed_edges(&mut self) {
+        let canvas = [self.doc.width, self.doc.height];
+        let view = &mut self.model_view;
+        let Some(model) = &view.model else {
+            return;
+        };
+        if !model.mesh.has_uv {
+            return;
+        }
+        let mesh = model.mesh.clone();
+        let placement = view.placement;
+        let width = view.bleed.unwrap_or(BLEED) as usize;
+        let doc = self.doc.clone();
+        view.placing = Placing::Bleed;
+        view.place = Some(background::spawn(move || {
+            let size = canvas.map(|v| v as f32);
+            let triangles: Vec<[[f32; 2]; 3]> = mesh
+                .triangles
+                .iter()
+                .map(|t| {
+                    t.map(|v| {
+                        let at = placement.apply(mesh.vertices[v as usize].uv);
+                        [at[0] * size[0], at[1] * size[1]]
+                    })
+                })
+                .collect();
+            let inside = dudel_core::uv_islands::cover(canvas, &triangles, 0);
+            let (rgba, _) = doc.composite_reduced(1, false, || Ok(()))?;
+            let (carried, any) = dudel_core::uv_islands::bleed(&rgba, &inside, canvas, width);
+            if !any {
+                return Err("The layout leaves no room around its islands".into());
+            }
+            cut(&carried, canvas).ok_or_else(|| "Nothing to carry past the edges".into())
+        }));
+        self.status = "Carrying colors past the islands' edges…".into();
+    }
+
     /// Places the shadows the model's light casts, as a guide to paint from:
     /// the model drawn in plain clay with two tones, the lit tone see-through
     /// and the shadow a translucent dark.
@@ -1748,7 +2104,7 @@ impl Dudel {
         key.paint = None;
         key.focus = None;
         key.hits = false;
-        view.placing_guide = true;
+        view.placing = Placing::Guide;
         view.place = Some(background::spawn(move || {
             let mut drawn = draw(&mesh, key, None, None)?;
             shadows_only(&mut drawn.rgba);
@@ -2035,6 +2391,8 @@ impl Dudel {
         if let Some((size, moving)) = picture {
             self.model_pen(ctx);
             self.paint_model_tip(ctx);
+            let canvas = [self.doc.width, self.doc.height];
+            self.model_view.paint_marker(ctx, canvas);
             self.pump_model(ctx, size, moving);
             self.pump_layout(ctx);
         } else {
@@ -2055,6 +2413,12 @@ impl Dudel {
         }
         if let Some(part) = asked.part {
             self.paint_part(part);
+        }
+        if let Some(at) = asked.pick {
+            self.pick_on_model(at);
+        }
+        if asked.bleed {
+            self.bleed_edges();
         }
         if let Some(on) = asked.ruler {
             self.set_model_ruler(on);
@@ -2654,6 +3018,165 @@ mod tests {
         );
     }
 
+    /// A press and release at `pos` on the picture, with `modifiers` held.
+    fn click(
+        app: &mut Dudel,
+        ctx: &egui::Context,
+        time: &mut f64,
+        pos: egui::Pos2,
+        modifiers: egui::Modifiers,
+    ) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(pos), button(true)],
+            vec![button(false)],
+            vec![],
+        ] {
+            *time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 900.0),
+                )),
+                time: Some(*time),
+                events: events.clone(),
+                modifiers,
+                ..Default::default()
+            };
+            app.frame_packets = app.input.packets(&events);
+            let _ = ctx.run(input, |ctx| {
+                crate::workspace::theme(ctx);
+                app.model_view_ui(ctx);
+            });
+        }
+        crate::workflow_tests::finish_jobs(app);
+    }
+
+    #[test]
+    fn alt_click_on_the_model_picks_the_color_seen_there() {
+        let (mut app, ctx, mut time) = painting_ball(64);
+        app.color = [0, 0, 0];
+        let center = app.model_view.picture_rect.unwrap().center();
+        click(&mut app, &ctx, &mut time, center, egui::Modifiers::ALT);
+        // The canvas is the texture: its white paper.
+        assert_eq!(app.color, [255, 255, 255], "{}", app.status);
+        assert!(!app.history.can_undo(), "picking paints nothing");
+        // In Clay there is no color to take.
+        app.model_view.set_wear(Wear::Clay);
+        app.color = [0, 0, 0];
+        click(&mut app, &ctx, &mut time, center, egui::Modifiers::ALT);
+        assert_eq!(app.color, [0, 0, 0]);
+    }
+
+    #[test]
+    fn the_fill_tool_fills_the_island_clicked_and_nothing_else() {
+        let mut app = with_parts();
+        app.doc = Document::new(128, 128);
+        app.model_view.open = true;
+        app.model_view.paint = true;
+        app.model_view.set_mode(Mode::Paint);
+        app.tool = crate::tools::Tool::Fill;
+        app.color = [200, 40, 10];
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        for _ in 0..6 {
+            time += 0.05;
+            frame_with(&mut app, &ctx, vec![], time);
+        }
+        let center = app.model_view.picture_rect.unwrap().center();
+        let (surface, _) = app
+            .model_view
+            .surface_once(center, [128, 128])
+            .expect("the ball is under the middle");
+        let island = app
+            .model_view
+            .island_cover(surface.triangle, [128, 128])
+            .unwrap();
+        click(&mut app, &ctx, &mut time, center, Default::default());
+        let layer = &app.doc.layers[app.doc.active];
+        let (mut inside, mut outside) = (0, 0);
+        for (index, covered) in island.iter().enumerate() {
+            let pixel = layer.pixels.rgba(index);
+            if *covered != 0 {
+                assert_eq!(pixel, [200, 40, 10, 255], "filled at {index}");
+                inside += 1;
+            } else {
+                assert_eq!(pixel[3], 0, "left alone at {index}");
+                outside += 1;
+            }
+        }
+        assert!(inside > 0 && outside > 0, "{inside} filled, {outside} not");
+        assert!(!app.stroking && !app.model_view.model_stroke, "no stroke");
+        // One undo step.
+        app.undo();
+        crate::workflow_tests::finish_jobs(&mut app);
+        assert!(!app.history.can_undo());
+    }
+
+    #[test]
+    fn the_canvas_point_under_the_pointer_is_marked_on_the_model() {
+        let (mut app, _ctx, _) = painting_ball(256);
+        let center = app.model_view.picture_rect.unwrap().center();
+        let (surface, _) = app.model_view.surface_once(center, [256, 256]).unwrap();
+        let mut points = Vec::new();
+        for frame in 0..200 {
+            app.model_view.marker.set(Some((surface.at, frame)));
+            points = app.model_view.marker_points(frame, [256, 256]);
+            if !points.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            points
+                .iter()
+                .any(|(pos, visible)| *visible && pos.distance(center) < 3.0),
+            "marked where the point is: {points:?} near {center:?}"
+        );
+        // The ball's far side shows nothing over its middle.
+        assert!(
+            points
+                .iter()
+                .all(|(pos, visible)| !*visible || pos.distance(center) < 3.0)
+        );
+        // An old pointer position marks nothing.
+        assert!(app.model_view.marker_points(500, [256, 256]).is_empty());
+    }
+
+    #[test]
+    fn bleed_edges_carries_colors_past_the_islands_on_a_new_layer() {
+        let (mut app, ctx, mut time) = painting_ball(64);
+        // The layout in the top-left quarter; the rest is around it.
+        app.model_view.placement.scale = [0.5, 0.5];
+        let before = app.doc.layers.len();
+        app.bleed_edges();
+        time += 0.05;
+        frame_with(&mut app, &ctx, vec![], time);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while app.doc.layers.len() == before || app.render_queue.busy() {
+            assert!(Instant::now() < deadline, "{}", app.status);
+            let _ = ctx.run(Default::default(), |ctx| {
+                app.pump_render_queue(ctx);
+                app.poll_paste(ctx);
+            });
+            std::thread::yield_now();
+        }
+        assert_eq!(app.doc.layers.len(), before + 1, "{}", app.status);
+        let layer = &app.doc.layers[app.doc.active];
+        assert!(layer.name.starts_with("Bleed edges"), "{}", layer.name);
+        // Carried just past the square's right edge, not far beyond it nor
+        // inside it.
+        let at = |x: usize, y: usize| layer.pixels.rgba(y * 64 + x);
+        assert_eq!(at(34, 10)[3], 255, "beside the island");
+        assert_eq!(at(50, 10)[3], 0, "beyond the bleed");
+        assert_eq!(at(10, 10)[3], 0, "inside the island");
+    }
+
     fn with_ball() -> Dudel {
         let mut app = Dudel::default();
         app.model_view.wait = true;
@@ -2836,6 +3359,105 @@ mod tests {
         app.model_view.show("ball.glb".into(), mesh);
         app.doc = Document::new(32, 32);
         app
+    }
+
+    #[test]
+    fn a_change_the_canvas_takes_after_the_model_was_drawn_asks_for_another_frame() {
+        let mut app = with_ball();
+        app.doc = Document::new(64, 64);
+        app.model_view.open = true;
+        app.model_view.paint = true;
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        // The app's order: the model's window, then the canvas.
+        let mut run = |app: &mut Dudel| {
+            time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 900.0),
+                )),
+                time: Some(time),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                crate::workspace::theme(ctx);
+                app.model_view_ui(ctx);
+                let tool = app.tool;
+                app.canvas_after_tool_change(ctx, &[], tool);
+            });
+            output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+        for _ in 0..8 {
+            run(&mut app);
+        }
+        let stamp = app.model_view.texture_stamp();
+        // A fill finishing: the canvas takes its change after the model's
+        // window was drawn this frame.
+        app.dirty_region.include([0, 0, 8, 8]);
+        let delay = run(&mut app);
+        assert_ne!(app.model_view.texture_stamp(), stamp, "the model was told");
+        assert_eq!(delay, Duration::ZERO, "the model is drawn again at once");
+    }
+
+    #[test]
+    fn a_change_inside_a_parts_folder_reaches_that_parts_texture() {
+        let mut app = with_parts();
+        app.doc = Document::new(64, 64);
+        let ctx = egui::Context::default();
+        app.paint_part(Some(1));
+        app.paint_part(Some(0));
+        app.model_view.paint = true;
+        app.model_view.note_damage(true, &Default::default());
+        for _ in 0..6 {
+            frame(&mut app, &ctx);
+        }
+        assert!(app.model_view.texture.is_some());
+        // Paint in Body's folder, telling only where.
+        let body = app
+            .doc
+            .layers
+            .iter()
+            .position(|l| l.name == "Body")
+            .unwrap();
+        let rect = [10, 12, 30, 40];
+        {
+            let mut pixels = app.doc.layers[body - 1].pixels.writer();
+            for y in rect[1]..rect[3] {
+                for x in rect[0]..rect[2] {
+                    pixels
+                        .rgba_mut(y * 64 + x)
+                        .copy_from_slice(&[150, 90, 30, 255]);
+                }
+            }
+        }
+        let mut damage = crate::render_region::Damage::default();
+        damage.include(rect);
+        app.model_view.note_damage(false, &damage);
+        for _ in 0..40 {
+            frame(&mut app, &ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (_, painted) = app.model_view.texture.clone().unwrap();
+        let worn = painted
+            .parts
+            .iter()
+            .find(|(m, _)| *m == 0)
+            .map(|(_, t)| t.clone())
+            .expect("Body wears its folder");
+        assert_eq!(worn.texel(20, 20), [150, 90, 30, 255], "Body shows it");
+        assert_eq!(painted.base.texel(20, 20), [255, 255, 255, 255]);
+        // And the picture was drawn from that texture.
+        let shown = app.model_view.picture.as_ref().unwrap().0;
+        assert_eq!(
+            shown.paint.map(|(key, _)| key),
+            app.model_view.texture.as_ref().map(|(key, _)| *key)
+        );
+        assert_eq!(
+            shown.paint.map(|(key, _)| key.0),
+            Some(app.model_view.texture_stamp()),
+            "the picture is up to date"
+        );
     }
 
     #[test]

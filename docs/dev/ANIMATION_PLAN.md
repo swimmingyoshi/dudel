@@ -46,7 +46,6 @@ format and its own save, undo and recovery paths.
 
 ## Left to do
 
-- The owner's pen pass.
 - Reordering frames by dragging in the timeline (the layers panel does it
   today) and larger frame thumbnails.
 - Later, if asked: linked frames, audio, tweening, camera moves.

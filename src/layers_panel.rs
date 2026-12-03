@@ -1064,14 +1064,15 @@ impl Dudel {
                 self.finish_opacity_edit();
             }
         });
-        // The material of a raster layer, one click from its settings.
+        // The material of a raster layer, one click from its settings, and
+        // the canvas's paper beside it.
         let material = self
             .input_layer()
             .and_then(|i| self.doc.layers.get(i))
             .filter(|layer| layer.takes_material())
             .map(|layer| layer.material.as_ref().map(|m| m.kind()));
-        if let Some(kind) = material {
-            ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            if let Some(kind) = material {
                 ui.label(egui::RichText::new("Material").small().weak());
                 let label = kind.map_or("Plain", |k| k.name());
                 if ui
@@ -1084,8 +1085,24 @@ impl Dudel {
                 {
                     self.open_material_dialog();
                 }
-            });
-        }
+                ui.add_space(6.0);
+            }
+            ui.label(egui::RichText::new("Paper").small().weak());
+            let wet = match self.doc.drying {
+                crate::wet::Drying::Time => String::new(),
+                crate::wet::Drying::Strokes(n) => format!(" · wet {n} strokes"),
+                crate::wet::Drying::Hold => " · kept wet".into(),
+            };
+            ui.menu_button(
+                egui::RichText::new(format!("{}{wet}", self.paper_name())).small(),
+                |ui| self.paper_menu(ui),
+            )
+            .response
+            .on_hover_text(
+                "The canvas's paper, shared by every layer, and when wet paint dries · click \
+                 to change",
+            );
+        });
     }
 
     /// Where a dragged entry would land when released over row `index`.

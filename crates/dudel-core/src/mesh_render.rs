@@ -56,6 +56,26 @@ impl Camera {
             focal
         }
     }
+    /// Where a point of the model lands in a picture of `size`, in pixels;
+    /// None behind the camera.
+    pub fn project(&self, point: [f32; 3], size: [usize; 2]) -> Option<[f32; 2]> {
+        let axes = self.axes();
+        let at = sub(point, self.target);
+        let view = [
+            dot(axes[0], at),
+            dot(axes[1], at),
+            self.distance - dot(axes[2], at),
+        ];
+        if !self.flat && view[2] < NEAR {
+            return None;
+        }
+        let over = if self.flat { 1.0 } else { 1.0 / view[2] };
+        let focal = self.focal(size);
+        Some([
+            size[0] as f32 / 2.0 + view[0] * focal * over,
+            size[1] as f32 / 2.0 - view[1] * focal * over,
+        ])
+    }
     /// Move the target so the model follows a drag of `by` pixels.
     pub fn pan(&mut self, by: [f32; 2], size: [usize; 2]) {
         let [right, up, _] = self.axes();

@@ -107,7 +107,7 @@ macro_rules! project_session {
 
 project_session! {
     doc: crate::document::Document,
-    drying: crate::wet::Drying,
+    drying: crate::wet::DryingState,
     history: crate::document::History,
     path: Option<PathBuf>,
     modified: bool,

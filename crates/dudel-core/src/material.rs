@@ -1663,6 +1663,33 @@ mod tests {
     }
 
     #[test]
+    fn a_wash_over_dried_watercolor_glazes_it() {
+        let glazed = |kind: Option<Kind>| {
+            let mut doc = Document::new(160, 60);
+            doc.layers[0].material = kind.map(|k| Material::new(Settings::new(k)));
+            paint(&mut doc, &wet(0.5, 1.0), [250, 220, 20], 30.0, false);
+            crate::wet::settle(&mut doc);
+            let under = doc.layers[0].pixels.rgba(30 * 160 + 80);
+            paint(&mut doc, &wet(0.5, 1.0), [40, 120, 230], 30.0, false);
+            (under, doc.layers[0].pixels.rgba(30 * 160 + 80))
+        };
+        let (yellow, over) = glazed(Some(Kind::Watercolor));
+        let [r, g, b] = [over[0], over[1], over[2]].map(i32::from);
+        assert!(
+            g > r + 25 && g > b + 25,
+            "blue over dry yellow reads green: {over:?}"
+        );
+        let light = |p: [u8; 4]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
+        assert!(
+            light(over) < light(yellow),
+            "a glaze darkens: {yellow:?} -> {over:?}"
+        );
+        // A plain layer lays the blue over the yellow instead.
+        let (_, plain) = glazed(None);
+        assert!(plain[2] > plain[1], "plain paint covers: {plain:?}");
+    }
+
+    #[test]
     fn a_loaded_wet_brush_over_paint_leaves_no_pale_rim() {
         // Gray filled in, then a wet stroke carrying paint across it: the
         // gray must stay opaque, so the canvas never shows through.

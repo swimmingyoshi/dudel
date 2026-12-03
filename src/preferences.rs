@@ -307,6 +307,7 @@ mod tests {
                     dpi: 350.0,
                 }],
                 recent: vec![],
+                paper: Some(crate::paper::Paper::presets()[2].1),
             },
             workspaces: vec![],
             studio_as_tab: false,
@@ -316,6 +317,7 @@ mod tests {
         };
         let restored = Preferences::decode(&serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(restored.seen_version, p.seen_version);
+        assert_eq!(restored.new_canvas, p.new_canvas);
         assert_eq!(restored.extras, p.extras);
         assert_eq!(restored.places, p.places);
         assert_eq!(restored.pen, p.pen);

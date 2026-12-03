@@ -7,10 +7,40 @@ pub(crate) use dudel_core::paper::*;
 /// The Canvas > Paper dialog's state.
 pub(crate) struct PaperForm {
     paper: Option<Paper>,
-    preview: Option<(Option<Paper>, egui::TextureHandle)>,
+    preview: Preview,
 }
 
 const PREVIEW: [usize; 2] = [320, 110];
+
+/// A preview's texture and the paper it shows.
+pub(crate) type Preview = Option<(Option<Paper>, egui::TextureHandle)>;
+
+/// Two strokes on `paper`, `width` wide: redrawn only when the paper changes.
+pub(crate) fn paper_preview(
+    ui: &mut egui::Ui,
+    cache: &mut Preview,
+    paper: Option<Paper>,
+    width: f32,
+) -> Option<egui::Response> {
+    if cache.as_ref().is_none_or(|(shown, _)| *shown != paper) {
+        let image = preview_image(paper);
+        match cache {
+            Some((shown, texture)) => {
+                texture.set(image, egui::TextureOptions::LINEAR);
+                *shown = paper;
+            }
+            None => {
+                let texture =
+                    ui.ctx()
+                        .load_texture("paper preview", image, egui::TextureOptions::LINEAR);
+                *cache = Some((paper, texture));
+            }
+        }
+    }
+    let (_, texture) = cache.as_ref()?;
+    let size = egui::vec2(width, width * PREVIEW[1] as f32 / PREVIEW[0] as f32);
+    Some(ui.add(egui::Image::new((texture.id(), size)).corner_radius(6.0)))
+}
 
 /// The surface lit from the upper left, with a soft and a firm stroke.
 fn preview_image(paper: Option<Paper>) -> egui::ColorImage {
@@ -95,6 +125,133 @@ fn preview_image(paper: Option<Paper>) -> egui::ColorImage {
 }
 
 impl Dudel {
+    /// The canvas's paper by name: Smooth, a preset's, or Custom.
+    pub(crate) fn paper_name(&self) -> &'static str {
+        match &self.doc.paper {
+            None => "Smooth",
+            Some(paper) => paper.preset_name().unwrap_or("Custom"),
+        }
+    }
+
+    fn set_paper(&mut self, paper: Option<Paper>) {
+        self.dispatch_document_edit(
+            crate::document_edits::Edit::Paper(paper),
+            "Paper changed",
+            "The canvas already has this paper",
+        );
+    }
+
+    fn set_drying(&mut self, drying: crate::wet::Drying) {
+        self.dispatch_document_edit(
+            crate::document_edits::Edit::Drying(drying),
+            "Drying changed",
+            "Paint already dries this way",
+        );
+    }
+
+    /// The Paper button's menu (beside a layer's Material): switch paper in
+    /// one click, choose when paint dries, or open the paper's settings.
+    pub(crate) fn paper_menu(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(210.0);
+        ui.label(egui::RichText::new("Paper").strong());
+        let current = self.doc.paper;
+        if ui
+            .selectable_label(current.is_none(), "Smooth")
+            .on_hover_text("No paper texture: brushes paint as on a plain canvas")
+            .clicked()
+        {
+            self.set_paper(None);
+            ui.close();
+        }
+        for (name, preset) in Paper::presets() {
+            if ui.selectable_label(current == Some(preset), name).clicked() {
+                self.set_paper(Some(preset));
+                ui.close();
+            }
+        }
+        if current.is_some_and(|p| p.preset_name().is_none()) {
+            let _ = ui.selectable_label(true, "Custom");
+        }
+        if ui.button("Paper settings…").clicked() {
+            self.open_paper_dialog();
+            ui.close();
+        }
+        ui.separator();
+        self.drying_menu_items(ui);
+    }
+
+    /// When wet paint dries, and Dry now: in the Paper menu and Canvas ›
+    /// Drying.
+    pub(crate) fn drying_menu_items(&mut self, ui: &mut egui::Ui) {
+        use crate::wet::Drying;
+        ui.label(egui::RichText::new("Wet paint dries").strong());
+        let drying = self.doc.drying;
+        if ui
+            .radio(drying == Drying::Time, "Over time")
+            .on_hover_text(
+                "In a few seconds once you stop: faster on absorbent paper (Paper settings › \
+                 Absorbency)",
+            )
+            .clicked()
+        {
+            self.set_drying(Drying::Time);
+        }
+        let strokes = match drying {
+            Drying::Strokes(n) => Some(n),
+            _ => None,
+        };
+        if ui
+            .radio(strokes.is_some(), "After strokes")
+            .on_hover_text(
+                "Only as you paint: each stroke's paint stays wet through the number of \
+                 strokes below, however long you pause. Less water dries sooner.",
+            )
+            .clicked()
+            && strokes.is_none()
+        {
+            self.set_drying(Drying::Strokes(3));
+        }
+        if let Some(n) = strokes {
+            ui.horizontal(|ui| {
+                ui.add_space(18.0);
+                if ui
+                    .add_enabled(n > 1, egui::Button::new("−").small())
+                    .on_hover_text("Dries sooner")
+                    .clicked()
+                {
+                    self.set_drying(Drying::Strokes(n - 1));
+                }
+                ui.label(format!(
+                    "Wet for {n} more stroke{}",
+                    if n == 1 { "" } else { "s" }
+                ));
+                if ui
+                    .add_enabled(n < Drying::MOST_STROKES, egui::Button::new("+").small())
+                    .on_hover_text("Stays wet longer")
+                    .clicked()
+                {
+                    self.set_drying(Drying::Strokes(n + 1));
+                }
+            });
+        }
+        if ui
+            .radio(drying == Drying::Hold, "Keep wet")
+            .on_hover_text("Paint stays wet until you choose Dry now")
+            .clicked()
+        {
+            self.set_drying(Drying::Hold);
+        }
+        if ui
+            .add_enabled(!self.doc.wet.is_empty(), egui::Button::new("Dry now"))
+            .on_hover_text("Lets all wet paint dry at once, as it would if left")
+            .on_disabled_hover_text("No paint is wet")
+            .clicked()
+        {
+            self.dry_now();
+            ui.close();
+        }
+    }
+
     /// Canvas > Paper…
     pub(crate) fn open_paper_dialog(&mut self) {
         self.paper_form = Some(PaperForm {
@@ -111,31 +268,7 @@ impl Dudel {
         let response = crate::dialogs::modal(ctx, egui::Id::new("paper dialog")).show(ctx, |ui| {
             ui.set_width(PREVIEW[0] as f32 + 16.0);
             cancel |= crate::dialogs::dialog_title(ui, "Paper");
-            if form
-                .preview
-                .as_ref()
-                .is_none_or(|(shown, _)| *shown != form.paper)
-            {
-                let image = preview_image(form.paper);
-                match &mut form.preview {
-                    Some((shown, texture)) => {
-                        texture.set(image, egui::TextureOptions::NEAREST);
-                        *shown = form.paper;
-                    }
-                    None => {
-                        form.preview = Some((
-                            form.paper,
-                            ctx.load_texture("paper preview", image, egui::TextureOptions::NEAREST),
-                        ));
-                    }
-                }
-            }
-            if let Some((_, texture)) = &form.preview {
-                ui.image((
-                    texture.id(),
-                    egui::vec2(PREVIEW[0] as f32, PREVIEW[1] as f32),
-                ));
-            }
+            paper_preview(ui, &mut form.preview, form.paper, PREVIEW[0] as f32);
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .selectable_label(form.paper.is_none(), "Smooth")

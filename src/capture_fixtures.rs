@@ -765,6 +765,7 @@ pub(crate) fn prepare(
                     size("Icon", 512, 512, 72.0),
                 ],
                 recent: vec![size("", 3000, 4200, 300.0), size("", 1920, 1080, 72.0)],
+                paper: Some(crate::paper::Paper::presets()[1].1),
             };
         }
     }

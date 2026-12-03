@@ -624,3 +624,85 @@ they are not lost:
   test; the wet brush report above is the first feedback from real use.
 - Whether the zoom readout shows a wrong value ("5%") while the Brush Studio
   tab is in front, or only in screenshot mode. Not checked in a real session.
+
+## 7. Big brushes on a 2048 canvas, again (2026-12-02)
+
+The owner, after the drying modes and glazing: "painted with a 300 px brush
+on a 2048 x 2048 canvas and it was kind of heavy on lag". Brush and layer
+not known yet. Measured with the stroke profiler (`dudel --profile-stroke
+REPORT.json 300 [IMAGES]`), which now also measures the paint **drying
+after the pen lifts**: one step worked out on a copy (worker part and the
+part written on the interface thread), then real frames until dry, with
+their times and texture upload. 12-thread desktop; numbers vary 5–10%
+between runs, the "behind the pen" counts far more.
+
+### What was found
+
+- **Today's thickness change cost thick paint 17% per dab** (1.92 →
+  2.24 ms for a 300 px wet Chisel on a thick paint layer): the paint
+  standing under each dab was read pixel by pixel on one core, and the
+  resistance worked out with a division at every damp pixel. Now read a
+  tile row at a time (none where the canvas is flat) and looked up in a
+  256-entry table per dab: back to 1.83–1.87 ms, same pixels.
+- **Drying after a big stroke was the heavy part.** A 300 px stroke across
+  the canvas leaves 1.2–1.8 megapixels wet; each step took 9–18 ms of
+  worker time and 2–4 ms on the interface thread, 30 times a second for
+  about three seconds. Every step also asked the display for a full update
+  (every tile checked) and the changed area was reported as one box around
+  all of it. Frames while drying: p95 12–26 ms, worst 21–37 ms.
+- **Paper was most of a wash's coverage**: its height was worked out from
+  noise at every pixel of every dab, and wet dabs overlap about 98%.
+
+### Fixed (all bit-identical; the stroke images and a test compare)
+
+| Change | Effect |
+|---|---|
+| Drying reports each changed 32 px tile, not one box, and no longer forces a full display update | drying frames p95 12.8 → 8.0 ms (Chisel), 25.8 → 14.6 ms (watercolor layer); texture upload down 20–50% |
+| Quiet tiles: where paint in a tile and its border is all the same (and, on watercolor layers, the water too), only the water is worked out | the middle of flat washes and clear water; `quiet_tiles_dry_exactly_as_worked_out_in_full` checks it |
+| `paper::Heights`: the paper's heights kept per 64 px block, worked out the first time a dab asks (canvases up to 16 MP, 64 MiB at most) | wash coverage 1047 → 649 µs a dab, Chisel 528 → 371 µs; `kept_heights_are_the_papers_own` |
+| Thick paint's standing paint read in bulk, resistance from a table | regression above removed |
+
+Per dab, 300 px (pump, µs; last commit → now): Watercolor wash 3081 →
+2567, size by pressure 1283 → 1099, Chisel wet 1435 → 1329, unhurried
+1423 → 1268, Chisel paint 689 → 526, thick paint 1885 → 1850.
+
+### Next, by expected gain (each needs the look comparison at 200%)
+
+- [ ] **Sleeping tiles while drying.** The profile shows a 300 px wash with
+      no paper changes the picture in only 2 of ~40 steps, and with paper in
+      13; every step still works out every wet pixel (16 ms). A tile whose
+      paint did not change last step, with no changed neighbor, could only
+      evaporate until something wakes it (new water, a neighbor changing,
+      any other edit). Likely 3–10x less drying work. Not exact: paint
+      that would have moved a tiny amount later may stay; on watercolor
+      layers rims form late, so those tiles may need to stay awake while
+      their water is uneven.
+- [ ] **Dab stamps.** Coverage (the tip's shape at every pixel) is still
+      300–650 µs of a 300 px dab and is the same shape dab after dab when
+      size and angle do not change. Keep the last stamp per (size, angle,
+      hardness, tip) at a few sub-pixel offsets and copy it. Common in
+      painting programs; the look changes at sub-pixel level only.
+- [ ] **Wet blend and capture** (450–1100 µs and 200–330 µs a dab): every
+      dab re-mixes and re-copies its whole area though 98% of it was done
+      for the previous dab. Options: work only the leading crescent at full
+      strength; or mix several queued dabs in one pass per pixel when the
+      painter is behind.
+- [ ] **Display while painting** (up to 1 ms a dab for the wash): the
+      display tiles around a big dab are recomposited and uploaded every
+      frame; uploading at most every other frame while far behind, or a
+      lower-resolution live view of the dab area at small zoom.
+- [ ] **Plan step cost on watercolor/thick layers** is double plain (the
+      pigment arrivals check divides each neighbor's color back out);
+      compare in premultiplied space instead.
+- [ ] **Optional GPU path** (owner, 2026-11-13: CPU first, GPU only as an
+      extra): coverage, blur and drying are plain per-pixel functions over
+      buffers and could be compute shaders, checked against the CPU result.
+
+### Questions for the owner
+
+1. Which brush, layer and paper was it (Chisel, Watercolor wash, a node
+   brush)? A stroke trace (start Dudel with `DUDEL_TRACE_STROKE=trace.jsonl`) from the owner's
+   machine would say which of the above matters there.
+2. Was the lag while painting (the line trailing the pen), or right after
+   (stutter for a few seconds while the paint dries)? The second is what
+   the fixes here mostly address.

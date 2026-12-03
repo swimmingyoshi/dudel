@@ -6,9 +6,12 @@ pub(crate) use dudel_core::wet::*;
 
 /// The app's drying state for the open project.
 #[derive(Default)]
-pub(crate) struct Drying {
+pub(crate) struct DryingState {
     /// Steps owed, in fractions of a step.
     owed: f32,
+    /// Drying after strokes: the steps finished strokes have allowed and
+    /// that have not run yet.
+    pub(crate) allowance: f32,
     /// The document revision after our last step: anything else changing
     /// the document in between ends our undo step.
     revision: Option<u64>,
@@ -17,17 +20,123 @@ pub(crate) struct Drying {
     /// The step being worked out on a background worker, and the document
     /// revision it was started from.
     job: Option<(u64, crate::background::Handle<Plan>)>,
+    /// Dry now: the rest of the drying worked out on a background worker,
+    /// each wet layer's pixels once dry, and the revision it started from.
+    now: Option<(u64, crate::background::Handle<Dried>)>,
 }
 
+use dudel_core::{document::LayerId, pixels::Pixels};
+
+/// Each wet layer's pixels once dry (Dry now).
+type Dried = Vec<(LayerId, Pixels)>;
+
+/// At most this much drying is worked out by Dry now: ten seconds' worth.
+const MOST_STEPS: usize = (10.0 * RATE) as usize;
+
 impl Dudel {
+    /// Whether wet paint is waiting for something to dry it: it stays wet
+    /// until strokes or Dry now (drying after strokes, or Keep wet).
+    pub(crate) fn paint_waits_to_dry(&self) -> bool {
+        !self.doc.wet.is_empty()
+            && self.drying.now.is_none()
+            && match self.doc.drying {
+                Drying::Time => false,
+                Drying::Strokes(_) => self.drying.allowance < 1.0,
+                Drying::Hold => true,
+            }
+    }
+
+    /// A stroke ended. With drying after strokes, it lets wet paint dry by
+    /// its share.
+    pub(crate) fn note_stroke_for_drying(&mut self) {
+        if let Drying::Strokes(_) = self.doc.drying {
+            let steps = self.doc.drying.steps_per_stroke(self.doc.paper);
+            // At most a full drying can wait.
+            let most = steps_to_dry(self.doc.paper);
+            self.drying.allowance = (self.drying.allowance + steps).min(most);
+        }
+    }
+
+    /// Dries all wet paint now, as it would dry if left: worked out on a
+    /// background worker and joined to the last stroke's undo step.
+    pub(crate) fn dry_now(&mut self) {
+        if self.doc.wet.is_empty() || self.drying.now.is_some() {
+            return;
+        }
+        self.drying.job = None;
+        let mut doc = self.doc.clone();
+        let wet: Vec<LayerId> = self.doc.wet.layers().collect();
+        let job = crate::background::spawn(move || {
+            for _ in 0..MOST_STEPS {
+                if dry_step(&mut doc).is_none() {
+                    break;
+                }
+            }
+            doc.layers
+                .iter()
+                .filter(|layer| wet.contains(&layer.id))
+                .map(|layer| (layer.id, layer.pixels.clone()))
+                .collect()
+        });
+        self.drying.now = Some((self.revision, job));
+        self.status = "Dryingâ€¦".into();
+    }
+
+    /// Opens the right undo step for drying to write into: the last stroke's
+    /// when that is what left paint to dry, else a step of its own.
+    fn join_drying_to_history(&mut self) {
+        if self.drying.revision == Some(self.revision) {
+            return;
+        }
+        let wet: Vec<usize> = self
+            .doc
+            .wet
+            .layers()
+            .filter_map(|id| self.doc.layers.iter().position(|layer| layer.id == id))
+            .collect();
+        // Drying after strokes belongs to the stroke that let it dry,
+        // whichever layer that stroke painted.
+        let any = matches!(self.doc.drying, Drying::Strokes(_));
+        if !self
+            .history
+            .reopen_last(&self.doc, |layer| any || wet.contains(&layer))
+        {
+            self.history.begin_gesture_checkpoint(&self.doc);
+        }
+    }
+
+    /// Paint dried: in the tiles given, or anywhere (Dry now) with `None`.
+    fn note_drying_change(&mut self, tiles: Option<&[[usize; 4]]>) {
+        match tiles {
+            // Only those tiles are redrawn and sent to the display, not the
+            // box around them, nor every tile checked for change.
+            Some(tiles) => {
+                for tile in tiles {
+                    self.dirty_region.include(*tile);
+                }
+            }
+            None => self.dirty = true,
+        }
+        self.modified = true;
+        self.revision = self.revision.wrapping_add(1);
+        self.content_revision = self.content_revision.wrapping_add(1);
+    }
+
     /// Let wet paint spread and dry while nothing else is working on the
-    /// document. Drying joins the undo step of the stroke that left the
-    /// paint wet, so one undo takes back both; it is a step of its own only
-    /// when something else was done after that stroke.
+    /// document: over time, or by the share finished strokes allow. Drying
+    /// joins the undo step of the stroke that left the paint wet (or let it
+    /// dry), so one undo takes back both; it is a step of its own only when
+    /// something else was done after that stroke.
     pub(crate) fn dry_tick(&mut self, ctx: &egui::Context) {
         if self.doc.wet.is_empty() {
             self.drying.revision = None;
             self.drying.reset = false;
+            self.drying.now = None;
+            // Strokes that dried nothing leave nothing owed, unless their
+            // paint is still on its way.
+            if !self.render_queue.busy() && self.queued_stroke.is_none() && !self.stroking {
+                self.drying.allowance = 0.0;
+            }
             return;
         }
         let busy = self.render_queue.busy()
@@ -47,58 +156,69 @@ impl Dudel {
             // Water waits; it does not dry behind the artist's back.
             self.drying.owed = 0.0;
             self.drying.job = None;
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            if !self.paint_waits_to_dry() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
             return;
         }
         if std::mem::take(&mut self.drying.reset) {
             self.doc.wet.clear();
             self.drying.revision = None;
             self.drying.job = None;
+            self.drying.now = None;
+            self.drying.allowance = 0.0;
+            return;
+        }
+        // Dry now: everything at once, when the worker has it.
+        if let Some((revision, job)) = self.drying.now.take() {
+            if !job.is_finished() {
+                self.drying.now = Some((revision, job));
+                ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                return;
+            }
+            if revision == self.revision
+                && let Ok(dried) = job.join()
+            {
+                self.join_drying_to_history();
+                for (id, pixels) in dried {
+                    if let Some(layer) = self.doc.layers.iter_mut().find(|l| l.id == id) {
+                        layer.pixels = pixels;
+                    }
+                }
+                self.doc.wet.clear();
+                self.drying.allowance = 0.0;
+                self.note_drying_change(None);
+                self.history.settle(&self.doc);
+                self.drying.revision = None;
+                self.status = "Paint dried".into();
+            }
             return;
         }
         // A step is worked out on a background worker from a snapshot and
         // written here only if the document is still as it was, so a large
         // wash never holds up a frame for longer than the write.
-        let mut damage = None;
+        let mut changed = Vec::new();
         let mut committed = false;
         match self.drying.job.take() {
             Some((revision, job)) if job.is_finished() => {
                 if revision == self.revision
                     && let Ok(plan) = job.join()
                 {
-                    if self.drying.revision != Some(self.revision) {
-                        // The document changed since drying last wrote: the
-                        // drying from here joins the last stroke if that is
-                        // what made this layer wet, else it starts a step.
-                        let wet =
-                            self.doc.wet.layer().and_then(|id| {
-                                self.doc.layers.iter().position(|layer| layer.id == id)
-                            });
-                        if !wet.is_some_and(|layer| self.history.reopen_last(&self.doc, layer)) {
-                            self.history.begin_gesture_checkpoint(&self.doc);
-                        }
-                    }
+                    self.join_drying_to_history();
                     committed = true;
-                    match commit(&mut self.doc, plan) {
-                        Some([_, _, 0, 0]) | None => {}
-                        Some(rect) => damage = Some(rect),
-                    }
+                    commit_tiles(&mut self.doc, plan, &mut |tile| changed.push(tile));
                 } else {
                     // Planned for a document that has changed since.
                     self.drying.owed += 1.0;
+                    if matches!(self.doc.drying, Drying::Strokes(_)) {
+                        self.drying.allowance += 1.0;
+                    }
                 }
             }
             job => self.drying.job = job,
         }
-        let dt = ctx.input(|i| i.stable_dt).min(0.1);
-        self.drying.owed = (self.drying.owed + dt * RATE).min(4.0);
-        ctx.request_repaint_after(std::time::Duration::from_millis(16));
-        if let Some(rect) = damage {
-            self.dirty = true;
-            self.dirty_region.include(rect);
-            self.modified = true;
-            self.revision = self.revision.wrapping_add(1);
-            self.content_revision = self.content_revision.wrapping_add(1);
+        if !changed.is_empty() {
+            self.note_drying_change(Some(&changed));
         }
         if committed {
             self.drying.revision = Some(self.revision);
@@ -106,13 +226,30 @@ impl Dudel {
         if self.doc.wet.is_empty() {
             self.history.settle(&self.doc);
             self.drying.revision = None;
+            self.drying.allowance = 0.0;
             return;
         }
+        if self.paint_waits_to_dry() {
+            // Wet, and staying so until a stroke or Dry now: nothing to do
+            // until then, and no frames asked for.
+            self.drying.owed = 0.0;
+            if committed {
+                self.history.settle(&self.doc);
+                self.drying.revision = None;
+            }
+            return;
+        }
+        let dt = ctx.input(|i| i.stable_dt).min(0.1);
+        self.drying.owed = (self.drying.owed + dt * RATE).min(4.0);
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
         if self.drying.job.is_none()
             && self.drying.owed >= 1.0
             && let Some(inputs) = inputs(&mut self.doc)
         {
             self.drying.owed -= 1.0;
+            if matches!(self.doc.drying, Drying::Strokes(_)) {
+                self.drying.allowance -= 1.0;
+            }
             let ctx = ctx.clone();
             let job = crate::background::spawn(move || {
                 let plan = plan(inputs);
@@ -128,6 +265,7 @@ impl Dudel {
 mod tests {
 
     use crate::{Dudel, document::Document, egui};
+    use dudel_core::wet::Drying;
 
     use crate::brush::{Blend, Brush};
 
@@ -288,6 +426,99 @@ mod tests {
         tick(&mut app, &ctx);
         assert!(app.doc.wet.is_empty());
     }
+
+    /// A stroke as the app makes one: its own undo step, then its share of
+    /// drying when drying goes by strokes.
+    fn app_stroke(app: &mut Dudel, color: [u8; 3], y: f32) {
+        app.history.begin_stroke_checkpoint(&app.doc);
+        stroke(&mut app.doc, &wash(), color, y);
+        app.history.settle(&app.doc);
+        app.revision = app.revision.wrapping_add(1);
+        app.note_stroke_for_drying();
+    }
+
+    fn run_dry(app: &mut Dudel, ctx: &egui::Context, ticks: usize) {
+        for _ in 0..ticks {
+            tick(app, ctx);
+            while app
+                .drying
+                .now
+                .as_ref()
+                .is_some_and(|(_, job)| !job.is_finished())
+            {
+                std::thread::yield_now();
+            }
+        }
+    }
+
+    #[test]
+    fn paint_drying_after_strokes_waits_for_them_however_long_the_pause() {
+        let ctx = egui::Context::default();
+        let mut app = Dudel {
+            doc: Document::new(160, 80),
+            ..Default::default()
+        };
+        app.doc.drying = Drying::Strokes(2);
+        app_stroke(&mut app, [200, 30, 30], 34.0);
+        // The wash's own share runs, then nothing: it waits, wet.
+        run_dry(&mut app, &ctx, 400);
+        assert!(!app.doc.wet.is_empty() && app.paint_waits_to_dry());
+        let waiting = app.doc.layers[0].pixels.clone();
+        run_dry(&mut app, &ctx, 400);
+        assert!(
+            app.doc.layers[0].pixels == waiting,
+            "no drying between strokes"
+        );
+        // One more stroke: a little drier, still wet.
+        app_stroke(&mut app, [30, 30, 200], 60.0);
+        let second = app.doc.layers[0].pixels.clone();
+        run_dry(&mut app, &ctx, 400);
+        assert!(!app.doc.wet.is_empty(), "wet through 2 more strokes");
+        assert!(app.doc.layers[0].pixels != second, "the stroke let it run");
+        // Its drying joined that stroke: one undo takes back both.
+        let dried = app.doc.layers[0].pixels.clone();
+        app.undo();
+        assert!(app.doc.layers[0].pixels == waiting);
+        app.redo();
+        assert!(app.doc.layers[0].pixels == dried);
+        app.drying.reset = false;
+        // The next stroke dries the first wash; its own paint stays wet
+        // for the strokes after it.
+        app_stroke(&mut app, [30, 160, 30], 10.0);
+        run_dry(&mut app, &ctx, 600);
+        assert!(app.doc.wet.at(80, 34) < 0.02, "{}", app.doc.wet.at(80, 34));
+        assert!(
+            app.doc.wet.at(80, 10) > 0.2,
+            "the newest stroke is still wet"
+        );
+    }
+
+    #[test]
+    fn kept_wet_paint_dries_only_when_asked_and_undoes_with_its_stroke() {
+        let ctx = egui::Context::default();
+        let mut app = Dudel {
+            doc: Document::new(160, 80),
+            ..Default::default()
+        };
+        app.doc.drying = Drying::Hold;
+        let blank = app.doc.layers[0].pixels.clone();
+        app_stroke(&mut app, [200, 30, 30], 34.0);
+        let painted = app.doc.layers[0].pixels.clone();
+        run_dry(&mut app, &ctx, 300);
+        assert!(!app.doc.wet.is_empty());
+        assert!(app.doc.layers[0].pixels == painted, "kept wet, untouched");
+        app.dry_now();
+        let mut ticks = 0;
+        while !app.doc.wet.is_empty() {
+            run_dry(&mut app, &ctx, 1);
+            ticks += 1;
+            assert!(ticks < 1000, "Dry now ends");
+        }
+        assert!(app.doc.layers[0].pixels != painted, "it ran as it dried");
+        app.undo();
+        assert!(app.doc.layers[0].pixels == blank);
+        assert!(!app.history.can_undo());
+    }
 }
 
 /// `DUDEL_WET_SHEET=out.png cargo test --release wet_sheet -- --ignored
@@ -370,7 +601,7 @@ fn wet_sheet() {
         0.7,
     );
     let mut sheet = doc.composite();
-    let wet_tiles = doc.wet.tiles.len();
+    let wet_tiles = doc.wet.tile_count();
     let start = std::time::Instant::now();
     let mut steps = 0;
     while dry_step(&mut doc).is_some() {

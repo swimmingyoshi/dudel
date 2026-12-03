@@ -91,6 +91,7 @@ pub mod text_layer;
 pub mod text_render;
 pub mod tile_project;
 pub mod transform;
+pub mod uv_islands;
 pub mod vector_layer;
 pub mod view;
 pub mod wand;

@@ -93,6 +93,18 @@ pub fn apply(
     settings: Settings,
     cancel: Option<&AtomicBool>,
 ) -> Result<bool, String> {
+    let mask = Mask::polygon(doc.width, doc.height, points, cancel)?;
+    apply_mask(doc, &mask, settings, cancel)
+}
+
+/// Fills or erases the active layer where `mask` covers it, as the lasso
+/// does: through the selection and the layer's locks.
+pub fn apply_mask(
+    doc: &mut Document,
+    mask: &Mask,
+    settings: Settings,
+    cancel: Option<&AtomicBool>,
+) -> Result<bool, String> {
     check_cancel(cancel)?;
     if doc.layers[doc.active].id != settings.target {
         return Err("Captured lasso target is no longer active".into());
@@ -116,7 +128,9 @@ pub fn apply(
     if !settings.opacity.is_finite() || !(0.0..=1.0).contains(&settings.opacity) {
         return Err("Lasso opacity must be between zero and one".into());
     }
-    let mask = Mask::polygon(doc.width, doc.height, points, cancel)?;
+    if mask.dimensions() != [doc.width, doc.height] {
+        return Err("The shape's size differs from the canvas".into());
+    }
     let Some(bounds) = mask.bounds() else {
         return Ok(false);
     };
@@ -132,7 +146,7 @@ pub fn apply(
             doc,
             doc.active,
             id,
-            &mask,
+            mask,
             value,
             settings.opacity,
             cancel,

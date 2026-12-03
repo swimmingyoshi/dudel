@@ -70,10 +70,18 @@ pub enum Edit {
         points: Vec<[f64; 2]>,
         settings: crate::lasso_paint::Settings,
     },
+    /// Fill or erase where a coverage mask covers the canvas, as the lasso
+    /// does: a 3D model's texture island filled from the model.
+    ShapePaint {
+        mask: crate::selection_mask::Mask,
+        settings: crate::lasso_paint::Settings,
+    },
     /// A gradient dragged with the Fill tool's Gradient mode.
     Gradient(Box<crate::gradient_tool::Settings>),
     /// The canvas's paper surface; None is smooth.
     Paper(Option<crate::paper::Paper>),
+    /// When wet paint dries.
+    Drying(crate::wet::Drying),
     /// Turn animation on with these settings, change them, or turn it off.
     Animation(Option<crate::animation::Animation>),
     /// The active layer's material; None makes it a plain layer.
@@ -277,7 +285,7 @@ impl Edit {
         if let Self::SelectionPolygon { points, .. } | Self::LassoPaint { points, .. } = self {
             return points.capacity() * std::mem::size_of::<[f64; 2]>();
         }
-        if let Self::SelectionMask(Some(mask)) = self {
+        if let Self::SelectionMask(Some(mask)) | Self::ShapePaint { mask, .. } = self {
             return mask.allocation().1;
         }
         if let Self::DuplicateTarget { copies, .. } = self {
@@ -342,13 +350,14 @@ impl Edit {
                 Err("Fill opacity must be finite and between zero and one".into())
             }
             Self::FillTarget { options, .. } => options.validate(),
-            Self::LassoPaint { settings, .. }
+            Self::LassoPaint { settings, .. } | Self::ShapePaint { settings, .. }
                 if !settings.opacity.is_finite() || !(0.0..=1.0).contains(&settings.opacity) =>
             {
                 Err("Invalid lasso opacity".into())
             }
             Self::Gradient(settings) => settings.validate(),
             Self::Paper(Some(paper)) => paper.validate(),
+            Self::Drying(drying) => drying.validate(),
             Self::Animation(Some(animation)) => animation.validate(),
             Self::Material(Some(settings)) | Self::NewMaterial { settings, .. } => {
                 settings.validate()
@@ -413,7 +422,7 @@ impl Edit {
             } else {
                 "Lasso fill"
             }),
-            Self::FillTarget { .. } => Some("Fill"),
+            Self::FillTarget { .. } | Self::ShapePaint { .. } => Some("Fill"),
             Self::Gradient(_) => Some("Gradient"),
             Self::MoveTarget { .. } => Some("Move"),
             Self::AffineTarget { .. } | Self::AffineSettingsTarget { .. } => Some("Transform"),
@@ -507,6 +516,11 @@ impl Edit {
                 Self::resolve(&Target::Identity(settings.target), &doc)?;
                 outcome.changed = crate::lasso_paint::apply(&mut doc, points, *settings, cancel)?;
             }
+            Self::ShapePaint { mask, settings } => {
+                Self::resolve(&Target::Identity(settings.target), &doc)?;
+                outcome.changed =
+                    crate::lasso_paint::apply_mask(&mut doc, mask, *settings, cancel)?;
+            }
             Self::Gradient(settings) => {
                 Self::resolve(&Target::Identity(settings.target), &doc)?;
                 outcome.changed = crate::gradient_tool::apply(&mut doc, settings, cancel)?;
@@ -576,6 +590,11 @@ impl Edit {
             Self::Paper(paper) => {
                 doc.paper = *paper;
                 outcome.changed = doc.paper != source.paper;
+                outcome.redraw = false;
+            }
+            Self::Drying(drying) => {
+                doc.drying = *drying;
+                outcome.changed = doc.drying != source.drying;
                 outcome.redraw = false;
             }
             Self::Animation(animation) => {

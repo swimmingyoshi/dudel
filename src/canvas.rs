@@ -183,6 +183,7 @@ impl Dudel {
         self.finish_line_drag();
     }
     pub(crate) fn finish_painted_stroke(&mut self) {
+        let ended = self.stroking;
         self.stroke_snap = None;
         if let Some(id) = self.queued_stroke.take() {
             let record = self.vector_record.take().map(std::sync::Arc::new);
@@ -199,6 +200,9 @@ impl Dudel {
         self.vector_record = None;
         self.stroking = false;
         self.stroke_previous_end = None;
+        if ended {
+            self.note_stroke_for_drying();
+        }
     }
     fn finish_stroke_history(&mut self) {
         if !self.stroking || !self.history.has_pending_stroke() {
@@ -1504,7 +1508,12 @@ impl Dudel {
         self.texture
             .set_viewport(self.canvas_area, self.view(self.canvas_area));
         self.preview.note_damage(self.dirty, &self.dirty_region);
-        self.model_view.note_damage(self.dirty, &self.dirty_region);
+        // The 3D model may have been drawn earlier in this frame: it is
+        // drawn again in the next, or a fill or a stroke's last dabs would
+        // wait on the model until something else asked for a frame.
+        if self.model_view.note_damage(self.dirty, &self.dirty_region) && self.model_shown() {
+            ctx.request_repaint();
+        }
         let scene = self.reference_layers.display_document(&self.doc);
         let mask_view = self.mask_view_document();
         let base = mask_view.as_ref().or(scene.as_ref()).unwrap_or(&self.doc);

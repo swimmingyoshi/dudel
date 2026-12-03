@@ -998,6 +998,40 @@ impl StrokeBuffer {
             *entry = (pixel.try_into().unwrap(), 0.0);
         }
     }
+    /// A wet dab's state for a pixel: its color before the stroke, and how
+    /// strongly the stroke has glazed it (`dab_rows::NOT_GLAZED` when it
+    /// does not glaze), decided by `glazes` when the stroke first touches it.
+    pub fn wet_state_at(
+        &mut self,
+        layer: usize,
+        x: usize,
+        y: usize,
+        pixel: &[u8],
+        glazes: bool,
+    ) -> &mut PixelState {
+        let key = (layer, x / 32, y / 32);
+        let block = if let Some((cached_key, block)) = self.cached
+            && cached_key == key
+        {
+            block
+        } else {
+            let block = self.block(key);
+            self.cached = Some((key, block));
+            block
+        };
+        let entry = &mut self.blocks[block][(y % 32) * 32 + x % 32];
+        if entry.1 < 0.0 {
+            *entry = (
+                pixel.try_into().unwrap(),
+                if glazes {
+                    0.0
+                } else {
+                    crate::dab_rows::NOT_GLAZED
+                },
+            );
+        }
+        entry
+    }
     /// Where each symmetry copy of `sample` moved since the previous dab.
     pub fn blend_moves(
         &mut self,
