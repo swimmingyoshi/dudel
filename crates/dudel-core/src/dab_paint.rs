@@ -93,7 +93,7 @@ impl Copies {
             *row
         };
         buffer.prefix_pass = prefix;
-        doc.paint_dab_rows(
+        let parts = doc.paint_dab_rows(
             raster,
             &settings.brush,
             settings.color,
@@ -104,12 +104,20 @@ impl Copies {
         );
         buffer.prefix_pass = false;
         if !prefix && raster.left <= raster.right && *row <= raster.bottom {
-            result.changed_region.include([
-                raster.left as usize,
-                *row as usize,
-                raster.right as usize + 1,
-                last as usize + 1,
-            ]);
+            match parts {
+                // Only the pixels the dab before had not painted.
+                Some(parts) => {
+                    for part in parts {
+                        result.changed_region.include(part);
+                    }
+                }
+                None => result.changed_region.include([
+                    raster.left as usize,
+                    *row as usize,
+                    raster.right as usize + 1,
+                    last as usize + 1,
+                ]),
+            }
         }
         *row = last + 1;
         if *row > raster.bottom {
@@ -698,6 +706,7 @@ mod tests {
             let mut painted = doc.clone();
             let mut whole = StrokeBuffer::default();
             let mut buffer = StrokeBuffer::default();
+            let mut shown = doc.layers[0].pixels.as_slice().to_vec();
             for &sample in &dabs {
                 for ([x, y], map) in
                     settings
@@ -715,8 +724,24 @@ mod tests {
                 }
                 whole.paint(&mut painted, sample, &settings);
                 let mut cursor = buffer.begin_dab(&doc, sample, settings.clone()).unwrap();
-                while !cursor.step(&mut buffer, &mut doc, 2).unwrap().complete {}
+                loop {
+                    let step = cursor.step(&mut buffer, &mut doc, 2).unwrap();
+                    // The display, updated only where the dab says it painted.
+                    for &[left, top, right, bottom] in step.changed_region.rects() {
+                        for y in top..bottom {
+                            for x in left..right {
+                                let index = y * doc.width + x;
+                                shown[index * 4..index * 4 + 4]
+                                    .copy_from_slice(&doc.layers[0].pixels.rgba(index));
+                            }
+                        }
+                    }
+                    if step.complete {
+                        break;
+                    }
+                }
             }
+            assert_eq!(shown, doc.layers[0].pixels.as_slice(), "case {case}");
             let solid = case != 5;
             assert_eq!(
                 buffer.solid.iter().any(Option::is_some),

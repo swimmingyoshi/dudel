@@ -737,7 +737,42 @@ Still open:
       brush slow enough can hit it. Better: hold pen samples (not dabs)
       when the queue is that long, or merge waiting dabs, rather than
       dropping the stroke.
-- [ ] Display damage is still each dab's whole box (104 µs a dab and
-      35 MiB of uploads for the 300 px stroke); the new runs' box would do.
 - [ ] Image tips (not one run per row) and partial flow still repaint the
       whole dab.
+
+### Second pass (2026-12-03)
+
+The owner still felt the 300 px Pixel pencil. Timing inside the dab showed
+paint itself at 36 µs and finding the new runs at about 90 µs: four binary
+searches a row, some 12,000 tip tests a dab. Every pixel dab sits on the
+pixel grid alike (center on a pixel's corner or middle), where each
+difference the tip test takes is exact, so the tip's rows are now measured
+once a stroke (`dab_rows::Shape`, per thread) and each dab's new runs are
+whole-number arithmetic. Test `measured_tip_rows_give_exactly_the_new_pixels`
+checks them against the tip pixel by pixel (7 tips, 3 symmetry maps, 5
+directions); the stroke images are byte-identical.
+
+The dab also reports only what it painted (`run_bands`: one rectangle per
+32-row band), checked by rebuilding the display from the damage alone in
+`solid_pixel_dabs_skip_painted_pixels_without_changing_any`.
+
+| 300 px, 2048 canvas | queue per dab | frames p95 | display |
+|---|---|---|---|
+| before | 127 µs | 8.1 ms | 106 µs a dab, 57 MiB |
+| tip rows measured once | 42 µs | 3.7 ms | unchanged |
+
+- [ ] **The display is now most of it** (650 ms of a 1 s stroke). A display
+      update covers about 45 dabs; `Damage` merges their thin bands into one
+      186 × 300 box (`LIMIT` 8, merge at 5/4 area), which is over
+      `SMALL_FOOTPRINT` (16,384 px), so each update recomposites the whole
+      box off the cached path, about 5 ms each. Keep damage as 32 px tiles
+      for the display, or let `update_small` take several mid-sized
+      rectangles.
+- [ ] Display compositing costs about 90 ns a pixel. CSP composites in
+      8-bit integers with exact /255 rounding and skips empty coverage 8
+      pixels at a time (CSP_COMPARISON row 13, backlog O8).
+- [ ] Spacing: CSP and Krita space even hard aliased brushes by a share of
+      their size (CSP's default interval is 10%), so a 300 px brush lays a
+      dab every few pixels, not every pixel. For a 300 px disc a 4 px step
+      leaves edges within 0.02 px of the swept shape. Changes the look
+      slightly, so an owner decision.

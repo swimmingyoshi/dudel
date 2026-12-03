@@ -177,6 +177,9 @@ fn new_pixel_runs(raster: &DabRaster, brush: &Brush, rect: [i32; 4]) -> Option<V
     }
     let [left, top, right, bottom] = rect;
     let now = raster.position;
+    if let Some(runs) = runs_from_shape(raster, brush, before, rect) {
+        return Some(runs);
+    }
     let inside = |center, x, y| pixel_inside(raster, brush, center, x, y);
     // The first x from `from` toward `to` where `inside` is `want`, if any,
     // given it changes once at most between them.
@@ -244,6 +247,146 @@ fn new_pixel_runs(raster: &DabRaster, brush: &Brush, rect: [i32; 4]) -> Option<V
     Some(runs)
 }
 
+/// The pixel a pixel dab's center is in, and where in it, when the center
+/// lies on a pixel's corner or middle (all pixel dabs do). Every difference
+/// `pixel_inside` takes from such a center is exact, so it answers the same
+/// at the same offset from the pixel wherever the dab is.
+fn grid_cell(center: [f32; 2]) -> Option<([i32; 2], f32)> {
+    const FAR: f32 = (1 << 21) as f32;
+    let cell = [center[0].floor(), center[1].floor()];
+    let within = center[0] - cell[0];
+    ((within == 0.0 || within == 0.5)
+        && center[1] - cell[1] == within
+        && center[0].abs() < FAR
+        && center[1].abs() < FAR)
+        .then_some(([cell[0] as i32, cell[1] as i32], within))
+}
+
+/// A pixel tip's rows, worked out once for a stroke: the first and last
+/// pixel of each, from the pixel holding the dab's center.
+struct Shape {
+    key: [u32; 11],
+    /// The row `rows[0]` is, from the center's pixel.
+    top: i32,
+    rows: Vec<Option<[i32; 2]>>,
+}
+
+impl Shape {
+    fn row(&self, dy: i32) -> Option<[i32; 2]> {
+        *usize::try_from(dy - self.top)
+            .ok()
+            .and_then(|i| self.rows.get(i))?
+    }
+
+    /// The rows of `raster`'s tip with its center at `within` of a pixel;
+    /// none if a row is not one run or the tip reaches further than its size
+    /// says.
+    fn measure(raster: &DabRaster, brush: &Brush, within: f32, key: [u32; 11]) -> Option<Self> {
+        let reach = (raster.radius * brush.aspect.max(1.0) * std::f32::consts::SQRT_2).ceil();
+        if !reach.is_finite() || reach > 4096.0 {
+            return None;
+        }
+        let reach = reach as i32 + 2;
+        let inside = |x, y| pixel_inside(raster, brush, [within; 2], x, y);
+        let mut rows = Vec::with_capacity(2 * reach as usize + 1);
+        for y in -reach..=reach {
+            let painted: Vec<i32> = (-reach..=reach).filter(|&x| inside(x, y)).collect();
+            let row = match (painted.first(), painted.last()) {
+                (Some(&l), Some(&r)) => {
+                    // One run, inside the reach.
+                    if r - l + 1 != painted.len() as i32
+                        || l == -reach
+                        || r == reach
+                        || y.abs() == reach
+                    {
+                        return None;
+                    }
+                    Some([l, r])
+                }
+                _ => None,
+            };
+            rows.push(row);
+        }
+        Some(Shape {
+            key,
+            top: -reach,
+            rows,
+        })
+    }
+}
+
+thread_local! {
+    static SHAPE: std::cell::RefCell<Option<std::rc::Rc<Shape>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// `new_pixel_runs` from the tip's rows measured once a stroke, when both
+/// dabs sit on the pixel grid alike: whole numbers only, where the search
+/// asks the tip about a dozen pixels a row. The same runs, a 300 px dab in a
+/// few microseconds.
+fn runs_from_shape(
+    raster: &DabRaster,
+    brush: &Brush,
+    before: [f32; 2],
+    rect: [i32; 4],
+) -> Option<Vec<[i32; 4]>> {
+    let (now, within) = grid_cell(raster.position)?;
+    let (was, within_before) = grid_cell(before)?;
+    if within != within_before {
+        return None;
+    }
+    let [m0, m1, m2, m3] = raster.map;
+    let key = [
+        raster.radius,
+        m0,
+        m1,
+        m2,
+        m3,
+        raster.sin,
+        raster.cos,
+        brush.aspect,
+        within,
+        brush.tip as u8 as f32,
+        0.0,
+    ]
+    .map(f32::to_bits);
+    let shape = SHAPE.with(|cell| {
+        let mut cached = cell.borrow_mut();
+        if let Some(shape) = cached.as_ref().filter(|s| s.key == key) {
+            return Some(shape.clone());
+        }
+        let shape = std::rc::Rc::new(Shape::measure(raster, brush, within, key)?);
+        *cached = Some(shape.clone());
+        Some(shape)
+    })?;
+    let [left, top, right, bottom] = rect;
+    const EMPTY: [i32; 4] = [1, 0, 1, 0];
+    let runs = (top..=bottom)
+        .map(|y| {
+            let Some([l, r]) = shape
+                .row(y - now[1])
+                .map(|[l, r]| [(now[0] + l).max(left), (now[0] + r).min(right)])
+                .filter(|[l, r]| l <= r)
+            else {
+                return EMPTY;
+            };
+            let Some([bl, br]) = shape.row(y - was[1]).map(|[l, r]| [was[0] + l, was[0] + r])
+            else {
+                return [l, r, 1, 0];
+            };
+            // This row's run less the one the dab before painted.
+            let (a, b) = ([l, r.min(bl - 1)], [l.max(br + 1), r]);
+            match (a[0] <= a[1], b[0] <= b[1]) {
+                (true, true) => [a[0], a[1], b[0], b[1]],
+                (true, false) => [a[0], a[1], 1, 0],
+                (false, true) => [b[0], b[1], 1, 0],
+                (false, false) => EMPTY,
+            }
+        })
+        .collect();
+    Some(runs)
+}
+
 /// A dab's pass over its rows, once the layer and the selection allow it:
 /// what each way of painting needs to know.
 #[derive(Clone, Copy)]
@@ -288,7 +431,7 @@ impl Document {
         buffer: Option<&mut StrokeBuffer>,
         first_row: i32,
         last_row: i32,
-    ) {
+    ) -> Option<Vec<[usize; 4]>> {
         let paper = self.paper;
         let [x, y] = raster.position;
         let radius = raster.radius;
@@ -305,7 +448,7 @@ impl Document {
             || !layer.visible
             || (target.is_raster() && erase && layer.alpha_locked)
         {
-            return;
+            return None;
         }
         // Materials change how paint lands on raster pixels (`material`).
         let material = layer
@@ -342,7 +485,7 @@ impl Document {
             && buffer.as_ref().is_some_and(|b| b.is_prefix_pass())
         {
             prefix_coverage_rows(raster, brush, active, buffer.unwrap(), first_row, last_row);
-            return;
+            return None;
         }
         // The eraser end still erases with a smudge or blur brush.
         let blending = !brush.blend.is_paint() && !erase;
@@ -382,7 +525,7 @@ impl Document {
             bottom = bottom.min(selection.bottom as i32 - 1);
         }
         if left > right || top > bottom {
-            return;
+            return None;
         }
         let coverage = Coverage {
             raster,
@@ -487,10 +630,38 @@ impl Document {
                 buffer,
                 standing.as_deref(),
             );
+            None
         } else {
             paint_rows(layer, &pass, &coverage_at, drawn.as_ref(), buffer);
+            runs.map(|runs| run_bands(&runs, top))
         }
     }
+}
+
+/// Where new pixel runs from row `top` lie: one rectangle (left, top, right,
+/// bottom, the last two past the end) per 32-row band of the canvas that
+/// has any. A pixel dab a pixel along mostly paints a thin crescent, so the
+/// display updates that, not the whole dab.
+fn run_bands(runs: &[[i32; 4]], top: i32) -> Vec<[usize; 4]> {
+    const BAND: i32 = 32;
+    let mut bands: Vec<[usize; 4]> = Vec::new();
+    for (i, &[l1, r1, l2, r2]) in runs.iter().enumerate() {
+        let y = top + i as i32;
+        let (l, r) = match (l1 <= r1, l2 <= r2) {
+            (true, true) => (l1.min(l2), r1.max(r2)),
+            (true, false) => (l1, r1),
+            (false, true) => (l2, r2),
+            (false, false) => continue,
+        };
+        let rect = [l as usize, y as usize, r as usize + 1, y as usize + 1];
+        match bands.last_mut() {
+            Some(band) if band[1] as i32 / BAND == y / BAND => {
+                *band = [band[0].min(rect[0]), band[1], band[2].max(rect[2]), rect[3]];
+            }
+            _ => bands.push(rect),
+        }
+    }
+    bands
 }
 
 /// A stroke buffer's first pass for a plain round tip with nothing else to
@@ -967,5 +1138,74 @@ fn paint_rows(
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The runs from a tip measured once hold exactly the pixels the dab
+    /// paints and the dab before did not, as asking the tip pixel by pixel.
+    #[test]
+    fn measured_tip_rows_give_exactly_the_new_pixels() {
+        use crate::brush::Tip;
+        let mut checked = 0;
+        for (size, tip, angle, aspect) in [
+            (1.0, Tip::Round, 0.0, 1.0),
+            (2.0, Tip::Square, 0.0, 1.0),
+            (7.0, Tip::Round, 0.0, 1.0),
+            (24.0, Tip::Round, 0.0, 1.0),
+            (31.0, Tip::Square, 30.0, 0.6),
+            (48.0, Tip::Round, 70.0, 0.4),
+            (300.0, Tip::Round, 0.0, 1.0),
+        ] {
+            let brush = Brush {
+                size,
+                tip,
+                angle,
+                aspect,
+                pixel: true,
+                pressure_size: false,
+                ..Brush::default()
+            };
+            let maps = [
+                [1.0, 0.0, 0.0, 1.0],
+                [-1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, -1.0, 0.0],
+            ];
+            for map in maps {
+                for step in [[1, 0], [0, -1], [1, 1], [-1, 1], [0, 0]] {
+                    let center = |x: i32, y: i32| {
+                        let offset = if size as i32 % 2 == 0 { 0.0 } else { 0.5 };
+                        crate::stroke::Sample {
+                            x: x as f32 + offset,
+                            y: y as f32 + offset,
+                            pressure: 1.0,
+                            ..Default::default()
+                        }
+                    };
+                    let (x, y) = (400, 380);
+                    let before = DabRaster::new(center(x, y), &brush, map, 1000, 1000);
+                    let mut raster =
+                        DabRaster::new(center(x + step[0], y + step[1]), &brush, map, 1000, 1000);
+                    raster.covered = Some(before.position);
+                    let rect = [raster.left, raster.top, raster.right, raster.bottom];
+                    let runs = runs_from_shape(&raster, &brush, before.position, rect)
+                        .expect("pixel dabs sit on the grid");
+                    for py in rect[1]..=rect[3] {
+                        let [l1, r1, l2, r2] = runs[(py - rect[1]) as usize];
+                        for px in rect[0]..=rect[2] {
+                            let new = pixel_inside(&raster, &brush, raster.position, px, py)
+                                && !pixel_inside(&raster, &brush, before.position, px, py);
+                            let listed = (l1..=r1).contains(&px) || (l2..=r2).contains(&px);
+                            assert_eq!(listed, new, "{size} {tip:?} {map:?} {step:?} at {px},{py}");
+                        }
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 7 * 3 * 5);
     }
 }
