@@ -588,7 +588,15 @@ impl StrokeBuffer {
             && doc
                 .layers
                 .get(doc.active)
-                .is_some_and(|layer| !settings.target.is_raster() || layer.material.is_none())
+                // A watercolor layer takes plain paint as a plain layer does;
+                // thick paint builds relief from each dab's coverage and dry
+                // media add their tooth.
+                .is_some_and(|layer| {
+                    !settings.target.is_raster()
+                        || layer.material.as_ref().is_none_or(|material| {
+                            material.kind() == crate::material::Kind::Watercolor
+                        })
+                })
             && (doc.paper.is_none() || (raster.paper_response <= 0.0 && raster.granulation <= 0.0));
         let now = solid.then(|| SolidDab {
             position: raster.position,

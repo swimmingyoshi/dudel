@@ -761,6 +761,18 @@ The dab also reports only what it painted (`run_bands`: one rectangle per
 | before | 127 µs | 8.1 ms | 106 µs a dab, 57 MiB |
 | tip rows measured once | 42 µs | 3.7 ms | unchanged |
 
+On the **Watercolor sheet** template (owner, 2026-12-03, screen recording:
+the line drew in seconds behind the pen) both layers are watercolor layers,
+and the skip above was off on any material layer, so every dab repainted
+its whole disc: 981 µs a dab, 4,048 dabs behind at pen lift, 6.3 s to catch
+up (profile case "Pixel pencil 300 px, Watercolor sheet"). Plain paint lands
+on a watercolor layer as on a plain one, so the skip now applies there too
+(thick paint builds relief from each dab's coverage and dry media add
+tooth, so those still repaint): 42 µs a dab, never behind, frames p95
+4.3 ms, the same image.
+
+- [ ] Pixel brushes on thick paint and dry media layers still repaint each
+      whole dab.
 - [ ] **The display is now most of it** (650 ms of a 1 s stroke). A display
       update covers about 45 dabs; `Damage` merges their thin bands into one
       186 × 300 box (`LIMIT` 8, merge at 5/4 area), which is over

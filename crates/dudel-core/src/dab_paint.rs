@@ -628,6 +628,8 @@ mod tests {
             (2.0, Tip::Square, 0.0, false, Mode::Off, false, 0.8),
             (48.0, Tip::Round, 0.0, false, Mode::Off, false, 1.0),
             (44.0, Tip::Square, 20.0, true, Mode::Off, true, 1.0),
+            // On a watercolor layer (the Watercolor sheet template's).
+            (40.0, Tip::Round, 0.0, false, Mode::Off, false, 1.0),
         ];
         for (case, (size, tip, angle, erase, mode, select, opacity)) in
             cases.into_iter().enumerate()
@@ -655,6 +657,11 @@ mod tests {
                     200,
                     if i % 5 == 0 { 0 } else { 210 },
                 ]);
+            }
+            if case == 8 {
+                doc.layers[0].material = Some(crate::material::Material::new(
+                    crate::material::Settings::new(crate::material::Kind::Watercolor),
+                ));
             }
             if select {
                 doc.selection = Some(crate::selection::Selection {

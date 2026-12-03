@@ -244,6 +244,17 @@ fn cases() -> Vec<Case> {
                 Some(300.0),
             )
         },
+        // The owner's report of 2026-12-03: the same on the Watercolor
+        // sheet template (cold-pressed paper, watercolor layers).
+        Case {
+            layer: Some(Kind::Watercolor),
+            canvas: [2400, 1800],
+            ..case(
+                "Pixel pencil 300 px, Watercolor sheet",
+                Some("Pixel pencil"),
+                Some(300.0),
+            )
+        },
         Case {
             paper: false,
             canvas: [2048, 2048],
