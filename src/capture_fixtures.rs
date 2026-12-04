@@ -69,6 +69,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-model-side",
     "--capture-model-side-classic",
     "--capture-model-chooser",
+    "--capture-model-layer",
     "--capture-new-canvas",
     "--capture-new-canvas-invalid",
     "--capture-new-canvas-presets",
@@ -884,6 +885,9 @@ pub(crate) fn prepare(
         app.canvas_area =
             egui::Rect::from_min_max(egui::pos2(58.0, 90.0), egui::pos2(990.0, 765.0));
         app.toggle_model_side_by_side();
+    }
+    if mode == "--capture-model-layer" {
+        app.model_layer_capture_fixture();
     }
     if mode == "--capture-model-chooser" {
         app.model_capture_fixture();

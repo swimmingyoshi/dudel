@@ -18,7 +18,9 @@ version 1 or 2). Vector layers require `DUDL\x07\r\n`, taking precedence over
 those headers. They retain stroke recordings as metadata and rendered raster
 tiles for display. Text layers require `DUDL\x08\r\n`, taking precedence over all
 the others. They retain their words and layout as metadata and rendered raster tiles
-for display, so opening a project never needs its fonts. The layout after the header is the same. Builds that predate a
+for display, so opening a project never needs its fonts. Projects with 3D
+layers, or with a model remembered by the 3D window, require `DUDL\x09\r\n`,
+taking precedence over all the others; see *3D models* below. The layout after the header is the same. Builds that predate a
 header refuse the file instead of opening it without data they do not know, so a
 resave there cannot silently drop masks, effects, adjustments, fill opacity,
 vector recordings or text. Its payload is:
@@ -67,6 +69,23 @@ bytes or members. Decoding allocates sparse tile grids and one bounded tile
 payload buffer at a time; it does not create whole-layer compatibility buffers.
 Compression is for the whole stream; independent tile compression, random access
 and incremental save updates are not provided by this format.
+
+## 3D models
+
+A 3D layer's metadata carries `model`: `{model, view}`, where `model` is the
+key of an embedded model and `view` holds the camera (`yaw`, `pitch`,
+`distance`, `target`, `field`, `flat`), `shading`, `light`, `clay` and
+`sharp`. Its tiles are the model as last drawn, so opening never draws it.
+The document may carry `model_window`: `{model, view, paint, placement}`,
+the model the 3D window showed for texture painting.
+
+The models follow every other trailer, after the tag `MDLS\x01`: a count (1
+to 64), then for each model its byte length and its bytes in Dudel's own
+form (`model_layer::encode_mesh`: `DMDL`, version 1, name, points, triangles
+with their material, textures as PNG, each once, then materials). A model's
+key is the first 12 bytes of the SHA-256 of those bytes, in hexadecimal.
+Exactly the models the layers and `model_window` name are stored, each once;
+a missing, unused or damaged model fails the load.
 
 ## File-browser preview
 

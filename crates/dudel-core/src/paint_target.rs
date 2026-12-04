@@ -34,6 +34,8 @@ impl Target {
             Some("Show the layer and its folder before painting")
         } else if self.is_raster() && layer.text.is_some() {
             Some(crate::text_layer::BLOCKER)
+        } else if self.is_raster() && layer.model.is_some() {
+            Some(crate::model_layer::BLOCKER)
         } else if self.is_raster() && erase && layer.alpha_locked {
             Some("Unlock transparency before erasing")
         } else {

@@ -249,8 +249,11 @@ and starts on, since each waits until used.
       on the model follows the pointer over the canvas, Texture > Bleed
       edges.
 
-0.8: 3D layers (editable camera, saved in the project). Painting directly on
-the model is decided after that; posable figures are not planned.
+0.8: 3D layers (editable camera, saved in the project), plan in
+[3D_LAYERS_PLAN.md](3D_LAYERS_PLAN.md). Built 2026-12-04: the layer type,
+embedded models and project header v9, Pointer controls with a preview, the
+3D window's model kept with the project, a ruler from a layer's view.
+Posable figures are not planned.
 
 **Releases (owner, 2026-11-26):** as much as possible goes into one release;
 finished work is pushed to master between releases instead of becoming a

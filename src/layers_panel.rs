@@ -1478,6 +1478,9 @@ impl Dudel {
         if layer.text.is_some() {
             summary = format!("Text · {summary}");
         }
+        if layer.model.is_some() {
+            summary = format!("3D · {summary}");
+        }
         if let Some(material) = &layer.material {
             summary = format!("{} · {summary}", material.kind().name());
         }

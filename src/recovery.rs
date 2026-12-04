@@ -124,6 +124,7 @@ impl Dudel {
         {
             let mut document = self.doc.clone();
             document.guides = Some(Box::new(self.guides_record(&document)));
+            self.model_window_record(&mut document);
             self.reference_layers.saved_positions(&self.doc);
             document.references = self.reference_layers.layers.clone();
             let original_path = self.path.clone();

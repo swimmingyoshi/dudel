@@ -71,6 +71,10 @@ impl Texture {
     pub fn size(&self) -> [usize; 2] {
         self.levels[0].0
     }
+    /// The full-size picture, straight RGBA rows.
+    pub fn rgba(&self) -> &[u8] {
+        &self.levels[0].1
+    }
     /// The full-size pixel at `x`, `y`, straight RGBA.
     pub fn texel(&self, x: usize, y: usize) -> [u8; 4] {
         let ([w, _], data) = &self.levels[0];

@@ -662,7 +662,7 @@ impl Dudel {
             let editable = self
                 .input_layer()
                 .and_then(|i| self.doc.layers.get(i))
-                .is_some_and(|l| l.vector.is_some() || l.text.is_some());
+                .is_some_and(|l| l.vector.is_some() || l.text.is_some() || l.model.is_some());
             if menu_item(ui, "Rasterize layer", "", editable) {
                 self.rasterize_layer();
             }

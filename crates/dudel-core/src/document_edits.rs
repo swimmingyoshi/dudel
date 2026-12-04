@@ -122,7 +122,22 @@ pub enum Edit {
         target: crate::document::LayerId,
         text: Box<crate::text_layer::TextLayer>,
     },
-    /// Keep a vector or text layer's pixels and drop what they were drawn from.
+    /// A new 3D layer above the target, with this identity, model and view.
+    NewModel {
+        id: crate::document::LayerId,
+        name: String,
+        model: crate::model_layer::Shared,
+        view: crate::model_layer::View,
+    },
+    /// Give a 3D layer this view and draw it again.
+    SetModel {
+        target: crate::document::LayerId,
+        view: crate::model_layer::View,
+    },
+    /// The model the 3D window shows, kept with the project (None: none).
+    ModelWindow(Option<(crate::model_layer::Shared, crate::model_layer::WindowModel)>),
+    /// Keep a vector, text or 3D layer's pixels and drop what they were
+    /// drawn from.
     Rasterize(crate::document::LayerId),
     /// Give a vector layer's strokes (those in the selection, or all) this
     /// color and/or brush, and redraw them.
@@ -301,6 +316,26 @@ impl Edit {
             0
         }
     }
+    /// Edits that would change a 3D layer's pixels without its view.
+    fn model_blocker(&self, doc: &Document) -> Option<&'static str> {
+        if !doc
+            .layers
+            .get(doc.active)
+            .is_some_and(|l| l.model.is_some())
+        {
+            return None;
+        }
+        match self {
+            Self::Clear { .. }
+            | Self::ClearTarget { .. }
+            | Self::AffineSettingsTarget { .. }
+            | Self::Transform(_)
+            | Self::TransformTarget { .. }
+            | Self::MoveTarget { .. }
+            | Self::AffineTarget { .. } => Some(crate::model_layer::BLOCKER),
+            _ => None,
+        }
+    }
     /// Edits that would change a text layer's pixels without its record.
     fn text_blocker(&self, doc: &Document) -> Option<&'static str> {
         use crate::text_layer::{BLOCKER, whole_layer_blocker};
@@ -322,6 +357,8 @@ impl Edit {
     pub fn validate_arguments(&self) -> Result<(), String> {
         match self {
             Self::NewText { text, .. } | Self::SetText { text, .. } => text.validate(),
+            Self::NewModel { view, .. } | Self::SetModel { view, .. } => view.validate(),
+            Self::ModelWindow(Some((_, window))) => window.validate(),
             Self::LayerBatch(batch) => batch.validate(),
             Self::MaskTransform { operation, .. } => operation.validate(),
             Self::LayerMask {
@@ -449,7 +486,10 @@ impl Edit {
         crate::fill::check_cancel(cancel)?;
         self.validate_arguments()?;
         source.validate()?;
-        if let Some(blocker) = self.text_blocker(source) {
+        if let Some(blocker) = self
+            .text_blocker(source)
+            .or_else(|| self.model_blocker(source))
+        {
             return Err(blocker.into());
         }
         let mut doc = source.clone();
@@ -785,11 +825,70 @@ impl Edit {
                 outcome.changed =
                     crate::vector_layer::restyle(&mut doc, index, *color, brush.as_deref())?;
             }
+            Self::NewModel {
+                id,
+                name,
+                model,
+                view,
+            } => {
+                if doc.layers.iter().any(|layer| layer.id == *id) {
+                    return Err("Layer identity is already present".into());
+                }
+                doc.insert_layer_above()?;
+                let index = doc.active;
+                doc.layers[index].id = *id;
+                doc.layers[index].name = name.trim().chars().take(256).collect();
+                if doc.layers[index].name.is_empty() {
+                    doc.layers[index].name = "3D model".into();
+                }
+                let stored = model.0.clone();
+                let key = stored.key.clone();
+                doc.models.entry(key.clone()).or_insert(stored);
+                let layer = crate::model_layer::ModelLayer {
+                    model: key,
+                    view: *view,
+                };
+                let check = || crate::fill::check_cancel(cancel);
+                crate::model_layer::set(&mut doc, index, layer, &check)?;
+            }
+            Self::SetModel { target, view } => {
+                let index = Self::resolve(&Target::Identity(*target), &doc)?;
+                let Some(model) = doc.layers[index].model.clone() else {
+                    return Err("Select a 3D layer to change its view".into());
+                };
+                if doc.layers[index].locked {
+                    return Err("Layer is locked — unlock it to change its view".into());
+                }
+                let layer = crate::model_layer::ModelLayer {
+                    view: *view,
+                    ..model
+                };
+                let check = || crate::fill::check_cancel(cancel);
+                outcome.changed = crate::model_layer::set(&mut doc, index, layer, &check)?;
+            }
+            Self::ModelWindow(window) => {
+                let next = window.as_ref().map(|(_, w)| w.clone());
+                if let Some((model, window)) = window {
+                    if model.0.key != window.model {
+                        return Err("The 3D window's model does not match".into());
+                    }
+                    doc.models
+                        .entry(model.0.key.clone())
+                        .or_insert(model.0.clone());
+                }
+                outcome.changed = doc.model_window != next;
+                outcome.redraw = false;
+                doc.model_window = next;
+                crate::model_layer::prune(&mut doc);
+            }
             Self::Rasterize(target) => {
                 let index = Self::resolve(&Target::Identity(*target), &doc)?;
                 let layer = &mut doc.layers[index];
-                outcome.changed = layer.vector.take().is_some() | layer.text.take().is_some();
+                outcome.changed = layer.vector.take().is_some()
+                    | layer.text.take().is_some()
+                    | layer.model.take().is_some();
                 outcome.redraw = false;
+                crate::model_layer::prune(&mut doc);
             }
             Self::FolderTarget {
                 target,

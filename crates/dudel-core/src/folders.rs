@@ -160,6 +160,7 @@ impl Document {
         part.width = self.width;
         part.height = self.height;
         part.selection = None;
+        part.models = self.models.clone();
         part.layers.clear();
         for (n, &root) in roots.iter().enumerate() {
             let block = self.block(root);
@@ -302,6 +303,7 @@ impl Document {
         layer.fill = 1.0;
         layer.vector = None;
         layer.text = None;
+        layer.model = None;
         self.layers.remove(lower);
         self.active = lower;
         Ok(())

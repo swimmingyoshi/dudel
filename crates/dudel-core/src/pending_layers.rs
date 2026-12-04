@@ -62,6 +62,8 @@ struct Entry {
     vector: bool,
     /// Text layers refuse pixel edits.
     text: bool,
+    /// So do 3D layers.
+    model: bool,
 }
 
 #[cfg(test)]
@@ -472,6 +474,7 @@ impl PendingLayers {
                 mask: None,
                 vector: false,
                 text: false,
+                model: false,
             },
         );
         crate::document::validate_folder_depths(
@@ -587,6 +590,7 @@ impl PendingLayers {
                     clipped: layer.clipped,
                     vector: layer.vector.is_some(),
                     text: layer.text.is_some(),
+                    model: layer.model.is_some(),
                 })
                 .collect(),
         }
@@ -629,6 +633,7 @@ impl PendingLayers {
                 mask: None,
                 vector: false,
                 text: false,
+                model: false,
             },
         );
         Ok(updated)
@@ -639,6 +644,9 @@ impl PendingLayers {
         let blocker = self.target_blocker(id, crate::paint_target::Target::Raster, false);
         if blocker.is_none() && self.entries.iter().any(|e| e.id == id && e.text) {
             return Some(crate::text_layer::BLOCKER);
+        }
+        if blocker.is_none() && self.entries.iter().any(|e| e.id == id && e.model) {
+            return Some(crate::model_layer::BLOCKER);
         }
         if blocker.is_none() && self.entries.iter().any(|e| e.id == id && e.vector) {
             return Some(

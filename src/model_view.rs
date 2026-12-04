@@ -10,6 +10,7 @@ use crate::{
     egui,
     mesh::{self, Mesh, Texture},
     mesh_render::{self, Camera, Look, Paint, Shading},
+    model_layer::{self, StoredModel},
     rulers::Ruler,
 };
 use std::{
@@ -178,6 +179,8 @@ struct Layout {
 struct Model {
     name: String,
     mesh: Arc<Mesh>,
+    /// The model as kept in a project, once made.
+    stored: Option<Arc<StoredModel>>,
 }
 
 #[derive(Default)]
@@ -228,8 +231,13 @@ pub(crate) struct ModelView {
     layout: Option<Layout>,
     layout_job: Option<Handle<Layout>>,
     place: Option<Handle<Result<Placed, String>>>,
+    /// The model being made ready to keep in the project, and what for.
+    storing: Option<(Storing, StoringJob)>,
     /// What the placing under way is.
     placing: Placing,
+    /// The active layer is a 3D layer of this model: the view can be
+    /// given to it.
+    layer_match: bool,
     /// How far Bleed edges carries colors past the islands, in pixels;
     /// `BLEED` until chosen.
     bleed: Option<u32>,
@@ -271,6 +279,17 @@ pub(crate) struct ModelView {
     dirty_whole: bool,
     /// Screenshots: the pen hovers here, as a share of the picture.
     pub(crate) capture_hover: Option<[f32; 2]>,
+}
+
+type StoringJob = Handle<Result<Arc<StoredModel>, String>>;
+
+/// What a model is being made ready to keep in the project for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Storing {
+    /// Only kept, for the project to remember the window's model.
+    Keep,
+    /// A new 3D layer.
+    Layer,
 }
 
 /// What a placing makes into a layer.
@@ -519,6 +538,9 @@ impl ModelView {
         changed && self.paint && self.model.is_some()
     }
     fn show(&mut self, name: String, mesh: Mesh) {
+        self.show_shared(name, Arc::new(mesh), None);
+    }
+    fn show_shared(&mut self, name: String, mesh: Arc<Mesh>, stored: Option<Arc<StoredModel>>) {
         *self = Self {
             open: true,
             paint: self.paint && mesh.has_uv,
@@ -538,10 +560,7 @@ impl ModelView {
             // A stroke under way still ends as strokes do.
             model_stroke: self.model_stroke,
             pen_frame: self.pen_frame,
-            model: Some(Model {
-                name,
-                mesh: Arc::new(mesh),
-            }),
+            model: Some(Model { name, mesh, stored }),
             ..Self::default()
         };
     }
@@ -985,6 +1004,10 @@ const PUCK_GAP: f32 = 6.0;
 struct Asked {
     open: bool,
     place: bool,
+    /// Place the view as plain pixels, wearing what it wears now.
+    picture: bool,
+    /// Give the active 3D layer this view.
+    apply: bool,
     /// Place a shading guide from the light.
     guide: bool,
     ruler: Option<bool>,
@@ -1340,8 +1363,25 @@ fn camera_ui(view: &mut ModelView, ui: &mut egui::Ui) {
 fn drawing_ui(view: &mut ModelView, ui: &mut egui::Ui, asked: &mut Asked) {
     ui.horizontal_wrapped(|ui| {
         asked.place = ui
-            .add_enabled(view.place.is_none(), egui::Button::new("Place as layer"))
-            .on_hover_text("Draws this view on a new layer, framed as here")
+            .add_enabled(
+                !view.storing.as_ref().is_some_and(|(s, _)| *s == Storing::Layer),
+                egui::Button::new("Place as 3D layer"),
+            )
+            .on_hover_text(
+                "A 3D layer framed as here: the model is kept in the project, and its                  view, light and look can be changed later with the Pointer tool",
+            )
+            .clicked();
+        if view.layer_match {
+            asked.apply = ui
+                .button("Apply to 3D layer")
+                .on_hover_text("Gives the selected 3D layer this view, light and look")
+                .clicked();
+        }
+        asked.picture = ui
+            .add_enabled(view.place.is_none(), egui::Button::new("Place as picture"))
+            .on_hover_text(
+                "Draws this view on a new plain layer, as it looks here (wearing the                  canvas too, in Paint), to paint over freely",
+            )
             .clicked();
         if view.shading_guides {
             asked.guide = ui
@@ -1732,7 +1772,16 @@ impl Dudel {
             && let Some((name, job)) = view.load.take()
         {
             match joined(job.join()) {
-                Ok(mesh) => view.show(name, mesh),
+                Ok(mesh) => {
+                    view.show(name.clone(), mesh);
+                    // Ready to keep in the project, and to place as a layer.
+                    if let Some(mesh) = view.model.as_ref().map(|m| m.mesh.clone()) {
+                        view.storing = Some((
+                            Storing::Keep,
+                            background::spawn(move || StoredModel::new(&name, mesh).map(Arc::new)),
+                        ));
+                    }
+                }
                 Err(error) => view.error = Some(error),
             }
         }
@@ -1781,6 +1830,30 @@ impl Dudel {
             }
             view.layout = Some(layout);
         }
+        if view
+            .storing
+            .as_ref()
+            .is_some_and(|(_, j)| wait || j.is_finished())
+            && let Some((storing, job)) = view.storing.take()
+        {
+            match joined(job.join()) {
+                Ok(stored) => {
+                    let same = view
+                        .model
+                        .as_mut()
+                        .filter(|m| Arc::ptr_eq(&m.mesh, &stored.mesh));
+                    if let Some(model) = same {
+                        model.stored = Some(stored.clone());
+                        match storing {
+                            Storing::Keep => {}
+                            Storing::Layer => self.add_model_layer(stored),
+                        }
+                    }
+                }
+                Err(error) => self.status = format!("3D model: {error}"),
+            }
+        }
+        let view = &mut self.model_view;
         if view.place.as_ref().is_some_and(|j| wait || j.is_finished())
             && let Some(job) = view.place.take()
         {
@@ -2113,6 +2186,132 @@ impl Dudel {
         self.status = "Drawing the shading guide…".into();
     }
 
+    /// Records the window's model, view and texture placement in a copy of
+    /// the document being saved, so the project opens with it.
+    pub(crate) fn model_window_record(&self, document: &mut Document) {
+        let view = &self.model_view;
+        let kept = view.model.as_ref().and_then(|m| m.stored.clone());
+        document.model_window = kept.as_ref().map(|stored| model_layer::WindowModel {
+            model: stored.key.clone(),
+            view: self.layer_view([document.width, document.height]),
+            paint: view.paint,
+            placement: view.placement,
+        });
+        if let Some(stored) = kept {
+            document.models.entry(stored.key.clone()).or_insert(stored);
+        }
+    }
+
+    /// Brings back the window's model as the project last kept it.
+    pub(crate) fn restore_model_window(&mut self) {
+        let Some(window) = self.doc.model_window.clone() else {
+            return;
+        };
+        let Some(stored) = self.doc.models.get(&window.model).cloned() else {
+            return;
+        };
+        let view = &mut self.model_view;
+        let has_uv = stored.mesh.has_uv;
+        view.show_shared(stored.name.clone(), stored.mesh.clone(), Some(stored));
+        view.open = true;
+        view.chooser = false;
+        view.camera = window.view.camera;
+        view.look.shading = window.view.shading;
+        view.look.light = window.view.light;
+        view.look.clay = window.view.clay;
+        view.sharp = Some(window.view.sharp);
+        view.paint = window.paint && has_uv;
+        view.mode = if view.paint { Mode::Paint } else { Mode::Look };
+        view.placement = window.placement;
+    }
+
+    /// Shows a 3D layer's model in the window, seen as the layer sees it.
+    pub(crate) fn open_model_layer_in_window(&mut self, index: usize) {
+        let Some(record) = self.doc.layers.get(index).and_then(|l| l.model.clone()) else {
+            return;
+        };
+        let Some(stored) = self.doc.models.get(&record.model).cloned() else {
+            return;
+        };
+        let name = self.doc.layers[index].name.clone();
+        let same = self
+            .model_view
+            .model
+            .as_ref()
+            .and_then(|m| m.stored.as_ref())
+            .is_some_and(|s| s.key == stored.key);
+        let view = &mut self.model_view;
+        if !same {
+            view.show_shared(name, stored.mesh.clone(), Some(stored));
+        }
+        view.open = true;
+        view.chooser = false;
+        view.mode = Mode::Look;
+        view.camera = record.view.camera;
+        view.look.shading = record.view.shading;
+        view.look.light = record.view.light;
+        view.look.clay = record.view.clay;
+        view.sharp = Some(record.view.sharp);
+        view.paint = false;
+    }
+
+    /// The window's view as a 3D layer's.
+    fn layer_view(&self, canvas: [usize; 2]) -> model_layer::View {
+        let view = &self.model_view;
+        model_layer::View {
+            camera: view.camera,
+            shading: view.look.shading,
+            light: view.look.light,
+            clay: view.look.clay,
+            sharp: view.sharp(canvas),
+        }
+    }
+
+    /// Places the model as a 3D layer, once it is ready to keep.
+    fn place_model_layer(&mut self) {
+        let view = &mut self.model_view;
+        let Some(model) = &view.model else {
+            return;
+        };
+        if let Some(stored) = model.stored.clone() {
+            self.add_model_layer(stored);
+            return;
+        }
+        if let Some((storing, _)) = &mut view.storing {
+            // Made ready already: placed as soon as it is.
+            *storing = Storing::Layer;
+            self.status = "Making the model ready to keep in the project…".into();
+            return;
+        }
+        let (name, mesh) = (model.name.clone(), model.mesh.clone());
+        view.storing = Some((
+            Storing::Layer,
+            background::spawn(move || StoredModel::new(&name, mesh).map(Arc::new)),
+        ));
+        self.status = "Making the model ready to keep in the project…".into();
+    }
+
+    fn add_model_layer(&mut self, stored: Arc<StoredModel>) {
+        let view = self.layer_view([self.doc.width, self.doc.height]);
+        let name = self
+            .model_view
+            .model
+            .as_ref()
+            .map_or_else(|| stored.name.clone(), |m| m.name.clone());
+        self.finish_layer_rename(true);
+        self.close_input_gestures();
+        self.dispatch_document_edit(
+            crate::document_edits::Edit::NewModel {
+                id: crate::document::LayerId::new(),
+                name,
+                model: model_layer::Shared(stored),
+                view,
+            },
+            "New 3D layer: change its view with the Pointer tool (O)",
+            "No 3D layer created",
+        );
+    }
+
     fn place_model(&mut self) {
         let canvas = [self.doc.width, self.doc.height];
         let view = &mut self.model_view;
@@ -2212,6 +2411,17 @@ impl Dudel {
 
     pub(crate) fn model_view_ui(&mut self, ctx: &egui::Context) {
         self.poll_model(ctx);
+        self.poll_model_turn(ctx);
+        let key = self
+            .active_model_layer()
+            .and_then(|i| self.doc.layers[i].model.as_ref().map(|m| m.model.clone()));
+        self.model_view.layer_match = key.is_some_and(|key| {
+            self.model_view
+                .model
+                .as_ref()
+                .and_then(|m| m.stored.as_ref())
+                .is_some_and(|s| s.key == key)
+        });
         self.end_stale_model_stroke(ctx);
         // With palettes, the 3D model is one of them.
         if self.docked() {
@@ -2406,7 +2616,17 @@ impl Dudel {
             self.toggle_model_side_by_side();
         }
         if asked.place {
+            self.place_model_layer();
+        }
+        if asked.picture {
             self.place_model();
+        }
+        if asked.apply
+            && let Some(index) = self.active_model_layer()
+        {
+            let view = self.layer_view([self.doc.width, self.doc.height]);
+            let id = self.doc.layers[index].id;
+            self.set_model_view(id, view, "Gave the 3D layer the window's view");
         }
         if asked.guide && self.extras.shading_guide {
             self.place_shading_guide();
@@ -3603,6 +3823,184 @@ mod tests {
         assert!((row[0] as i32 - (199 - *row.last().unwrap()) as i32).abs() <= 1);
         app.undo();
         assert_eq!(app.doc.layers.len(), layers);
+    }
+
+    #[test]
+    fn a_3d_layer_keeps_its_view_refuses_brushes_and_rasterizes() {
+        let mut app = with_ball();
+        app.doc = Document::new(200, 120);
+        app.model_view.camera = Camera {
+            yaw: 0.0,
+            pitch: 0.0,
+            ..Camera::default()
+        };
+        let layers = app.doc.layers.len();
+        app.model_view.wait = true;
+        app.place_model_layer();
+        let ctx = egui::Context::default();
+        frame(&mut app, &ctx);
+        app.flush_render_queue();
+        assert_eq!(app.doc.layers.len(), layers + 1, "{}", app.status);
+        let index = app.doc.active;
+        let layer = &app.doc.layers[index];
+        assert_eq!(layer.name, "ball.glb");
+        let model = layer.model.clone().expect("a 3D layer");
+        assert_eq!(model.view.camera, app.model_view.camera);
+        assert_eq!(app.doc.models.len(), 1);
+        let alpha = |app: &Dudel, x: usize, y: usize| {
+            app.doc.layers[app.doc.active].pixels.rgba(y * 200 + x)[3]
+        };
+        assert_eq!(alpha(&app, 100, 60), 255);
+        assert_eq!(alpha(&app, 5, 5), 0);
+        // Brushes stop before a stroke begins.
+        assert_eq!(app.doc.paint_blocker(), Some(model_layer::BLOCKER));
+
+        // A new view draws the layer again, and undoes.
+        let mut view = model.view;
+        view.camera.zoom(0.5);
+        app.dispatch_document_edit(
+            crate::document_edits::Edit::SetModel {
+                target: app.doc.layers[index].id,
+                view,
+            },
+            "Changed",
+            "Not changed",
+        );
+        app.flush_render_queue();
+        assert_eq!(app.doc.layers[index].model.as_ref().unwrap().view, view);
+        let covered = |app: &Dudel| {
+            (0..200 * 120)
+                .filter(|p| app.doc.layers[app.doc.active].pixels.rgba(*p)[3] > 0)
+                .count()
+        };
+        let smaller = covered(&app);
+        app.undo();
+        app.flush_render_queue();
+        assert!(covered(&app) > smaller, "farther away is smaller");
+        assert_eq!(app.doc.layers[index].model, Some(model));
+
+        // Rasterized, it is plain pixels that brushes may paint.
+        let before = covered(&app);
+        app.rasterize_layer();
+        app.flush_render_queue();
+        assert!(app.doc.layers[index].model.is_none());
+        assert!(app.doc.models.is_empty(), "the model is let go");
+        assert_eq!(covered(&app), before);
+        assert_eq!(app.doc.paint_blocker(), None);
+        app.undo();
+        app.flush_render_queue();
+        assert!(app.doc.layers[index].model.is_some());
+        assert_eq!(app.doc.models.len(), 1);
+    }
+
+    #[test]
+    fn the_pointer_turns_a_3d_layer_in_one_undoable_step() {
+        let mut app = with_ball();
+        app.doc = Document::new(200, 120);
+        app.model_view.wait = true;
+        app.place_model_layer();
+        let ctx = egui::Context::default();
+        frame(&mut app, &ctx);
+        app.flush_render_queue();
+        let index = app.doc.active;
+        let before = app.doc.layers[index].model.clone().unwrap();
+        app.select_tool(crate::tools::Tool::Pointer);
+        app.zoom = 1.0;
+        let at = |x: f32| egui::pos2(x, 60.0);
+        assert!(app.model_layer_packet(at(100.0), at(100.0), true, false, true, false, false));
+        assert!(app.model_layer_packet(at(130.0), at(130.0), false, false, true, false, false));
+        // A preview takes the layer's place while the pen moves.
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while app.model_turn_display(&app.doc).is_none() {
+            assert!(Instant::now() < deadline);
+            let _ = ctx.run(Default::default(), |ctx| app.poll_model_turn(ctx));
+            std::thread::yield_now();
+        }
+        let shown = app.model_turn_display(&app.doc).unwrap();
+        assert!(
+            shown.layers[index]
+                .pixels
+                .changed_rect(&app.doc.layers[index].pixels, 200, 120)
+                .is_some()
+        );
+        assert!(app.model_layer_packet(at(160.0), at(160.0), false, true, true, false, false));
+        app.flush_render_queue();
+        let after = app.doc.layers[index].model.clone().unwrap();
+        assert_ne!(after.view.camera.yaw, before.view.camera.yaw, "turned");
+        assert_eq!(after.view.camera.distance, before.view.camera.distance);
+        let _ = ctx.run(Default::default(), |ctx| app.poll_model_turn(ctx));
+        assert!(
+            app.model_turn.is_none(),
+            "drawn in full, the preview is gone"
+        );
+        app.undo();
+        app.flush_render_queue();
+        assert_eq!(app.doc.layers[index].model, Some(before));
+        // Shift moves, Ctrl zooms; other tools leave the layer alone.
+        app.select_tool(crate::tools::Tool::Brush);
+        assert!(!app.model_layer_packet(at(100.0), at(100.0), true, false, true, false, false));
+    }
+
+    #[test]
+    fn showing_the_3d_layer_panel_changes_nothing() {
+        let mut app = crate::Dudel {
+            doc: Document::new(120, 90),
+            ..Default::default()
+        };
+        app.model_layer_capture_fixture();
+        // Odd angles, whose degrees the sliders show rounded.
+        let index = app.doc.active;
+        let mut record = app.doc.layers[index].model.clone().unwrap();
+        record.view.light = [1.234_567, 0.345_678];
+        record.view.camera.field = 0.712_345;
+        app.doc.layers[index].model = Some(record.clone());
+        let steps = app.history.steps();
+        let ctx = egui::Context::default();
+        for _ in 0..4 {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.model_layer_panel_ui(ui));
+            });
+        }
+        app.flush_render_queue();
+        assert_eq!(app.history.steps(), steps);
+        assert_eq!(app.doc.layers[index].model, Some(record));
+    }
+
+    #[test]
+    fn the_project_reopens_with_the_windows_model_and_view() {
+        let mut app = with_ball();
+        app.doc = Document::new(64, 64);
+        app.model_view.camera.orbit([0.4, 0.2]);
+        app.model_view.look.clay = true;
+        app.model_view.placement.offset = [0.25, 0.0];
+        let (name, mesh) = {
+            let model = app.model_view.model.as_ref().unwrap();
+            (model.name.clone(), model.mesh.clone())
+        };
+        app.model_view.model.as_mut().unwrap().stored =
+            Some(Arc::new(StoredModel::new(&name, mesh).unwrap()));
+        let mut kept = app.doc.clone();
+        app.model_window_record(&mut kept);
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("window.dudel");
+        crate::storage::save_project(&path, &kept).unwrap();
+
+        let mut opened = crate::Dudel {
+            doc: crate::storage::load_project(&path).unwrap(),
+            ..Default::default()
+        };
+        opened.restore_model_window();
+        let view = &opened.model_view;
+        let model = view.model.as_ref().expect("the window's model is back");
+        assert_eq!(model.name, "ball.glb");
+        assert_eq!(
+            model.mesh.triangles,
+            app.model_view.model.as_ref().unwrap().mesh.triangles
+        );
+        assert_eq!(view.camera, app.model_view.camera);
+        assert!(view.look.clay);
+        assert_eq!(view.placement, app.model_view.placement);
+        assert!(view.open);
     }
 
     #[test]

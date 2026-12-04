@@ -429,6 +429,7 @@ impl Document {
         // Merged pixels are no longer the strokes of a vector layer.
         self.layers[lower].vector = None;
         self.layers[lower].text = None;
+        self.layers[lower].model = None;
         self.layers.remove(upper);
         self.active = lower;
         Ok(())

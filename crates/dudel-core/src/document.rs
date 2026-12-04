@@ -309,6 +309,10 @@ pub struct Layer {
     /// drawn once (`text_layer`), and other pixel edits are refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<crate::text_layer::TextLayer>,
+    /// A 3D layer keeps a model and its view; its pixels are the model drawn
+    /// (`model_layer`), and other pixel edits are refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<crate::model_layer::ModelLayer>,
     /// What kind of paint the layer holds (`material`): watercolor, dry
     /// media or thick paint; None is a plain layer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -396,6 +400,7 @@ impl Default for Layer {
             adjustment: None,
             vector: None,
             text: None,
+            model: None,
             material: None,
             hold: 1,
             pixels: Default::default(),
@@ -414,7 +419,11 @@ impl Layer {
     /// Raster layers can hold a material; folders, vector, text and
     /// adjustment layers cannot.
     pub fn takes_material(&self) -> bool {
-        !self.folder && self.vector.is_none() && self.text.is_none() && self.adjustment.is_none()
+        !self.folder
+            && self.vector.is_none()
+            && self.text.is_none()
+            && self.model.is_none()
+            && self.adjustment.is_none()
     }
     pub fn has_effects(&self) -> bool {
         self.effects.iter().any(|e| e.enabled)
@@ -762,6 +771,13 @@ pub struct Document {
     /// Where paint is still wet. Never saved.
     #[serde(skip)]
     pub wet: crate::wet::Field,
+    /// The 3D models embedded in the project, by key; saved in the project
+    /// trailer (`model_layer`), never in metadata.
+    #[serde(skip)]
+    pub models: crate::model_layer::Models,
+    /// The model the 3D window shows for texture painting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_window: Option<crate::model_layer::WindowModel>,
 }
 
 /// Final 8-bit output of a premultiplied composite value: on white paper, or
@@ -809,6 +825,8 @@ impl Document {
             animation: None,
             drying: Default::default(),
             wet: Default::default(),
+            models: Default::default(),
+            model_window: None,
         }
     }
 
@@ -851,6 +869,7 @@ impl Document {
                 crate::material::validate(material, [self.width, self.height], layer.folder)?;
             }
         }
+        crate::model_layer::validate_present(self)?;
         if self.layers.iter().any(|layer| {
             layer.pixels.len()
                 != if layer.folder {
@@ -889,6 +908,7 @@ impl Document {
     }
     pub fn validate_metadata(&self) -> Result<(), String> {
         validate_dpi(self.dpi)?;
+        crate::model_layer::validate(self)?;
         self.drying.validate()?;
         if let Some(paper) = &self.paper {
             paper.validate()?;
@@ -1020,6 +1040,9 @@ impl Document {
         self.raster_blocker_for(index).or_else(|| {
             if self.layers[index].text.is_some() {
                 return Some(crate::text_layer::BLOCKER);
+            }
+            if self.layers[index].model.is_some() {
+                return Some(crate::model_layer::BLOCKER);
             }
             self.layers[index].vector.as_ref().map(|_| {
                 "This is a vector layer — draw on it with the brush, or rasterize it (Layer menu) to edit its pixels"
@@ -2218,6 +2241,8 @@ fn compact_layer(before: &Document, after: &Document) -> Option<Option<usize>> {
         || before.drying != after.drying
         || before.animation != after.animation
         || before.canvas_frame != after.canvas_frame
+        || before.model_window != after.model_window
+        || !before.models.keys().eq(after.models.keys())
         || before.layers.len() != after.layers.len()
     {
         return None;
@@ -2242,6 +2267,7 @@ fn compact_layer(before: &Document, after: &Document) -> Option<Option<usize>> {
             || a.adjustment != b.adjustment
             || !crate::vector_layer::same(&a.vector, &b.vector)
             || a.text != b.text
+            || a.model != b.model
             || !crate::layer_mask::same_snapshot(&a.mask, &b.mask)
             || !crate::material::same_settings(&a.material, &b.material)
         {

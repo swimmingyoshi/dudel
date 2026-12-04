@@ -48,9 +48,36 @@ model side by side as two halves; again puts everything back.
 Below the picture's bar, four sections fold open as needed:
 **Texture** (open while painting), **Parts**, **Light & camera** and **Use in
 drawing** (open while looking). The picture has the canvas's shape: **Use in
-drawing > Place as layer** draws exactly that on a new layer. **Draw in its
-perspective** keeps a perspective ruler matched to the view, so strokes
-around the model follow its perspective; turn it off to remove the ruler.
+drawing > Place as 3D layer** puts the model on a new 3D layer, framed
+exactly as there; **Place as picture** draws that view on a plain layer
+instead, wearing the canvas too in Paint. **Draw in its perspective** keeps
+a perspective ruler matched to the view, so strokes around the model follow
+its perspective; turn it off to remove the ruler.
+
+A project keeps the model open in the 3D window, with its view, look and
+where its texture layout lies, and opens with it the next time.
+
+### 3D layers
+
+A 3D layer keeps its model, so its pose can change at any time: a figure or
+an object to draw over, a room for a background. Select the layer and take
+the **Pointer** (**O**): drag on the canvas to turn the model, **Shift** +
+drag to move it, **Ctrl** + drag to zoom. While the pen moves, a quick
+preview stands in for the layer; when it lifts, the layer is drawn in full,
+as one undo step.
+
+The Pointer's panel sets the layer's **Shading**, **Own colors** or
+**Clay**, the light, the field of view and **No perspective**; **Front**,
+**Frame** and **Reset** set the view quickly. **Perspective ruler** adds a
+ruler with the view's vanishing points. **Open in 3D window** shows the
+model there as the layer sees it; after turning it in the window, **Apply to
+3D layer** gives the layer that view.
+
+Brushes, fills and filters leave a 3D layer alone: paint on a layer above
+it, or **Rasterize** it (Layer menu, the Pointer's panel or the bar over the
+canvas) to make it plain pixels. The model is saved inside the project, once
+however many layers use it, so the project opens anywhere. PSD and image
+exports get the layer as it looks.
 
 **Paint on the model:** choose **Paint** and paint on the model in the 3D
 picture. The brush in hand paints the canvas where that point of the model

@@ -52,8 +52,10 @@ crash recovery, built for illustrating on a pen display or tablet.
   make green.
 
 **3D models**
-- Open a **GLB or OBJ** model to turn, light and draw from; place its view as a
-  layer, or keep a perspective ruler matched to it.
+- Open a **GLB or OBJ** model to turn, light and draw from, or keep a
+  perspective ruler matched to it.
+- **3D layers** keep their model inside the project: turn, move and relight it
+  on the canvas with the Pointer at any time.
 - **Texture painting:** see the canvas on the model as its texture while you
   paint, with the model's UV layout over the canvas. Each part of a model can
   paint from its own layer folder: pick it in the list or click it on the model.

@@ -6,6 +6,17 @@ release is a portable ZIP: extract it and run `dudel.exe` (see the
 
 ## Unreleased
 
+- **3D layers.** **Place as 3D layer** in the 3D model window puts the model
+  on a layer that keeps it: with the Pointer, drag on the canvas to turn it,
+  Shift + drag to move it, Ctrl + drag to zoom, and set its shading, light,
+  look and field of view in the Pointer's panel. A quick preview follows the
+  pen and the layer is drawn in full when it lifts, as one undo step.
+  Brushes leave it alone; Rasterize makes it plain pixels. **Place as
+  picture** keeps the old way.
+- Projects keep their 3D models inside, and remember the model open in the
+  3D window with its view and texture placement. Such projects use a new
+  file header that earlier versions refuse rather than open without the
+  models.
 - **Brush Mode** is a list, with Liquify's warp in a second list beside it,
   so a narrow tool panel shows every mode without hiding the settings below.
 

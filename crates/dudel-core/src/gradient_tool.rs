@@ -204,7 +204,9 @@ pub fn apply(
         return Err(blocker.into());
     }
     let layer = &doc.layers[doc.active];
-    if settings.paint_target.is_raster() && (layer.vector.is_some() || layer.text.is_some()) {
+    if settings.paint_target.is_raster()
+        && (layer.vector.is_some() || layer.text.is_some() || layer.model.is_some())
+    {
         return Err(
             "Gradients paint on raster layers — add a new layer, or rasterize this one".into(),
         );

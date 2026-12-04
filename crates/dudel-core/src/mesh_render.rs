@@ -12,7 +12,7 @@ const NEAR: f32 = 0.01;
 
 /// Looks at `target` from `distance` away, turned by `yaw` around the model
 /// and `pitch` above it, in radians. Models have a radius of 1.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Camera {
     pub yaw: f32,
     pub pitch: f32,
@@ -123,7 +123,7 @@ impl Camera {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Shading {
     #[default]
     Smooth,

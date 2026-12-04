@@ -171,6 +171,8 @@ pub fn assemble(
         animation: None,
         drying: Default::default(),
         wet: Default::default(),
+        models: Default::default(),
+        model_window: None,
         canvas_frame: crate::canvas_size::Frame::identity(),
     };
     doc.validate()?;

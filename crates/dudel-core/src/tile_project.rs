@@ -17,6 +17,9 @@ pub const STYLE_MAGIC: &[u8] = b"DUDL\x06\r\n";
 pub const VECTOR_MAGIC: &[u8] = b"DUDL\x07\r\n";
 /// Projects with text layers; older builds would drop their words.
 pub const TEXT_MAGIC: &[u8] = b"DUDL\x08\r\n";
+/// Projects with 3D layers or a 3D window model; older builds would drop
+/// the models.
+pub const MODEL_MAGIC: &[u8] = b"DUDL\x09\r\n";
 /// Which header a project was read from.
 #[derive(Clone, Copy, PartialEq)]
 enum Container {
@@ -26,7 +29,9 @@ enum Container {
 }
 /// The header `doc` is saved with.
 pub fn magic(doc: &Document) -> &'static [u8] {
-    if doc.layers.iter().any(|l| l.text.is_some()) {
+    if !crate::model_layer::used(doc).is_empty() {
+        MODEL_MAGIC
+    } else if doc.layers.iter().any(|l| l.text.is_some()) {
         TEXT_MAGIC
     } else if doc.layers.iter().any(|l| l.vector.is_some()) {
         VECTOR_MAGIC
@@ -115,6 +120,7 @@ fn encode_with(
         }
     }
     crate::reference_layers::encode_trailer(&doc.references, &mut gzip, &check)?;
+    crate::model_layer::encode_trailer(doc, &mut gzip, &check)?;
     check()?;
     gzip.finish().map_err(|e| e.to_string())?;
     check()?;
@@ -229,12 +235,18 @@ fn decode_inner(
         tag = next_trailer(&mut gzip)?;
     }
     if let Some(found) = tag {
+        if &found == crate::model_layer::TRAILER {
+            if !doc.references.is_empty() {
+                return Err("Reference layer images are missing".into());
+            }
+            return finish(gzip, doc, Some(found));
+        }
         if &found != MASK_TRAILER {
             if &found == crate::reference_layers::TRAILER
                 || &found == crate::reference_layers::STACK_TRAILER
             {
                 read_references(&mut doc, &mut gzip, single_layer_budget)?;
-                return binary_project::finish_decode(gzip, doc);
+                return finish(gzip, doc, None);
             }
             return Err("Unexpected trailing project payload".into());
         }
@@ -255,17 +267,44 @@ fn decode_inner(
         )?);
         tag = next_trailer(&mut gzip)?;
         if let Some(found) = tag {
+            if &found == crate::model_layer::TRAILER {
+                if !doc.references.is_empty() {
+                    return Err("Reference layer images are missing".into());
+                }
+                return finish(gzip, doc, Some(found));
+            }
             if &found != crate::reference_layers::TRAILER
                 && &found != crate::reference_layers::STACK_TRAILER
             {
                 return Err("Unexpected trailing project payload".into());
             }
             read_references(&mut doc, &mut gzip, single_layer_budget)?;
-            return binary_project::finish_decode(gzip, doc);
+            return finish(gzip, doc, None);
         }
     }
     if !doc.references.is_empty() {
         return Err("Reference layer images are missing".into());
+    }
+    finish(gzip, doc, None)
+}
+/// Read the embedded 3D models when they follow (`tag`, or the next tag
+/// when None), then check the end of the payload.
+fn finish<R: Read>(
+    mut gzip: GzDecoder<std::io::BufReader<R>>,
+    mut doc: Document,
+    tag: Option<[u8; 5]>,
+) -> Result<Document, String> {
+    let tag = match tag {
+        Some(tag) => Some(tag),
+        None if crate::model_layer::used(&doc).is_empty() => None,
+        None => next_trailer(&mut gzip)?,
+    };
+    match tag {
+        Some(found) if &found == crate::model_layer::TRAILER => {
+            crate::model_layer::decode_trailer(&mut doc, &mut gzip)?;
+        }
+        Some(_) => return Err("Unexpected trailing project payload".into()),
+        None => {}
     }
     binary_project::finish_decode(gzip, doc)
 }

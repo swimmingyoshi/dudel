@@ -619,6 +619,10 @@ impl Dudel {
     /// while drawing.
     fn pointer_panel_ui(&mut self, ui: &mut egui::Ui) {
         self.picked_lines_ui(ui);
+        if self.active_model_layer().is_some() {
+            self.model_layer_panel_ui(ui);
+            ui.separator();
+        }
         hint(
             ui,
             "Drag guide lines and the symmetry center, even when guides are locked. Drag empty canvas to pan. Drawing tools never move locked guides.",

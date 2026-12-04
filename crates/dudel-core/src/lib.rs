@@ -59,6 +59,7 @@ pub mod material;
 pub mod mesh;
 mod mesh_import;
 pub mod mesh_render;
+pub mod model_layer;
 pub mod move_preview;
 pub mod paint_target;
 pub mod paper;

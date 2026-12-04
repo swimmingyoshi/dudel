@@ -40,7 +40,8 @@ impl crate::Dudel {
             };
             let layer = self.input_layer().and_then(|i| self.doc.layers.get(i));
             if paint_target.is_raster()
-                && layer.is_some_and(|l| l.vector.is_some() || l.text.is_some())
+                && layer
+                    .is_some_and(|l| l.vector.is_some() || l.text.is_some() || l.model.is_some())
             {
                 self.status =
                     "Gradients paint on raster layers — add a new layer, or rasterize this one"

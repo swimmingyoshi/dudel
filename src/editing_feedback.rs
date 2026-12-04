@@ -233,6 +233,8 @@ impl Dudel {
                 "Vector artwork"
             } else if layer.text.is_some() {
                 "Text"
+            } else if layer.model.is_some() {
+                "3D model"
             } else {
                 "Artwork"
             }
@@ -257,9 +259,10 @@ impl Dudel {
     pub(crate) fn editing_target_has_actions(&self) -> bool {
         let reference = self.reference_layers.active.is_some();
         let raster = self.input_stroke_target().is_raster();
-        let text = self
-            .input_layer()
-            .is_some_and(|i| self.doc.layers[i].text.is_some());
+        let text = self.input_layer().is_some_and(|i| {
+            let layer = &self.doc.layers[i];
+            layer.text.is_some() || layer.model.is_some()
+        });
         reference
             || !raster
             || text
@@ -278,9 +281,10 @@ impl Dudel {
     pub(crate) fn editing_target_strip(&mut self, ui: &mut egui::Ui, with_title: bool) {
         let reference = self.reference_layers.active.is_some();
         let raster = self.input_stroke_target().is_raster();
-        let text = self
-            .input_layer()
-            .is_some_and(|i| self.doc.layers[i].text.is_some());
+        let text = self.input_layer().is_some_and(|i| {
+            let layer = &self.doc.layers[i];
+            layer.text.is_some() || layer.model.is_some()
+        });
         let title = self.editing_target_title();
         ui.horizontal_wrapped(|ui| {
             if with_title {

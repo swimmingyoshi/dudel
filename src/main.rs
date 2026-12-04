@@ -163,6 +163,7 @@ mod extras;
 mod focus;
 mod history_scrubber;
 mod mixing_palette;
+mod model_layer_ui;
 mod model_paint;
 mod pen_settings;
 mod pressure_fit;
@@ -555,6 +556,8 @@ struct Dudel {
     references: references::References,
     /// The 3D model window.
     model_view: model_view::ModelView,
+    /// The active 3D layer's view being changed on the canvas.
+    model_turn: Option<model_layer_ui::ModelTurn>,
     /// Images placed on the canvas to draw from; saved with the project.
     reference_layers: reference_layers::State,
     /// View > Show transparency: checkerboard instead of white paper.
@@ -860,6 +863,7 @@ impl Default for Dudel {
             extension_panels: Default::default(),
             references: references::References::default(),
             model_view: Default::default(),
+            model_turn: None,
             reference_layers: Default::default(),
             show_transparency: false,
             color_height: None,
@@ -1212,6 +1216,10 @@ impl Dudel {
         self.cancel_gestures();
         if self.doc.layers[self.doc.active].folder {
             self.status = "Select a layer inside the folder to filter it".into();
+            return;
+        }
+        if self.doc.layers[self.doc.active].model.is_some() {
+            self.status = crate::model_layer::BLOCKER.into();
             return;
         }
         if self.doc.layers[self.doc.active].locked {

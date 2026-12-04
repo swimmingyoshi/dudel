@@ -8,17 +8,19 @@ pub(crate) enum Kind {
     Raster,
     Vector,
     Text,
+    Model,
     Adjustment,
     Folder,
     Reference,
 }
 
 impl Kind {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::All,
         Self::Raster,
         Self::Vector,
         Self::Text,
+        Self::Model,
         Self::Adjustment,
         Self::Folder,
         Self::Reference,
@@ -29,6 +31,7 @@ impl Kind {
             Self::Raster => "Raster",
             Self::Vector => "Vector",
             Self::Text => "Text",
+            Self::Model => "3D",
             Self::Adjustment => "Adjustment",
             Self::Folder => "Folders",
             Self::Reference => "References",
@@ -64,6 +67,8 @@ impl Navigation {
             Kind::Vector
         } else if layer.text.is_some() {
             Kind::Text
+        } else if layer.model.is_some() {
+            Kind::Model
         } else {
             Kind::Raster
         };

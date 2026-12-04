@@ -225,6 +225,7 @@ impl Dudel {
         self.timelapse_document_changed(fresh_canvas);
         self.heap_compact_pending = true;
         self.resume_place();
+        self.restore_model_window();
         // An animation opens with its timeline in view.
         if self.doc.animation.is_some()
             && self.docked()

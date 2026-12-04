@@ -138,6 +138,14 @@ impl Dudel {
         // Guides are app state; only the captured copy travels to the worker.
         let guides = self.guides_record(&document);
         document.guides = Some(Box::new(guides.clone()));
+        if !indexed_path(&path) {
+            self.model_window_record(&mut document);
+        }
+        if indexed_path(&path) && !crate::model_layer::used(&document).is_empty() {
+            self.status =
+                "Experimental indexed projects cannot hold 3D layers; save a .dudel project".into();
+            return;
+        }
         if indexed_path(&path) && !self.experimental_indexed_storage {
             self.status =
                 "Experimental indexed storage is disabled; save a new .dudel project".into();

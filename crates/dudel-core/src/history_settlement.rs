@@ -36,6 +36,8 @@ pub fn same_snapshot(a: &Document, b: &Document) -> bool {
         && a.paper == b.paper
         && a.animation == b.animation
         && a.canvas_frame == b.canvas_frame
+        && a.model_window == b.model_window
+        && a.models.keys().eq(b.models.keys())
         && a.active == b.active
         && a.selection == b.selection
         && a.selection_mask == b.selection_mask
@@ -59,6 +61,7 @@ pub fn same_snapshot(a: &Document, b: &Document) -> bool {
                 && a.adjustment == b.adjustment
                 && crate::vector_layer::same(&a.vector, &b.vector)
                 && a.text == b.text
+                && a.model == b.model
                 && crate::layer_mask::same_snapshot(&a.mask, &b.mask)
                 && crate::material::same(&a.material, &b.material)
                 && a.pixels.shares(&b.pixels)

@@ -212,6 +212,7 @@ project_session! {
     pending_action: Option<crate::document_actions::Action>,
     references: crate::references::References,
     model_view: crate::model_view::ModelView,
+    model_turn: Option<crate::model_layer_ui::ModelTurn>,
     reference_layers: crate::reference_layers::State,
     vector_pick: crate::vector_pick::Pick,
     text_edit: Option<crate::text_tool::Editing>,

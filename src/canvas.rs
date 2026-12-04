@@ -768,6 +768,7 @@ impl Dudel {
                     }
                     self.cancel_affine_preview();
                     self.cancel_model_arrange();
+                    self.cancel_model_turn();
                     self.cancel_reference_drag();
                     self.finish_line_drag();
                     if self.move_drag.is_some()
@@ -875,6 +876,13 @@ impl Dudel {
                 && navigation_allowed
                 && !picking
                 && self.pointer_text_press([at.x, at.y], ctx.input(|i| i.time))
+            {
+                continue;
+            }
+            if navigation_allowed
+                && !picking
+                && !self.text_moving
+                && self.model_layer_packet(pos, at, start, end, on_canvas, shift, command)
             {
                 continue;
             }
@@ -1530,6 +1538,9 @@ impl Dudel {
             })
         });
         let base = previewed.as_ref().unwrap_or(base);
+        // A 3D layer being turned shows its preview.
+        let turned = self.model_turn_display(base);
+        let base = turned.as_ref().unwrap_or(base);
         // An animation shows one frame with its onion skin; changing frames
         // redraws the canvas.
         let (framed, frame_shown) = if mask_view.is_none() {

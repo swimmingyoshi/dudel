@@ -212,7 +212,11 @@ pub fn inputs(doc: &mut Document) -> Option<Inputs> {
     let takes = |doc: &Document, id: LayerId| {
         doc.layers.iter().position(|l| l.id == id).filter(|&i| {
             let layer = &doc.layers[i];
-            !layer.folder && !layer.locked && layer.vector.is_none() && layer.text.is_none()
+            !layer.folder
+                && !layer.locked
+                && layer.vector.is_none()
+                && layer.text.is_none()
+                && layer.model.is_none()
         })
     };
     let gone: Vec<LayerId> = doc

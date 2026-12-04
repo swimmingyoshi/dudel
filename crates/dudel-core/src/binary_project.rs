@@ -31,6 +31,9 @@ struct Metadata<'a> {
     /// Reference layer settings; their images follow in the project trailer.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     references: &'a [crate::reference_layers::ReferenceLayer],
+    /// The 3D window's model; the models follow in the project trailer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_window: Option<&'a crate::model_layer::WindowModel>,
 }
 #[derive(Serialize)]
 struct LayerMetadata<'a> {
@@ -61,6 +64,9 @@ struct LayerMetadata<'a> {
     vector: Option<&'a crate::vector_layer::VectorLayer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<&'a crate::text_layer::TextLayer>,
+    /// A 3D layer's model key and view; the model is in the trailer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<&'a crate::model_layer::ModelLayer>,
     /// Material settings; a thick paint relief follows in the trailer.
     #[serde(skip_serializing_if = "Option::is_none")]
     material: Option<&'a crate::material::Settings>,
@@ -115,6 +121,7 @@ pub fn metadata(doc: &Document) -> Result<Vec<u8>, String> {
                 adjustment: layer.adjustment.as_ref(),
                 vector: layer.vector.as_ref(),
                 text: layer.text.as_ref(),
+                model: layer.model.as_ref(),
                 material: layer.material.as_ref().map(|m| &m.settings),
                 hold: layer.hold,
                 pixels: [],
@@ -125,6 +132,7 @@ pub fn metadata(doc: &Document) -> Result<Vec<u8>, String> {
         animation: doc.animation,
         drying: doc.drying,
         references: &doc.references,
+        model_window: doc.model_window.as_ref(),
     };
     let data = serde_json::to_vec(&metadata).map_err(|e| e.to_string())?;
     if data.len() > METADATA_LIMIT {
@@ -148,6 +156,9 @@ pub fn encode(doc: &Document, writer: impl Write) -> Result<(), String> {
     if doc.layers.iter().any(|l| l.text.is_some()) {
         return Err("Legacy v3 cannot store text layers; use current project format".into());
     }
+    if !crate::model_layer::used(doc).is_empty() {
+        return Err("Legacy v3 cannot store 3D models; use current project format".into());
+    }
     let data = metadata(doc)?;
     let mut writer = writer;
     writer.write_all(MAGIC).map_err(|e| e.to_string())?;
@@ -169,6 +180,9 @@ pub fn decode(reader: impl Read) -> Result<Document, String> {
     let mut doc = read_metadata(&mut gzip)?;
     if !doc.references.is_empty() {
         return Err("Legacy v3 projects cannot contain reference layers".into());
+    }
+    if !crate::model_layer::used(&doc).is_empty() {
+        return Err("Legacy v3 projects cannot contain 3D models".into());
     }
     if doc.version != 1 || doc.layers.iter().any(|l| l.mask.is_some()) {
         return Err("Unsupported legacy layer-mask document".into());
