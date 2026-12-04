@@ -3906,6 +3906,12 @@ mod tests {
         let before = app.doc.layers[index].model.clone().unwrap();
         app.select_tool(crate::tools::Tool::Pointer);
         app.zoom = 1.0;
+        // A Pointer drag on the canvas turns the layer instead of panning.
+        assert!(app.pointer_grabs_model(egui::pos2(100.0, 60.0)));
+        assert!(
+            !app.pointer_grabs_model(egui::pos2(-5.0, 60.0)),
+            "off the canvas pans"
+        );
         let at = |x: f32| egui::pos2(x, 60.0);
         assert!(app.model_layer_packet(at(100.0), at(100.0), true, false, true, false, false));
         assert!(app.model_layer_packet(at(130.0), at(130.0), false, false, true, false, false));
@@ -3936,8 +3942,32 @@ mod tests {
         app.undo();
         app.flush_render_queue();
         assert_eq!(app.doc.layers[index].model, Some(before));
-        // Shift moves, Ctrl zooms; other tools leave the layer alone.
+        // Shift moves, Ctrl zooms.
+        let moved = |app: &mut Dudel, shift: bool, ctrl: bool| {
+            let before = app.doc.layers[index].model.clone().unwrap().view.camera;
+            assert!(app.model_layer_packet(at(100.0), at(100.0), true, false, true, shift, ctrl));
+            assert!(app.model_layer_packet(
+                at(140.0),
+                egui::pos2(140.0, 90.0),
+                false,
+                true,
+                true,
+                shift,
+                ctrl
+            ));
+            app.flush_render_queue();
+            let after = app.doc.layers[index].model.clone().unwrap().view.camera;
+            (before, after)
+        };
+        let (before, after) = moved(&mut app, true, false);
+        assert_ne!(after.target, before.target, "Shift moves");
+        assert_eq!(after.yaw, before.yaw);
+        let (before, after) = moved(&mut app, false, true);
+        assert!(after.distance != before.distance, "Ctrl zooms");
+        assert_eq!(after.target, before.target);
+        // Other tools leave the layer alone.
         app.select_tool(crate::tools::Tool::Brush);
+        assert!(!app.pointer_grabs_model(egui::pos2(100.0, 60.0)));
         assert!(!app.model_layer_packet(at(100.0), at(100.0), true, false, true, false, false));
     }
 

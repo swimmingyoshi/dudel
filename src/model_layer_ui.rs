@@ -51,6 +51,27 @@ impl Dudel {
             .filter(|&i| self.doc.layers.get(i).is_some_and(|l| l.model.is_some()))
     }
 
+    /// Whether a Pointer press at this canvas point takes hold of the active
+    /// 3D layer (turning it) rather than panning the canvas.
+    pub(crate) fn pointer_grabs_model(&self, at: egui::Pos2) -> bool {
+        self.tool == Tool::Pointer
+            && self.picked_lines().is_empty()
+            && at.x >= 0.0
+            && at.y >= 0.0
+            && at.x < self.doc.width as f32
+            && at.y < self.doc.height as f32
+            && self
+                .active_model_layer()
+                .is_some_and(|i| self.doc.shown(i) && !self.doc.layers[i].locked)
+    }
+
+    /// A drag on the canvas is turning, moving or zooming a 3D layer.
+    pub(crate) fn model_turn_dragging(&self) -> bool {
+        self.model_turn
+            .as_ref()
+            .is_some_and(|t| t.dragging && !t.panel)
+    }
+
     /// The Pointer's pen input on the active 3D layer. True when it is used.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn model_layer_packet(
@@ -129,7 +150,8 @@ impl Dudel {
                 let moved = [at.x - turn.from_doc[0], at.y - turn.from_doc[1]];
                 view.camera.pan(moved, size);
             }
-            Grab::Zoom => view.camera.zoom((-by.y * 0.006).exp()),
+            // Right or up zooms in, as the canvas's own zoom drag does.
+            Grab::Zoom => view.camera.zoom(((by.x - by.y) * 0.006).exp()),
         }
         turn.view = view;
         if end {
@@ -265,7 +287,7 @@ impl Dudel {
         ui.label(
             egui::RichText::new(
                 "Drag on the canvas to turn the model, Shift + drag to move it, \
-                 Ctrl + drag to zoom.",
+                 Ctrl + drag to zoom. Space + drag pans the canvas.",
             )
             .small()
             .weak(),

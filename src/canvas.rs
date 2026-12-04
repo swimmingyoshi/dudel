@@ -545,6 +545,8 @@ impl Dudel {
             && !self.line_grabs(view, origin)
             && !self.text_moving
             && !self.pointer_grabs_text(view.to_doc(origin))
+            && !self.pointer_grabs_model(view.to_doc(origin))
+            && !self.model_turn_dragging()
     }
     pub(crate) fn canvas(&mut self, ctx: &egui::Context, packets: &[input::Packet]) {
         // Opening Brush Studio as a tab brings its tab forward.
@@ -879,8 +881,9 @@ impl Dudel {
             {
                 continue;
             }
-            if navigation_allowed
-                && !picking
+            // A 3D layer being turned keeps the pen until it lifts, whatever
+            // the modifiers do meanwhile.
+            if (self.model_turn_dragging() || (navigation_allowed && !picking))
                 && !self.text_moving
                 && self.model_layer_packet(pos, at, start, end, on_canvas, shift, command)
             {

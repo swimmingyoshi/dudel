@@ -62,7 +62,8 @@ where its texture layout lies, and opens with it the next time.
 A 3D layer keeps its model, so its pose can change at any time: a figure or
 an object to draw over, a room for a background. Select the layer and take
 the **Pointer** (**O**): drag on the canvas to turn the model, **Shift** +
-drag to move it, **Ctrl** + drag to zoom. While the pen moves, a quick
+drag to move it, **Ctrl** + drag to zoom (**Space** + drag still pans the
+canvas). While the pen moves, a quick
 preview stands in for the layer; when it lifts, the layer is drawn in full,
 as one undo step.
 
