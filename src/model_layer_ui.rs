@@ -83,9 +83,14 @@ impl Dudel {
         on_canvas: bool,
         shift: bool,
         command: bool,
+        panning: bool,
     ) -> bool {
         if start {
-            if self.tool != Tool::Pointer || !on_canvas || !self.picked_lines().is_empty() {
+            if self.tool != Tool::Pointer
+                || panning
+                || !on_canvas
+                || !self.picked_lines().is_empty()
+            {
                 return false;
             }
             let Some(index) = self.active_model_layer() else {
@@ -93,8 +98,8 @@ impl Dudel {
             };
             let layer = &self.doc.layers[index];
             if layer.locked {
-                self.status = "Layer is locked — unlock it to change its view".into();
-                return true;
+                // A locked view stays put: the Pointer pans the canvas.
+                return false;
             }
             if !self.doc.shown(index) {
                 self.status = "Show the 3D layer to change its view".into();
@@ -292,6 +297,24 @@ impl Dudel {
             .small()
             .weak(),
         );
+        // Space pans the canvas: it never presses a control here that kept
+        // the keyboard focus (Front or Reset would turn the model).
+        let space = ui.input(|i| {
+            i.key_down(egui::Key::Space)
+                || i.key_pressed(egui::Key::Space)
+                || i.key_released(egui::Key::Space)
+        });
+        let mut lock = locked;
+        if ui
+            .checkbox(&mut lock, "Lock view")
+            .on_hover_text(
+                "Keeps the model where it is: drags on the canvas pan instead of                  turning it. The same as locking the layer.",
+            )
+            .clicked()
+            && !space
+        {
+            self.set_canvas_property(id, crate::document_edits::Property::Locked(lock));
+        }
         // A slider being dragged shows a preview; the change is one step
         // when it is let go.
         let mut sliding = false;
@@ -310,6 +333,7 @@ impl Dudel {
                     .on_hover_text("Plain light gray, to judge form and light");
             });
             let mut degrees = view.light.map(f32::to_degrees);
+            let was = degrees;
             let around = ui.add(
                 egui::Slider::new(&mut degrees[0], 0.0..=359.0)
                     .custom_formatter(|v, _| format!("{v:.0}"))
@@ -322,10 +346,11 @@ impl Dudel {
                     .suffix("°")
                     .text("Light height"),
             );
-            if used(&around) || used(&height) {
+            if used(&around, was[0], degrees[0]) || used(&height, was[1], degrees[1]) {
                 view.light = degrees.map(f32::to_radians);
             }
             let mut field = view.camera.field.to_degrees();
+            let field_was = field;
             let wide = ui
                 .add(
                     egui::Slider::new(&mut field, 10.0..=100.0)
@@ -334,7 +359,7 @@ impl Dudel {
                         .text("Field of view"),
                 )
                 .on_hover_text("Wide for strong perspective, narrow for a flatter look");
-            if used(&wide) {
+            if used(&wide, field_was, field) {
                 // Keep the model the same size on the canvas.
                 let field = field.to_radians();
                 let ratio = (view.camera.field / 2.0).tan() / (field / 2.0).tan();
@@ -377,16 +402,19 @@ impl Dudel {
                 .button("Open in 3D window")
                 .on_hover_text("Shows this model and view in the 3D model window")
                 .clicked()
+                && !space
             {
                 self.open_model_layer_in_window(index);
             }
             if ui
                 .add_enabled(!shown.camera.flat, egui::Button::new("Perspective ruler"))
                 .on_hover_text(
-                    "A perspective ruler with this view's vanishing points, so lines                      you draw around the model share its perspective",
+                    "A perspective ruler with this view's vanishing points, so lines \
+                     you draw around the model share its perspective",
                 )
                 .on_disabled_hover_text("Needs perspective: turn off No perspective")
                 .clicked()
+                && !space
             {
                 self.add_model_layer_ruler(&shown);
             }
@@ -394,12 +422,16 @@ impl Dudel {
                 .button("Rasterize")
                 .on_hover_text("Keep the pixels as a plain layer you can paint on")
                 .clicked()
+                && !space
             {
                 self.rasterize_layer();
             }
         });
         if locked {
             return;
+        }
+        if space {
+            view = shown;
         }
         if sliding {
             if view != shown {
@@ -449,15 +481,16 @@ impl Dudel {
     }
 }
 
-/// A slider the artist moved: drawing one may round its value, which is no
-/// reason to change the layer.
-fn used(response: &egui::Response) -> bool {
+/// A slider the artist moved, from `was` to `now` degrees. Showing one, or
+/// leaving its number box, writes back the rounded number it shows: no
+/// reason to change the layer, so a typed number counts only when it differs
+/// by more than that rounding.
+fn used(response: &egui::Response, was: f32, now: f32) -> bool {
     response.changed()
         && (response.dragged()
             || response.drag_stopped()
-            || response.clicked()
-            || response.has_focus()
-            || response.lost_focus())
+            || ((response.clicked() || response.has_focus() || response.lost_focus())
+                && (now - was).abs() >= 0.5))
 }
 
 /// The model at `view`, drawn small and scaled up to the canvas, for a quick

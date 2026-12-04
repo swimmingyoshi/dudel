@@ -3913,8 +3913,26 @@ mod tests {
             "off the canvas pans"
         );
         let at = |x: f32| egui::pos2(x, 60.0);
-        assert!(app.model_layer_packet(at(100.0), at(100.0), true, false, true, false, false));
-        assert!(app.model_layer_packet(at(130.0), at(130.0), false, false, true, false, false));
+        assert!(app.model_layer_packet(
+            at(100.0),
+            at(100.0),
+            true,
+            false,
+            true,
+            false,
+            false,
+            false
+        ));
+        assert!(app.model_layer_packet(
+            at(130.0),
+            at(130.0),
+            false,
+            false,
+            true,
+            false,
+            false,
+            false
+        ));
         // A preview takes the layer's place while the pen moves.
         let deadline = Instant::now() + Duration::from_secs(15);
         while app.model_turn_display(&app.doc).is_none() {
@@ -3929,7 +3947,16 @@ mod tests {
                 .changed_rect(&app.doc.layers[index].pixels, 200, 120)
                 .is_some()
         );
-        assert!(app.model_layer_packet(at(160.0), at(160.0), false, true, true, false, false));
+        assert!(app.model_layer_packet(
+            at(160.0),
+            at(160.0),
+            false,
+            true,
+            true,
+            false,
+            false,
+            false
+        ));
         app.flush_render_queue();
         let after = app.doc.layers[index].model.clone().unwrap();
         assert_ne!(after.view.camera.yaw, before.view.camera.yaw, "turned");
@@ -3945,7 +3972,16 @@ mod tests {
         // Shift moves, Ctrl zooms.
         let moved = |app: &mut Dudel, shift: bool, ctrl: bool| {
             let before = app.doc.layers[index].model.clone().unwrap().view.camera;
-            assert!(app.model_layer_packet(at(100.0), at(100.0), true, false, true, shift, ctrl));
+            assert!(app.model_layer_packet(
+                at(100.0),
+                at(100.0),
+                true,
+                false,
+                true,
+                shift,
+                ctrl,
+                false
+            ));
             assert!(app.model_layer_packet(
                 at(140.0),
                 egui::pos2(140.0, 90.0),
@@ -3953,7 +3989,8 @@ mod tests {
                 true,
                 true,
                 shift,
-                ctrl
+                ctrl,
+                false
             ));
             app.flush_render_queue();
             let after = app.doc.layers[index].model.clone().unwrap().view.camera;
@@ -3965,10 +4002,47 @@ mod tests {
         let (before, after) = moved(&mut app, false, true);
         assert!(after.distance != before.distance, "Ctrl zooms");
         assert_eq!(after.target, before.target);
+        // Holding Space pans: no turn starts.
+        assert!(!app.model_layer_packet(
+            at(100.0),
+            at(100.0),
+            true,
+            false,
+            true,
+            false,
+            false,
+            true
+        ));
+        // A locked view stays put, and the Pointer pans over it.
+        let id = app.doc.layers[index].id;
+        app.set_canvas_property(id, crate::document_edits::Property::Locked(true));
+        app.flush_render_queue();
+        assert!(!app.pointer_grabs_model(egui::pos2(100.0, 60.0)));
+        assert!(!app.model_layer_packet(
+            at(100.0),
+            at(100.0),
+            true,
+            false,
+            true,
+            false,
+            false,
+            false
+        ));
+        app.set_canvas_property(id, crate::document_edits::Property::Locked(false));
+        app.flush_render_queue();
         // Other tools leave the layer alone.
         app.select_tool(crate::tools::Tool::Brush);
         assert!(!app.pointer_grabs_model(egui::pos2(100.0, 60.0)));
-        assert!(!app.model_layer_packet(at(100.0), at(100.0), true, false, true, false, false));
+        assert!(!app.model_layer_packet(
+            at(100.0),
+            at(100.0),
+            true,
+            false,
+            true,
+            false,
+            false,
+            false
+        ));
     }
 
     #[test]
@@ -3993,7 +4067,39 @@ mod tests {
         }
         app.flush_render_queue();
         assert_eq!(app.history.steps(), steps);
+        assert_eq!(app.doc.layers[index].model, Some(record.clone()));
+        // Space with a control focused (as after clicking Front) presses
+        // nothing: it pans the canvas. Tab moves the focus through every
+        // control, and Space is pressed on each.
+        let key = |key: egui::Key, pressed: bool| egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let mut focused = 0;
+        for _ in 0..30 {
+            for input in [
+                key(egui::Key::Tab, true),
+                key(egui::Key::Tab, false),
+                key(egui::Key::Space, true),
+                key(egui::Key::Space, false),
+            ] {
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.model_layer_panel_ui(ui));
+                });
+                focused += ctx.memory(|m| m.focused()).is_some() as usize;
+            }
+        }
+        assert!(focused > 0, "the controls took the focus");
+        app.flush_render_queue();
+        assert_eq!(app.history.steps(), steps);
         assert_eq!(app.doc.layers[index].model, Some(record));
+        assert!(!app.doc.layers[index].locked);
     }
 
     #[test]

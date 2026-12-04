@@ -65,7 +65,8 @@ the **Pointer** (**O**): drag on the canvas to turn the model, **Shift** +
 drag to move it, **Ctrl** + drag to zoom (**Space** + drag still pans the
 canvas). While the pen moves, a quick
 preview stands in for the layer; when it lifts, the layer is drawn in full,
-as one undo step.
+as one undo step. **Lock view** in the Pointer's panel (the same as locking
+the layer) keeps the model where it is: drags on the canvas then pan.
 
 The Pointer's panel sets the layer's **Shading**, **Own colors** or
 **Clay**, the light, the field of view and **No perspective**; **Front**,

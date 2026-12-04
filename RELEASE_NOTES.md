@@ -10,7 +10,8 @@ release is a portable ZIP: extract it and run `dudel.exe` (see the
   on a layer that keeps it: with the Pointer, drag on the canvas to turn it,
   Shift + drag to move it, Ctrl + drag to zoom, and set its shading, light,
   look and field of view in the Pointer's panel. A quick preview follows the
-  pen and the layer is drawn in full when it lifts, as one undo step.
+  pen and the layer is drawn in full when it lifts, as one undo step. **Lock
+  view** keeps it from moving by accident.
   Brushes leave it alone; Rasterize makes it plain pixels. **Place as
   picture** keeps the old way.
 - Projects keep their 3D models inside, and remember the model open in the

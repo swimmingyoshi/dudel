@@ -885,7 +885,16 @@ impl Dudel {
             // the modifiers do meanwhile.
             if (self.model_turn_dragging() || (navigation_allowed && !picking))
                 && !self.text_moving
-                && self.model_layer_packet(pos, at, start, end, on_canvas, shift, command)
+                && self.model_layer_packet(
+                    pos,
+                    at,
+                    start,
+                    end,
+                    on_canvas,
+                    shift,
+                    command,
+                    space || middle,
+                )
             {
                 continue;
             }
