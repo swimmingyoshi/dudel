@@ -470,6 +470,9 @@ impl Edit {
             | Self::FeatherSelection(_)
             | Self::InvertSelection => Some("Selection"),
             Self::Transform(_) | Self::TransformTarget { .. } if masked => Some("Transform"),
+            // Drawing a model at canvas size takes a moment on a large
+            // canvas: never on the frame that asked for it.
+            Self::NewModel { .. } | Self::SetModel { .. } => Some("3D layer"),
             _ => None,
         }
     }

@@ -2437,6 +2437,7 @@ impl Dudel {
     pub(crate) fn model_view_ui(&mut self, ctx: &egui::Context) {
         self.poll_model(ctx);
         self.poll_model_turn(ctx);
+        self.wake_for_model_edits(ctx);
         let key = self
             .active_model_layer()
             .and_then(|i| self.doc.layers[i].model.as_ref().map(|m| m.model.clone()));
@@ -2669,6 +2670,17 @@ impl Dudel {
             self.set_model_ruler(on);
         } else {
             self.follow_model_ruler();
+        }
+        self.wake_for_model_edits(ctx);
+    }
+
+    /// A 3D layer's edit sent this frame, from this window, the Pointer's
+    /// panel or the canvas, after the queue was looked at: come back for it,
+    /// or the canvas and the Navigator keep the old picture until something
+    /// else asks for a frame.
+    fn wake_for_model_edits(&self, ctx: &egui::Context) {
+        if self.render_queue.busy() {
+            ctx.request_repaint_after(Duration::from_millis(8));
         }
     }
 
@@ -3916,6 +3928,58 @@ mod tests {
         app.flush_render_queue();
         assert!(app.doc.layers[index].model.is_some());
         assert_eq!(app.doc.models.len(), 1);
+    }
+
+    #[test]
+    fn applying_the_windows_view_redraws_the_layer_off_the_frame_and_wakes_the_canvas() {
+        let mut app = with_ball();
+        app.doc = Document::new(200, 120);
+        app.place_model_layer();
+        let ctx = egui::Context::default();
+        frame(&mut app, &ctx);
+        app.flush_render_queue();
+        let index = app.doc.active;
+        let id = app.doc.layers[index].id;
+        let before = app.doc.layers[index].pixels.clone();
+        app.model_view.camera.yaw += 1.0;
+        let view = app.layer_view([200, 120]);
+        app.model_view.open = false;
+        // A new context asks for its first frames by itself.
+        for _ in 0..4 {
+            let _ = ctx.run(Default::default(), |ctx| app.model_view_ui(ctx));
+        }
+        app.set_model_view(id, view, "Gave the 3D layer the window's view");
+        // Drawn by the queue, not on the frame that asked.
+        assert!(app.render_queue.busy());
+        assert!(app.doc.layers[index].pixels.shares(&before));
+        // Asked after the queue was looked at, a frame still comes to show
+        // it, with the window closed too (the Pointer's panel and the canvas
+        // send the same edit).
+        app.model_view.open = false;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| app.model_view_ui(ctx));
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+                <= Duration::from_millis(8)
+        );
+        app.flush_render_queue();
+        assert_eq!(app.doc.layers[index].model.as_ref().unwrap().view, view);
+        assert!(
+            app.doc.layers[index]
+                .pixels
+                .changed_rect(&before, 200, 120)
+                .is_some()
+        );
+        assert!(
+            !app.dirty_region.is_empty() || app.dirty,
+            "the canvas redraws"
+        );
     }
 
     #[test]

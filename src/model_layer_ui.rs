@@ -295,9 +295,8 @@ impl Dudel {
                 }),
             ));
         }
-        if turn.job.is_some() || turn.dragging {
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
-        }
+        // Until the layer is drawn at the turn's view, keep coming back.
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
 
     /// The document as the canvas shows it while a 3D layer is turned: the
