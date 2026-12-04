@@ -1,8 +1,53 @@
-# Windows 0.7.0 release decision — 2026-11-27
+# Windows 0.8.0 release decision — 2026-12-04
 
 > This is the maintainers' acceptance record for the packaged release. The
 > measurement files and audits it names were moved to the project's archive on
 > 2026-11-09; their names are kept so each claim stays traceable.
+
+**Release preparation for 0.8.0 is accepted as a pre-release for outside
+testers,** at the owner's request on 2026-12-04. The earlier decisions that
+follow remain the record for the evidence carried over.
+
+**Application source:** commit `8a6307f`; later commits change documents only.
+[RELEASE_ACCEPTANCE.json](RELEASE_ACCEPTANCE.json) pins the binaries, EXE
+`E300C90A...C1D51798` and DLL `DE187EFD...738B2761`, and release packaging
+refuses different bytes.
+
+**What changed since 0.7.0** (see [release notes](../../RELEASE_NOTES.md)):
+3D layers that keep their model in the project, turned on the canvas with
+the Pointer; painting on the 3D model with the brush tip on its surface;
+drying modes and glazing; paper and material presets, canvas templates and
+paper from a picture; Pen & tablet settings with a quick menu to set up;
+optional helpers (Value check and Squint, Focus mode, Mixing palette, History
+scrubber, a fitted pressure curve, resuming projects where they were left);
+palettes for the 3D window, References, Mixing palette and History; and big
+pixel brushes that keep up with the pen. Projects with 3D models use project
+header v9, which earlier versions refuse.
+
+**Evidence on this build:**
+
+- Local `scripts/Verify.ps1 -Mode Full` on `8a6307f`: the full suite with the
+  diagnostic-feature and DLL tests, formatting, Clippy with warnings as
+  errors, the all-features pass, the release build, the Python tests and the
+  public-tree check.
+- Candidate `dudel-0.8.0-candidate-20261204-232707-817`: `Package.ps1` ran end
+  to end, with 0 public-tree problems in the package and its source ZIP. The
+  package matches its file list, and its executable started (a screenshot
+  capture of a 3D layer).
+- The owner used 3D layers, the 3D window, Apply to a 3D layer and the drag
+  preview with a pen during development, and called the build ready.
+- Hosted Windows and Linux CI must pass on the release-records commit before
+  the `v0.8.0` tag is made; the tag is the record that they did.
+
+**Not run on this build:** an update to it (possible once published), an N
+edition of Windows, an offline rebuild of the source ZIP, the private CSP
+corpus comparison, the resource and two-hour studies, a launch of the Linux
+build, and 3D layers on a slower computer than the development PC.
+
+**Known limits** are listed under "Limits of 3D models" and "Known limits" in
+the release notes.
+
+# Windows 0.7.0 release decision — 2026-11-27
 
 **Release preparation for 0.7.0 is accepted as a pre-release for outside
 testers,** at the owner's request on 2026-11-27. The earlier decisions that

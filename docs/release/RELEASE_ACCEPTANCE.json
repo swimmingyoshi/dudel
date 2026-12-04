@@ -1,20 +1,20 @@
 {
-  "version": "0.7.0",
+  "version": "0.8.0",
   "status": "ready_for_publication",
-  "decision_date": "2026-11-27",
+  "decision_date": "2026-12-04",
   "decision": "RELEASE_DECISION.md",
   "scope": "Windows x64 pre-release for outside testers, with the recorded evidence and disclosed support limits",
-  "application_source": "this repository's source at commit c4106d7; later commits change documents only, and the v0.7.0 tag names the final release-records commit",
-  "changes_since_previous_acceptance": "0.7.0: 3D models (view, texture preview, parts painted from folders, perspective ruler, place as layer), Liquify, the Color sphere, What's new, an icon, movable dialogs, a clearer Timelapse window with recent recordings, the wet-paint rim fix and the welcome and setup design pass. Evidence: local Verify Full, both packaging gates and a packaged startup; hosted Windows and Linux CI on the records commit before the tag. See RELEASE_DECISION.md. Previous accepted 0.6.2 binaries: dudel.exe C4CDF172...880D6A49, dudel_thumbnails.dll 7F40782A...B25824DF.",
+  "application_source": "this repository's source at commit 8a6307f; later commits change documents only, and the v0.8.0 tag names the final release-records commit",
+  "changes_since_previous_acceptance": "0.8.0: 3D layers kept in the project and turned on the canvas with the Pointer, painting on the 3D model with a tip on its surface, drying modes and glazing, paper and material presets, canvas templates and paper from a picture, Pen & tablet settings with a configurable quick menu, optional helpers (Value check and Squint, Focus mode, Mixing palette, History scrubber, fitted pressure curve, resume where left), palettes for the 3D window and others, and big pixel brushes that keep up. Evidence: local Verify Full, both packaging gates and a packaged startup; hosted Windows and Linux CI on the records commit before the tag. See RELEASE_DECISION.md. Previous accepted 0.7.0 binaries: dudel.exe 93D39AFE...1CEB3A77, dudel_thumbnails.dll 13EDFEED...4FF4B115.",
   "public_release_published": false,
   "artifacts": [
     {
       "path": "dudel.exe",
-      "sha256": "93D39AFE59D6A87C8039191AB681603F02F10B28BD8C2D261AC9FF2F1CEB3A77"
+      "sha256": "E300C90A09748474831F9C0DB721CEB7E5D687167110E42B42F68DD0C1D51798"
     },
     {
       "path": "dudel_thumbnails.dll",
-      "sha256": "13EDFEED34FB0AF98384753552AEEFCA87872B97FAD493B6B5D0173ECFF4B115"
+      "sha256": "DE187EFDCA7E40E5AE5D8BCC456EB7BE145521BEB50189D990B58C51738B2761"
     }
   ]
 }
