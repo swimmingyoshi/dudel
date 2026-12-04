@@ -765,92 +765,104 @@ impl Dudel {
     }
 }
 
-/// The 3D window's Layout placement controls.
+/// The 3D window's Layout placement controls: arranging on the canvas, and
+/// once the layout is off the whole canvas, numbers for exact placing.
 pub(crate) fn placement_ui(
     ui: &mut egui::Ui,
     placement: &mut Placement,
     arranging: &mut bool,
     canvas: [usize; 2],
 ) {
-    ui.horizontal_wrapped(|ui| {
+    use crate::model_layer_ui::{room, row_buttons, setting_row};
+    let height = ui.spacing().interact_size.y;
+    setting_row(ui, "Placement", |ui| {
         let label = if *arranging {
             "Done arranging"
         } else {
             "Arrange on canvas"
         };
         if ui
-            .add(egui::Button::new(label).selected(*arranging))
+            .add_sized(
+                [room(ui), height],
+                egui::Button::new(label).selected(*arranging),
+            )
             .on_hover_text(
-                "Drag the layout's square on the canvas to move it, or a corner to scale it. \
-                 The canvas paints nothing meanwhile.",
+                "Drag the layout's square on the canvas to move it, or a corner to scale it.                  The canvas paints nothing meanwhile.",
             )
             .clicked()
         {
             *arranging = !*arranging;
         }
-        if ui
-            .button("Turn")
-            .on_hover_text("A quarter turn clockwise")
-            .clicked()
-        {
-            placement.turns = (placement.turns + 1) % 4;
-        }
-        if ui.button("Mirror").on_hover_text("Left to right").clicked() {
-            placement.mirror = !placement.mirror;
-        }
-        if ui
-            .add_enabled(!placement.is_identity(), egui::Button::new("Reset"))
-            .on_hover_text("The layout on the whole canvas again")
-            .clicked()
-        {
-            *placement = Placement::default();
+    });
+    if !*arranging && placement.is_identity() {
+        return;
+    }
+    setting_row(ui, "", |ui| {
+        match row_buttons(
+            ui,
+            &[
+                ("Turn", "A quarter turn clockwise"),
+                ("Mirror", "Left to right"),
+                ("Reset", "The layout on the whole canvas again"),
+            ],
+        ) {
+            Some(0) => placement.turns = (placement.turns + 1) % 4,
+            Some(1) => placement.mirror = !placement.mirror,
+            Some(_) => *placement = Placement::default(),
+            None => {}
         }
     });
-    // Numbers for exact placing: the corner in canvas pixels, the size in
-    // percent of the canvas.
-    ui.horizontal_wrapped(|ui| {
-        let [w, h] = canvas.map(|v| v as f32);
+    // The corner in canvas pixels and the size in percent of the canvas,
+    // shown whole: only shown, so the layout never snaps to them.
+    let whole = |v: f64, _: std::ops::RangeInclusive<usize>| format!("{v:.0}");
+    let [w, h] = canvas.map(|v| v as f32);
+    setting_row(ui, "Corner", |ui| {
+        let gap = ui.spacing().item_spacing.x;
+        let each = ((room(ui) - gap) / 2.0).max(40.0);
         let mut x = placement.offset[0] * w;
         let mut y = placement.offset[1] * h;
-        ui.label("At");
         if ui
-            .add(
-                egui::DragValue::new(&mut x)
-                    .speed(1.0)
-                    .fixed_decimals(0)
-                    .suffix(" px"),
-            )
+            .add_sized([each, height], corner_number(&mut x, "x"))
+            .on_hover_text("From the canvas's left edge")
             .changed()
         {
             placement.offset[0] = x / w;
         }
         if ui
-            .add(
-                egui::DragValue::new(&mut y)
-                    .speed(1.0)
-                    .fixed_decimals(0)
-                    .suffix(" px"),
-            )
+            .add_sized([each, height], corner_number(&mut y, "y"))
+            .on_hover_text("From the canvas's top edge")
             .changed()
         {
             placement.offset[1] = y / h;
         }
-        ui.label("Size");
+    });
+    setting_row(ui, "Size", |ui| {
         let mut percent = placement.scale[0] * 100.0;
         if ui
-            .add(
+            .add_sized(
+                [72.0, height],
                 egui::DragValue::new(&mut percent)
                     .range(2.0..=1000.0)
                     .speed(0.5)
-                    .fixed_decimals(0)
+                    .custom_formatter(whole)
                     .suffix(" %"),
             )
+            .on_hover_text("Of the canvas's width")
             .changed()
         {
             let ratio = placement.scale[1] / placement.scale[0];
             placement.scale = [percent / 100.0, percent / 100.0 * ratio];
         }
     });
+}
+
+/// A corner coordinate in canvas pixels, shown whole.
+fn corner_number<'a>(value: &'a mut f32, axis: &str) -> egui::DragValue<'a> {
+    egui::DragValue::new(value)
+        .speed(1.0)
+        .custom_formatter(|v, _| format!("{v:.0}"))
+        .prefix(format!("{axis} "))
+        .suffix(" px")
 }
 
 #[cfg(test)]

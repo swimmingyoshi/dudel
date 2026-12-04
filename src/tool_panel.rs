@@ -619,18 +619,25 @@ impl Dudel {
     /// while drawing.
     fn pointer_panel_ui(&mut self, ui: &mut egui::Ui) {
         self.picked_lines_ui(ui);
-        if self.active_model_layer().is_some() {
-            self.model_layer_panel_ui(ui);
-            ui.separator();
+        let model = self.active_model_layer().is_some();
+        if !model {
+            hint(
+                ui,
+                "Drag guide lines and the symmetry center, even when guides are locked. Drag empty canvas to pan. Drawing tools never move locked guides.",
+            );
         }
-        hint(
-            ui,
-            "Drag guide lines and the symmetry center, even when guides are locked. Drag empty canvas to pan. Drawing tools never move locked guides.",
-        );
+        // The 3D layer's settings scroll with the rest, so a short panel
+        // never cuts them off.
         egui::ScrollArea::vertical()
             .id_salt("canvas settings")
             .auto_shrink([false, false])
-            .show(ui, |ui| self.canvas_settings_ui(ui));
+            .show(ui, |ui| {
+                if model {
+                    self.model_layer_panel_ui(ui);
+                    ui.separator();
+                }
+                self.canvas_settings_ui(ui);
+            });
     }
     fn canvas_settings_ui(&mut self, ui: &mut egui::Ui) {
         section("Rulers").show(ui, |ui| self.rulers_ui(ui));
@@ -994,9 +1001,12 @@ impl Dudel {
                 self.brush_water_ui(ui);
                 self.brush_size_opacity_ui(ui);
                 self.brush_flow_hardness_ui(ui);
-                ui.checkbox(&mut self.brush.pixel, "Pixel art").on_hover_text(
-                    "Paint whole pixels with no soft edge, one dab on every pixel the stroke                      crosses. One-pixel lines drop the doubled pixel at each corner. The                      eraser erases whole pixels too while this brush is chosen.",
-                );
+                ui.checkbox(&mut self.brush.pixel, "Pixel art")
+                    .on_hover_text(
+                        "Paint whole pixels with no soft edge, one dab on every pixel the stroke \
+                     crosses. One-pixel lines drop the doubled pixel at each corner. The \
+                     eraser erases whole pixels too while this brush is chosen.",
+                    );
                 choice_row(ui, |ui| {
                     ui.label("Softness");
                     ui.selectable_value(

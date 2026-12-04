@@ -14,8 +14,48 @@ use crate::{
     tools::Tool,
 };
 
-/// Preview pixels while dragging: about this many, scaled up to the canvas.
+/// Preview pixels while dragging: at most about this many, scaled up to the
+/// canvas.
 const PREVIEW_PIXELS: usize = 1_000_000;
+
+/// How finely a model is drawn while it is dragged. A slow picture makes the
+/// next one smaller and a quick one larger again, so turning keeps up with
+/// the pen on a slower computer or with a heavy model; the picture is drawn
+/// in full once the drag ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pace {
+    /// Side of the picture as a share of its full side.
+    scale: f32,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self { scale: 1.0 }
+    }
+}
+
+impl Pace {
+    /// The time one picture may take while dragging, in milliseconds.
+    const AIM: f32 = 20.0;
+    /// Smallest share of the side: past this the model gets too blocky.
+    const LEAST: f32 = 0.35;
+    pub(crate) fn scale(&self) -> f32 {
+        self.scale
+    }
+    /// The side lengths of `size` drawn at this pace.
+    pub(crate) fn size(&self, size: [usize; 2]) -> [usize; 2] {
+        size.map(|v| ((v as f32 * self.scale).round() as usize).max(1))
+    }
+    /// A picture at this pace took `took`. The time follows the pixel
+    /// count, so the side changes by the square root, a step at a time.
+    pub(crate) fn note(&mut self, took: std::time::Duration) {
+        let ms = (took.as_secs_f32() * 1000.0).max(0.1);
+        let by = (Self::AIM / ms).sqrt().clamp(0.7, 1.15);
+        if !(0.9..=1.0).contains(&by) {
+            self.scale = (self.scale * by).clamp(Self::LEAST, 1.0);
+        }
+    }
+}
 
 /// What a drag on a 3D layer changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +64,8 @@ enum Grab {
     Move,
     Zoom,
 }
+
+type PreviewResult = Result<(Pixels, std::time::Duration), String>;
 
 /// A 3D layer whose view is being changed on the canvas.
 pub(crate) struct ModelTurn {
@@ -38,7 +80,7 @@ pub(crate) struct ModelTurn {
     /// Changed from the panel's sliders, not on the canvas.
     panel: bool,
     /// A preview being drawn, and the view it is of.
-    job: Option<(View, Handle<Result<Pixels, String>>)>,
+    job: Option<(View, Handle<PreviewResult>)>,
     /// The latest preview, shown in the layer's place until the layer has
     /// been drawn at this view.
     shown: Option<(View, Pixels)>,
@@ -224,8 +266,9 @@ impl Dudel {
         };
         if turn.job.as_ref().is_some_and(|(_, job)| job.is_finished())
             && let Some((view, job)) = turn.job.take()
-            && let Ok(Ok(pixels)) = job.join()
+            && let Ok(Ok((pixels, took))) = job.join()
         {
+            self.model_view.layer_pace.note(took);
             turn.shown = Some((view, pixels));
             self.dirty = true;
         }
@@ -242,10 +285,11 @@ impl Dudel {
                 return;
             };
             let (view, size, repaint) = (turn.view, [self.doc.width, self.doc.height], ctx.clone());
+            let pace = self.model_view.layer_pace;
             turn.job = Some((
                 view,
                 background::spawn(move || {
-                    let pixels = preview(&stored.mesh, &view, size);
+                    let pixels = preview(&stored.mesh, &view, size, pace);
                     repaint.request_repaint();
                     pixels
                 }),
@@ -288,15 +332,6 @@ impl Dudel {
             .filter(|t| t.id == id)
             .map_or(record.view, |t| t.view);
         let mut view = shown;
-        ui.label(egui::RichText::new("3D layer").strong());
-        ui.label(
-            egui::RichText::new(
-                "Drag on the canvas to turn the model, Shift + drag to move it, \
-                 Ctrl + drag to zoom. Space + drag pans the canvas.",
-            )
-            .small()
-            .weak(),
-        );
         // Space pans the canvas: it never presses a control here that kept
         // the keyboard focus (Front or Reset would turn the model).
         let space = ui.input(|i| {
@@ -305,60 +340,100 @@ impl Dudel {
                 || i.key_released(egui::Key::Space)
         });
         let mut lock = locked;
-        if ui
-            .checkbox(&mut lock, "Lock view")
-            .on_hover_text(
-                "Keeps the model where it is: drags on the canvas pan instead of                  turning it. The same as locking the layer.",
-            )
-            .clicked()
-            && !space
-        {
-            self.set_canvas_property(id, crate::document_edits::Property::Locked(lock));
-        }
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("3D layer").strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .checkbox(&mut lock, "Lock view")
+                    .on_hover_text(
+                        "Keeps the model where it is: drags on the canvas pan instead of \
+                         turning it. The same as locking the layer.",
+                    )
+                    .clicked()
+                    && !space
+                {
+                    self.set_canvas_property(id, crate::document_edits::Property::Locked(lock));
+                }
+            });
+        });
+        ui.label(
+            egui::RichText::new(if locked {
+                "Locked: drags pan the canvas."
+            } else {
+                "Drag to turn · Shift to move · Ctrl to zoom · Space to pan"
+            })
+            .small()
+            .weak(),
+        );
+        ui.add_space(4.0);
         // A slider being dragged shows a preview; the change is one step
         // when it is let go.
         let mut sliding = false;
         ui.add_enabled_ui(!locked, |ui| {
-            egui::ComboBox::from_label("Shading")
-                .selected_text(view.shading.name())
-                .show_ui(ui, |ui| {
-                    for shading in Shading::ALL {
-                        ui.selectable_value(&mut view.shading, shading, shading.name());
+            setting_row(ui, "View", |ui| {
+                match row_buttons(
+                    ui,
+                    &[
+                        ("Front", "Look at the model from the front"),
+                        ("Frame", "Center the model and fit it in the canvas"),
+                        ("Reset", "The view a new 3D layer starts with"),
+                    ],
+                ) {
+                    Some(0) => {
+                        view.camera.yaw = 0.0;
+                        view.camera.pitch = 0.0;
                     }
-                });
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut view.clay, false, "Own colors")
-                    .on_hover_text("The model's own colors and textures");
-                ui.selectable_value(&mut view.clay, true, "Clay")
-                    .on_hover_text("Plain light gray, to judge form and light");
+                    Some(1) => {
+                        view.camera.target = [0.0; 3];
+                        view.camera.distance = Camera::default().distance;
+                    }
+                    Some(_) => view = View::default(),
+                    None => {}
+                }
             });
+            setting_row(ui, "Shading", |ui| {
+                egui::ComboBox::from_id_salt("3d layer shading")
+                    .selected_text(view.shading.name())
+                    .show_ui(ui, |ui| {
+                        for shading in Shading::ALL {
+                            ui.selectable_value(&mut view.shading, shading, shading.name());
+                        }
+                    });
+            });
+            setting_row(ui, "Colors", |ui| {
+                crate::ui::widgets::segmented(
+                    ui,
+                    &mut view.clay,
+                    &[(false, "Own"), (true, "Clay")],
+                );
+            })
+            .response
+            .on_hover_text("The model's own colors and textures, or plain gray to judge form");
             let mut degrees = view.light.map(f32::to_degrees);
             let was = degrees;
-            let around = ui.add(
-                egui::Slider::new(&mut degrees[0], 0.0..=359.0)
-                    .custom_formatter(|v, _| format!("{v:.0}"))
-                    .suffix("°")
-                    .text("Light around"),
-            );
-            let height = ui.add(
-                egui::Slider::new(&mut degrees[1], -89.0..=89.0)
-                    .custom_formatter(|v, _| format!("{v:.0}"))
-                    .suffix("°")
-                    .text("Light height"),
-            );
+            let around = setting_row(ui, "Light", |ui| {
+                degrees_slider(ui, &mut degrees[0], 0.0..=359.0)
+            })
+            .inner
+            .on_hover_text("Where the light comes from, around the model");
+            let height = setting_row(ui, "Light height", |ui| {
+                degrees_slider(ui, &mut degrees[1], -89.0..=89.0)
+            })
+            .inner
+            .on_hover_text("How high the light is: low lights rake across the form");
             if used(&around, was[0], degrees[0]) || used(&height, was[1], degrees[1]) {
                 view.light = degrees.map(f32::to_radians);
             }
             let mut field = view.camera.field.to_degrees();
             let field_was = field;
-            let wide = ui
-                .add(
-                    egui::Slider::new(&mut field, 10.0..=100.0)
-                        .custom_formatter(|v, _| format!("{v:.0}"))
-                        .suffix("°")
-                        .text("Field of view"),
-                )
-                .on_hover_text("Wide for strong perspective, narrow for a flatter look");
+            let wide = setting_row(ui, "Field of view", |ui| {
+                ui.add_enabled_ui(!view.camera.flat, |ui| {
+                    degrees_slider(ui, &mut field, 10.0..=100.0)
+                })
+                .inner
+            })
+            .inner
+            .on_hover_text("Wide for strong perspective, narrow for a flatter look");
             if used(&wide, field_was, field) {
                 // Keep the model the same size on the canvas.
                 let field = field.to_radians();
@@ -367,36 +442,16 @@ impl Dudel {
                 view.camera.field = field;
             }
             sliding = [&around, &height, &wide].iter().any(|r| r.dragged());
-            ui.checkbox(&mut view.camera.flat, "No perspective")
-                .on_hover_text("Parallel lines stay parallel");
-            ui.checkbox(&mut view.sharp, "Whole texture pixels")
-                .on_hover_text("For pixel art textures");
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .button("Front")
-                    .on_hover_text("Look at the model from the front")
-                    .clicked()
-                {
-                    view.camera.yaw = 0.0;
-                    view.camera.pitch = 0.0;
-                }
-                if ui
-                    .button("Frame")
-                    .on_hover_text("Center the model and fit it in the canvas")
-                    .clicked()
-                {
-                    view.camera.target = [0.0; 3];
-                    view.camera.distance = Camera::default().distance;
-                }
-                if ui
-                    .button("Reset")
-                    .on_hover_text("The view a new 3D layer starts with")
-                    .clicked()
-                {
-                    view = View::default();
-                }
+            setting_row(ui, "", |ui| {
+                ui.vertical(|ui| {
+                    ui.checkbox(&mut view.camera.flat, "No perspective")
+                        .on_hover_text("Parallel lines stay parallel");
+                    ui.checkbox(&mut view.sharp, "Sharp texture pixels")
+                        .on_hover_text("Texture pixels stay square, for pixel art");
+                });
             });
         });
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button("Open in 3D window")
@@ -481,11 +536,87 @@ impl Dudel {
     }
 }
 
+/// Width of the label column in 3D settings, so their rows line up.
+const LABEL_WIDTH: f32 = 84.0;
+
+/// A settings row: the label in a fixed column on the left, the control
+/// filling the rest. Shared by the 3D layer's panel and the 3D window.
+pub(crate) fn setting_row<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    ui.horizontal(|ui| {
+        let height = ui.spacing().interact_size.y;
+        ui.allocate_ui_with_layout(
+            egui::vec2(LABEL_WIDTH, height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(LABEL_WIDTH);
+                ui.add(egui::Label::new(egui::RichText::new(label).weak()).truncate());
+            },
+        );
+        add(ui)
+    })
+}
+
+/// The width left in this row, up to the panel's visible edge: inside a
+/// scroll area the space left can run past it, cutting controls off.
+pub(crate) fn room(ui: &egui::Ui) -> f32 {
+    (ui.available_width()
+        .min(ui.clip_rect().right() - ui.cursor().min.x - 4.0)
+        - 4.0)
+        .max(0.0)
+}
+
+/// Buttons sharing the row equally, each with its tooltip; which was
+/// clicked.
+pub(crate) fn row_buttons(ui: &mut egui::Ui, buttons: &[(&str, &str)]) -> Option<usize> {
+    let gap = ui.spacing().item_spacing.x;
+    let count = buttons.len().max(1) as f32;
+    let wide = ((room(ui) - gap * (count - 1.0)) / count).max(24.0);
+    let height = ui.spacing().interact_size.y;
+    let mut clicked = None;
+    for (index, (label, tip)) in buttons.iter().enumerate() {
+        if ui
+            .add_sized([wide, height], egui::Button::new(*label))
+            .on_hover_text(*tip)
+            .clicked()
+        {
+            clicked = Some(index);
+        }
+    }
+    clicked
+}
+
+/// A slider in degrees filling the row, its number shown whole (only shown:
+/// the value itself is never rounded).
+pub(crate) fn degrees_slider(
+    ui: &mut egui::Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+) -> egui::Response {
+    const NUMBER: f32 = 52.0;
+    let room = room(ui);
+    let gap = ui.spacing().item_spacing.x;
+    ui.spacing_mut().slider_width = (room - NUMBER - gap).max(40.0);
+    let rail = ui.add(egui::Slider::new(value, range.clone()).show_value(false));
+    let number = ui.add_sized(
+        [NUMBER, ui.spacing().interact_size.y],
+        egui::DragValue::new(value)
+            .range(range)
+            .speed(1.0)
+            .custom_formatter(|v, _| format!("{v:.0}"))
+            .suffix("°"),
+    );
+    rail.union(number)
+}
+
 /// A slider the artist moved, from `was` to `now` degrees. Showing one, or
 /// leaving its number box, writes back the rounded number it shows: no
 /// reason to change the layer, so a typed number counts only when it differs
 /// by more than that rounding.
-fn used(response: &egui::Response, was: f32, now: f32) -> bool {
+pub(crate) fn used(response: &egui::Response, was: f32, now: f32) -> bool {
     response.changed()
         && (response.dragged()
             || response.drag_stopped()
@@ -495,12 +626,18 @@ fn used(response: &egui::Response, was: f32, now: f32) -> bool {
 
 /// The model at `view`, drawn small and scaled up to the canvas, for a quick
 /// preview while dragging.
-fn preview(mesh: &crate::mesh::Mesh, view: &View, size: [usize; 2]) -> Result<Pixels, String> {
-    let step = ((size[0] * size[1]) as f64 / PREVIEW_PIXELS as f64)
-        .sqrt()
-        .ceil()
-        .max(1.0) as usize;
+/// `pace` makes it coarser on a slow computer. Also how long drawing the
+/// model took, for the pace.
+fn preview(
+    mesh: &crate::mesh::Mesh,
+    view: &View,
+    size: [usize; 2],
+    pace: Pace,
+) -> Result<(Pixels, std::time::Duration), String> {
+    let budget = (PREVIEW_PIXELS as f64 * (pace.scale() as f64).powi(2)).max(1.0);
+    let step = ((size[0] * size[1]) as f64 / budget).sqrt().ceil().max(1.0) as usize;
     let small = [size[0].div_ceil(step), size[1].div_ceil(step)];
+    let start = std::time::Instant::now();
     let rgba = crate::mesh_render::render(
         mesh,
         // The framing follows the picture's shorter side, so a smaller
@@ -511,28 +648,11 @@ fn preview(mesh: &crate::mesh::Mesh, view: &View, size: [usize; 2]) -> Result<Pi
         1,
         &|| Ok(()),
     )?;
-    if step == 1 {
-        let mut pixels = Pixels::sparse(size[0], size[1]);
-        pixels
-            .writer()
-            .write_region(size[0], [0, 0, size[0], size[1]], &rgba);
-        return Ok(pixels);
-    }
-    let mut pixels = Pixels::sparse(size[0], size[1]);
-    let mut row = vec![0u8; size[0] * 4];
-    let mut writer = pixels.writer();
-    for y in 0..size[1] {
-        let from = &rgba[(y / step).min(small[1] - 1) * small[0] * 4..][..small[0] * 4];
-        if from.chunks_exact(4).all(|p| p[3] == 0) {
-            continue;
-        }
-        for (x, out) in row.chunks_exact_mut(4).enumerate() {
-            let at = (x / step).min(small[0] - 1) * 4;
-            out.copy_from_slice(&from[at..at + 4]);
-        }
-        writer.write_region(size[0], [0, y, size[0], y + 1], &row);
-    }
-    Ok(pixels)
+    let took = start.elapsed();
+    Ok((
+        crate::model_layer::scaled_up(&rgba, small, step, size),
+        took,
+    ))
 }
 
 impl Dudel {
@@ -564,5 +684,68 @@ impl Dudel {
         }
         self.select_tool(Tool::Pointer);
         self.changed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_slow_picture_makes_the_next_smaller_and_quick_ones_bring_it_back() {
+        let mut pace = Pace::default();
+        assert_eq!(pace.size([1000, 500]), [1000, 500]);
+        // Drawing as fast as aimed for, or a little slower, changes nothing.
+        pace.note(Duration::from_millis(20));
+        pace.note(Duration::from_millis(23));
+        assert_eq!(pace.scale(), 1.0);
+        // Slow pictures shrink it a step at a time, never past the least.
+        pace.note(Duration::from_millis(80));
+        assert!((pace.scale() - 0.7).abs() < 1e-6);
+        for _ in 0..20 {
+            pace.note(Duration::from_millis(500));
+        }
+        assert_eq!(pace.scale(), Pace::LEAST);
+        assert_eq!(pace.size([1000, 3]), [350, 1]);
+        // Quick ones bring it back to full size, and no further.
+        for _ in 0..20 {
+            pace.note(Duration::from_millis(2));
+        }
+        assert_eq!(pace.scale(), 1.0);
+    }
+
+    #[test]
+    #[ignore = "timing; run with --ignored --nocapture"]
+    fn time_model_layer_drawing() {
+        for rings in [40usize, 200, 500] {
+            let mut mesh = crate::mesh::sphere(rings);
+            mesh.materials[0].color = [120, 170, 220];
+            let view = View::default();
+            for size in [[1920usize, 1080usize], [4000, 3000], [8000, 6000]] {
+                let t = std::time::Instant::now();
+                let n = 5;
+                for _ in 0..n {
+                    preview(&mesh, &view, size, Pace::default()).unwrap();
+                }
+                let p = t.elapsed() / n;
+                let t = std::time::Instant::now();
+                crate::model_layer::draw(&mesh, &view, size, &|| Ok(())).unwrap();
+                let d = t.elapsed();
+                let small = [size[0] / 4, size[1] / 4];
+                let t = std::time::Instant::now();
+                crate::mesh_render::render(&mesh, &view.camera, &view.look(), small, 1, &|| Ok(()))
+                    .unwrap();
+                let r = t.elapsed();
+                eprintln!(
+                    "tris {:>7} size {:?}: preview {:?}, full draw {:?}, quarter render {:?}",
+                    mesh.triangles.len(),
+                    size,
+                    p,
+                    d,
+                    r
+                );
+            }
+        }
     }
 }

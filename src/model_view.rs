@@ -11,6 +11,7 @@ use crate::{
     mesh::{self, Mesh, Texture},
     mesh_render::{self, Camera, Look, Paint, Shading},
     model_layer::{self, StoredModel},
+    model_layer_ui::{degrees_slider, room, setting_row},
     rulers::Ruler,
 };
 use std::{
@@ -87,6 +88,8 @@ struct Drawn {
     rgba: Vec<u8>,
     hits: Vec<u32>,
     texture: Option<(TextureKey, Arc<Painted>)>,
+    /// How long drawing the model took.
+    took: Duration,
 }
 
 /// Which triangle each pixel of the picture shows, and the view it was
@@ -186,6 +189,12 @@ struct Model {
 #[derive(Default)]
 pub(crate) struct ModelView {
     pub open: bool,
+    /// How finely the picture is drawn while the view moves.
+    pace: crate::model_layer_ui::Pace,
+    /// The same for a 3D layer turned on the canvas.
+    pub(crate) layer_pace: crate::model_layer_ui::Pace,
+    /// The picture being drawn was asked for while the view moved.
+    draw_moving: bool,
     model: Option<Model>,
     camera: Camera,
     look: Look,
@@ -355,6 +364,7 @@ fn draw(
     canvas: Option<Canvas>,
     mut texture: Option<(TextureKey, Arc<Painted>)>,
 ) -> Result<Drawn, String> {
+    let start = Instant::now();
     if let (Some(canvas), Some((wanted, _))) = (canvas, key.paint) {
         let step = wanted.1;
         let before = texture
@@ -450,6 +460,7 @@ fn draw(
         rgba,
         hits,
         texture,
+        took: start.elapsed(),
     })
 }
 
@@ -1214,76 +1225,61 @@ fn texture_ui(
         ui.weak("This model has no texture coordinates, so the canvas cannot go on it.");
         return;
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Brush size");
-        if ui
-            .add(egui::Button::selectable(!view.texture_pixels, "On screen"))
-            .on_hover_text(
-                "The brush is as wide on the model as it looks on screen, wherever it paints",
-            )
-            .clicked()
-        {
-            view.texture_pixels = false;
-        }
-        if ui
-            .add(egui::Button::selectable(
-                view.texture_pixels,
-                "In texture pixels",
-            ))
-            .on_hover_text(
-                "The brush's size in canvas pixels, as on the canvas: for exact work on \
-                 small textures",
-            )
-            .clicked()
-        {
-            view.texture_pixels = true;
-        }
-    });
+    setting_row(ui, "Brush size", |ui| {
+        crate::ui::widgets::segmented(
+            ui,
+            &mut view.texture_pixels,
+            &[(false, "On screen"), (true, "Texture px")],
+        );
+    })
+    .response
+    .on_hover_text(
+        "On screen: the brush is as wide on the model as it looks, wherever it paints. \
+         Texture px: its size in canvas pixels, for exact work on small textures.",
+    );
     if view.paint {
         let mut sharp = view.sharp(canvas);
-        if ui
-            .checkbox(&mut sharp, "Sharp pixels")
-            .on_hover_text("The texture's pixels stay square on the model, for pixel art")
-            .changed()
-        {
-            view.sharp = Some(sharp);
-        }
+        setting_row(ui, "", |ui| {
+            if ui
+                .checkbox(&mut sharp, "Sharp pixels")
+                .on_hover_text("The texture's pixels stay square on the model, for pixel art")
+                .changed()
+            {
+                view.sharp = Some(sharp);
+            }
+        });
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut view.show_layout, "Layout on the canvas")
+    setting_row(ui, "Layout", |ui| {
+        ui.checkbox(&mut view.show_layout, "Show on canvas")
             .on_hover_text(
                 "The model's UV layout as lines over the canvas; never part of the artwork",
             );
-        if view.show_layout {
-            layout_colors_ui(view, ui);
-        }
     });
-    egui::CollapsingHeader::new("Layout placement")
-        .id_salt("model layout placement")
-        .default_open(view.arranging || !view.placement.is_identity())
-        .show(ui, |ui| {
-            crate::model_paint::placement_ui(ui, &mut view.placement, &mut view.arranging, canvas);
-        });
-    ui.horizontal_wrapped(|ui| {
-        asked.bleed = ui
-            .add_enabled(view.place.is_none(), egui::Button::new("Bleed edges"))
-            .on_hover_text(
-                "Carries each island's edge colors outward onto a new layer, so a game                  engine's smaller texture copies do not pull in what lies around the islands",
-            )
-            .clicked();
+    if view.show_layout {
+        setting_row(ui, "Line color", |ui| layout_colors_ui(view, ui));
+    }
+    crate::model_paint::placement_ui(ui, &mut view.placement, &mut view.arranging, canvas);
+    setting_row(ui, "Bleed edges", |ui| {
         let mut width = view.bleed.unwrap_or(BLEED);
         if ui
-            .add(
-                egui::DragValue::new(&mut width)
-                    .range(1..=64)
-                    .suffix(" px"),
+            .add_sized(
+                [64.0, ui.spacing().interact_size.y],
+                egui::DragValue::new(&mut width).range(1..=64).suffix(" px"),
             )
             .on_hover_text("How far past the islands the colors go")
             .changed()
         {
             view.bleed = Some(width);
         }
+        asked.bleed = ui
+            .add_enabled(view.place.is_none(), egui::Button::new("Bleed"))
+            .on_hover_text(
+                "Carries each island's edge colors outward onto a new layer, so a game \
+                 engine's smaller texture copies do not pull in what lies around the islands",
+            )
+            .clicked();
     });
+    ui.add_space(2.0);
     ui.label(
         egui::RichText::new(
             "Alt + click on the model picks a color; the Fill tool fills the island clicked.",
@@ -1323,8 +1319,7 @@ fn layout_colors_ui(view: &mut ModelView, ui: &mut egui::Ui) {
 }
 
 fn camera_ui(view: &mut ModelView, ui: &mut egui::Ui) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Shading");
+    setting_row(ui, "Shading", |ui| {
         egui::ComboBox::from_id_salt("model shading")
             .selected_text(view.look.shading.name())
             .show_ui(ui, |ui| {
@@ -1333,24 +1328,28 @@ fn camera_ui(view: &mut ModelView, ui: &mut egui::Ui) {
                 }
             });
     });
-    ui.checkbox(&mut view.camera.flat, "No perspective");
-    if !view.camera.flat {
-        let mut degrees = view.camera.field.to_degrees();
-        let field = egui::Slider::new(&mut degrees, 10.0..=100.0)
-            .integer()
-            .suffix("°");
-        if ui
-            .add(field.text("Field of view"))
-            .on_hover_text("Wide exaggerates perspective, narrow flattens it")
-            .changed()
-        {
-            // The model keeps its size while the perspective changes.
-            let field = degrees.to_radians();
-            let ratio = (view.camera.field / 2.0).tan() / (field / 2.0).tan();
-            view.camera.distance = (view.camera.distance * ratio).clamp(0.05, 40.0);
-            view.camera.field = field;
-        }
+    let mut degrees = view.camera.field.to_degrees();
+    let was = degrees;
+    let field = setting_row(ui, "Field of view", |ui| {
+        ui.add_enabled_ui(!view.camera.flat, |ui| {
+            degrees_slider(ui, &mut degrees, 10.0..=100.0)
+        })
+        .inner
+    })
+    .inner
+    .on_hover_text("Wide exaggerates perspective, narrow flattens it");
+    if crate::model_layer_ui::used(&field, was, degrees) {
+        // The model keeps its size while the perspective changes.
+        let field = degrees.to_radians();
+        let ratio = (view.camera.field / 2.0).tan() / (field / 2.0).tan();
+        view.camera.distance = (view.camera.distance * ratio).clamp(0.05, 40.0);
+        view.camera.field = field;
     }
+    setting_row(ui, "", |ui| {
+        ui.checkbox(&mut view.camera.flat, "No perspective")
+            .on_hover_text("Parallel lines stay parallel");
+    });
+    ui.add_space(2.0);
     ui.label(
         egui::RichText::new(
             "Move the light with the sparkle at the picture's edge, or the right button in Look.",
@@ -1361,34 +1360,51 @@ fn camera_ui(view: &mut ModelView, ui: &mut egui::Ui) {
 }
 
 fn drawing_ui(view: &mut ModelView, ui: &mut egui::Ui, asked: &mut Asked) {
-    ui.horizontal_wrapped(|ui| {
-        asked.place = ui
-            .add_enabled(
-                !view.storing.as_ref().is_some_and(|(s, _)| *s == Storing::Layer),
-                egui::Button::new("Place as 3D layer"),
-            )
-            .on_hover_text(
-                "A 3D layer framed as here: the model is kept in the project, and its                  view, light and look can be changed later with the Pointer tool",
-            )
+    // The main ways in first, full width, so each reads as a choice.
+    let wide = |ui: &egui::Ui| [room(ui), ui.spacing().interact_size.y + 4.0];
+    asked.place = ui
+        .add_enabled_ui(
+            !view
+                .storing
+                .as_ref()
+                .is_some_and(|(s, _)| *s == Storing::Layer),
+            |ui| ui.add_sized(wide(ui), egui::Button::new("Place as 3D layer")),
+        )
+        .inner
+        .on_hover_text(
+            "A 3D layer framed as here: the model is kept in the project, and its \
+             view, light and look can be changed later with the Pointer tool",
+        )
+        .clicked();
+    if view.layer_match {
+        asked.apply = ui
+            .add_sized(wide(ui), egui::Button::new("Apply to selected 3D layer"))
+            .on_hover_text("Gives the selected 3D layer this view, light and look")
             .clicked();
-        if view.layer_match {
-            asked.apply = ui
-                .button("Apply to 3D layer")
-                .on_hover_text("Gives the selected 3D layer this view, light and look")
-                .clicked();
-        }
+    }
+    ui.horizontal(|ui| {
+        let gap = ui.spacing().item_spacing.x;
+        let count = if view.shading_guides { 2.0 } else { 1.0 };
+        let size = [
+            (room(ui) - gap * (count - 1.0)) / count,
+            ui.spacing().interact_size.y,
+        ];
         asked.picture = ui
-            .add_enabled(view.place.is_none(), egui::Button::new("Place as picture"))
+            .add_enabled_ui(view.place.is_none(), |ui| {
+                ui.add_sized(size, egui::Button::new("Place as picture"))
+            })
+            .inner
             .on_hover_text(
-                "Draws this view on a new plain layer, as it looks here (wearing the                  canvas too, in Paint), to paint over freely",
+                "Draws this view on a new plain layer, as it looks here (wearing the \
+                 canvas too, in Paint), to paint over freely",
             )
             .clicked();
         if view.shading_guides {
             asked.guide = ui
-                .add_enabled(
-                    view.place.is_none(),
-                    egui::Button::new("Place shading guide"),
-                )
+                .add_enabled_ui(view.place.is_none(), |ui| {
+                    ui.add_sized(size, egui::Button::new("Shading guide"))
+                })
+                .inner
                 .on_hover_text(
                     "A layer of the shadows this light casts on the model, as see-through \
                      dark over the lit parts, to paint light and shadow from",
@@ -1790,6 +1806,10 @@ impl Dudel {
         {
             match joined(job.join()) {
                 Ok(drawn) => {
+                    // Only pictures drawn while moving set the pace.
+                    if view.draw_moving {
+                        view.pace.note(drawn.took);
+                    }
                     let image =
                         egui::ColorImage::from_rgba_unmultiplied(drawn.key.size, &drawn.rgba);
                     match &mut view.picture {
@@ -1962,6 +1982,9 @@ impl Dudel {
         let Some(model) = &view.model else {
             return;
         };
+        // Moving, the picture is drawn at the pace a slow computer keeps up
+        // with; still, in full.
+        let size = if moving { view.pace.size(size) } else { size };
         let key = view.key(canvas, size, moving);
         let shown = view.picture.as_ref().map(|(key, _)| *key);
         if view.draw.is_none() && view.error.is_none() && shown != Some(key) {
@@ -1998,6 +2021,8 @@ impl Dudel {
                 }
             });
             let repaint = ctx.clone();
+            // Drawing the canvas onto the model is not the model's pace.
+            view.draw_moving = moving && doc.is_none();
             view.draw = Some(background::spawn(move || {
                 let drawn = draw(&mesh, key, doc, texture);
                 repaint.request_repaint();

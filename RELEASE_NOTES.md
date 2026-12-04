@@ -14,6 +14,11 @@ release is a portable ZIP: extract it and run `dudel.exe` (see the
   view** keeps it from moving by accident.
   Brushes leave it alone; Rasterize makes it plain pixels. **Place as
   picture** keeps the old way.
+- Turning a 3D model keeps up better: the quick preview on a large canvas
+  costs a fraction of what it did, and on a slower computer or with a heavy
+  model, both the canvas preview and the 3D window draw coarser while the
+  view moves, then in full when it stops. The 3D window's settings are laid
+  out as labeled rows like the Pointer's 3D layer panel.
 - Projects keep their 3D models inside, and remember the model open in the
   3D window with its view and texture placement. Such projects use a new
   file header that earlier versions refuse rather than open without the

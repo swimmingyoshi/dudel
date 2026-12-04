@@ -208,13 +208,90 @@ pub fn draw(
 ) -> Result<Pixels, String> {
     let rgba =
         crate::mesh_render::render(mesh, &view.camera, &view.look(), size, samples(size), check)?;
+    Ok(scaled_up(&rgba, size, 1, size))
+}
+
+/// Canvas pixels of `size` from a picture of `small` pixels, each copied to
+/// a `step` × `step` square. Only tiles the picture reaches are kept, and
+/// they are filled across the cores, so a model on a huge canvas costs what
+/// it covers.
+pub fn scaled_up(rgba: &[u8], small: [usize; 2], step: usize, size: [usize; 2]) -> Pixels {
+    use crate::pixels::SIDE;
     let mut pixels = Pixels::sparse(size[0], size[1]);
-    if !rgba.is_empty() {
-        pixels
-            .writer()
-            .write_region(size[0], [0, 0, size[0], size[1]], &rgba);
+    if rgba.len() != small[0] * small[1] * 4 || small[0] == 0 || small[1] == 0 || step == 0 {
+        return pixels;
     }
-    Ok(pixels)
+    let (columns, rows) = (size[0].div_ceil(SIDE), size[1].div_ceil(SIDE));
+    // The picture's pixels a tile shows, as a range of its columns and rows.
+    let source = |tile: usize, limit: usize, of: usize| {
+        let start = (tile * SIDE / step).min(of - 1);
+        let end = (((tile + 1) * SIDE).min(limit).div_ceil(step)).min(of);
+        start..end.max(start + 1)
+    };
+    let covered: Vec<bool> = crate::parallel::run(columns * rows, |index| {
+        let (xs, ys) = (
+            source(index % columns, size[0], small[0]),
+            source(index / columns, size[1], small[1]),
+        );
+        ys.into_iter().any(|y| {
+            rgba[(y * small[0] + xs.start) * 4..(y * small[0] + xs.end) * 4]
+                .iter()
+                .any(|byte| *byte != 0)
+        })
+    })
+    .into_iter()
+    .map(|covered| covered.unwrap_or(true))
+    .collect();
+    let tiles: Vec<std::sync::Mutex<(usize, &mut [u8])>> = pixels
+        .band_tiles(SIDE, 0..rows, 0..columns, |row, column| {
+            covered[row * columns + column]
+        })
+        .into_iter()
+        .enumerate()
+        .flat_map(|(row, line)| {
+            line.into_iter()
+                .enumerate()
+                .filter_map(move |(column, tile)| tile.map(|t| (row * columns + column, t)))
+        })
+        .map(std::sync::Mutex::new)
+        .collect();
+    for filled in crate::parallel::run(tiles.len(), |at| {
+        let mut tile = tiles[at].lock().unwrap_or_else(|e| e.into_inner());
+        let (index, ref mut bytes) = *tile;
+        let (left, top) = (index % columns * SIDE, index / columns * SIDE);
+        let wide = (size[0] - left).min(SIDE);
+        let tall = (size[1] - top).min(SIDE);
+        let mut y = 0;
+        while y < tall {
+            let source = ((top + y) / step).min(small[1] - 1);
+            // Rows showing the same picture row are copies of the first.
+            let same = if source + 1 < small[1] {
+                ((source + 1) * step - top).min(tall) - y
+            } else {
+                tall - y
+            };
+            let from = source * small[0];
+            let (done, rest) = bytes.split_at_mut((y + 1) * SIDE * 4);
+            let first = &mut done[y * SIDE * 4..][..wide * 4];
+            if step == 1 {
+                first.copy_from_slice(&rgba[(from + left) * 4..][..wide * 4]);
+            } else {
+                for (x, pixel) in first.chunks_exact_mut(4).enumerate() {
+                    let at = (from + ((left + x) / step).min(small[0] - 1)) * 4;
+                    pixel.copy_from_slice(&rgba[at..at + 4]);
+                }
+            }
+            for copy in 1..same {
+                rest[(copy - 1) * SIDE * 4..][..wide * 4].copy_from_slice(first);
+            }
+            y += same;
+        }
+    }) {
+        // A fill cannot panic on these bounds; a lost tile only shows blank.
+        let _ = filled;
+    }
+    drop(tiles);
+    pixels
 }
 
 /// Give layer `index` this model and view, drawn afresh. False when nothing
@@ -594,6 +671,44 @@ mod tests {
         });
         mesh.material[0] = 1;
         mesh
+    }
+
+    #[test]
+    fn scaling_up_copies_each_picture_pixel_to_its_square() {
+        for (small, step, size) in [
+            ([7, 5], 1, [7, 5]),
+            ([70, 50], 1, [70, 50]),
+            ([40, 30], 7, [280, 205]),
+            ([90, 60], 3, [600, 300]),
+            ([3, 2], 300, [700, 600]),
+        ] {
+            // A few clear areas, so some tiles stay absent.
+            let rgba: Vec<u8> = (0..small[0] * small[1])
+                .flat_map(|i| {
+                    let (x, y) = (i % small[0], i / small[0]);
+                    if (x + y) % 5 == 0 || x < small[0] / 3 {
+                        [0; 4]
+                    } else {
+                        [x as u8, y as u8, (x * y) as u8, 255]
+                    }
+                })
+                .collect();
+            let pixels = scaled_up(&rgba, small, step, size);
+            for y in 0..size[1] {
+                for x in 0..size[0] {
+                    let (sx, sy) = ((x / step).min(small[0] - 1), (y / step).min(small[1] - 1));
+                    let at = (sy * small[0] + sx) * 4;
+                    assert_eq!(
+                        pixels.rgba_at(size[0], x, y),
+                        rgba[at..at + 4],
+                        "{small:?} ×{step} at {x},{y}"
+                    );
+                }
+            }
+        }
+        // A blank picture keeps no tiles.
+        let blank = scaled_up(&[0; 40 * 30 * 4], [40, 30], 20, [800, 600]);
+        assert_eq!(blank.payload_bound(), 0);
     }
 
     #[test]
