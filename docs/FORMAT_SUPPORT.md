@@ -14,12 +14,15 @@ changes and [the release decision](release/RELEASE_DECISION.md) for packaged-bui
 | JPEG, WebP, BMP, GIF images | Drop or paste copied files as raster layers | Flattened export from the [Export image](EXPORT_OPTIONS.md) window: JPEG with a quality setting, lossless WebP, BMP, single-image GIF | Import: static decoded image, scaled down to fit the current canvas; no animation editing. Export: no layers; JPEG and BMP are always opaque |
 | Project package `.zip` | Yes | Yes | Exact embedded project plus editable layer/mask PNGs, folder paths, references, preview and manifest |
 | Theme `.dudeltheme` | Yes | Yes | Workspace theme colors; separate from artwork |
+| Presets `.dudelpresets` | Yes (File > Import > Presets and templates) | Yes (File > Export > Presets and templates) | Your paper and material presets and canvas templates, papers made from pictures included; checked whole on reading. Separate from artwork |
+| 3D models (GLB, OBJ) | View > 3D model | Inside projects that use them | Kept in a project once each, in Dudel's own compact form, for 3D layers and the 3D window; see [release notes](../RELEASE_NOTES.md#limits-of-3d-models) for what is not read |
 | Photoshop `.psd` | RGB, grayscale, CMYK and Lab layers at 8, 16 and 32 bits; indexed, bitmap, duotone and multichannel images | 8-bit RGB layered export | Import: layers, groups, artboards, masks, vector shapes, gradient and pattern fills, layer effects and adjustment layers; saved composite for other features. Export: layers, folders, masks, blend modes, opacity, clipping, visibility, locks, adjustment layers, layer effects (editable styles, or drawn as layers for Live2D) and the flattened image |
 | Indexed `.didx` | Experimental opt-in | Experimental opt-in | Development format; use ordinary `.dudel` for normal work |
 
 Native saves use v4, v5 when layer masks are present, or v6 when layer effects,
 adjustment layers or non-default fill opacity are present, or v7 when vector
-layers are present, or v8 when text layers are present. Older readers reject
+layers are present, or v8 when text layers are present, or v9 when 3D models are
+kept (3D layers, or the model open in the 3D window). Older readers reject
 unsupported headers instead of silently dropping those features on resave.
 The supported document envelope is 1-16,384 pixels per side, at most 100,000,000 pixels
 in total (Clip Studio Paint's 10,000 x 10,000), 1,000 raster layers, 2,000 total layer/folder

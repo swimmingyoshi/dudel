@@ -4,27 +4,165 @@ Windows x64 is the supported platform; Linux builds are experimental. Each
 release is a portable ZIP: extract it and run `dudel.exe` (see the
 [README](README.md#download-and-install)).
 
-## Unreleased
+## 0.8.0 (2026-12-04)
 
-- **3D layers.** **Place as 3D layer** in the 3D model window puts the model
-  on a layer that keeps it: with the Pointer, drag on the canvas to turn it,
-  Shift + drag to move it, Ctrl + drag to zoom, and set its shading, light,
-  look and field of view in the Pointer's panel. A quick preview follows the
-  pen and the layer is drawn in full when it lifts, as one undo step. **Lock
-  view** keeps it from moving by accident.
-  Brushes leave it alone; Rasterize makes it plain pixels. **Place as
-  picture** keeps the old way.
-- Turning a 3D model keeps up better: the quick preview on a large canvas
-  costs a fraction of what it did, and on a slower computer or with a heavy
-  model, both the canvas preview and the 3D window draw coarser while the
-  view moves, then in full when it stops. The 3D window's settings are laid
-  out as labeled rows like the Pointer's 3D layer panel.
-- Projects keep their 3D models inside, and remember the model open in the
-  3D window with its view and texture placement. Such projects use a new
-  file header that earlier versions refuse rather than open without the
-  models.
-- **Brush Mode** is a list, with Liquify's warp in a second list beside it,
-  so a narrow tool panel shows every mode without hiding the settings below.
+3D layers that keep their model, painting straight on a 3D model, paint that
+dries the way you choose, presets and canvas templates, and a set of
+optional helpers for painting. Projects with 3D models use a new file header
+that earlier versions refuse rather than open without the models.
+
+### Highlights
+
+- **3D layers:** place a model on a layer that keeps it, and turn, move,
+  zoom and light it on the canvas with the Pointer whenever you like, as one
+  undo step each time.
+- **Paint on the model:** in the 3D window's **Paint** mode the brush tip
+  lies on the model's surface under the pen, and strokes follow it across
+  seams onto the canvas.
+- **Drying and glazing:** wet paint dries over time, after a number of
+  strokes, or only when you say so, and watercolor washes glaze over dried
+  paint.
+- **Presets and templates:** keep your own papers and materials, start a
+  canvas from a template such as Watercolor sheet or Oil study, make paper
+  from any picture, and share them all in one file.
+- **Pen & tablet settings:** choose what the side button does and set up
+  the quick menu's commands, brushes and colors.
+- **Optional helpers:** Value check and Squint, Focus mode, a Mixing
+  palette, a History scrubber, a pressure curve fitted to your strokes, and
+  projects that reopen where you left them. Each can be turned off in
+  **Settings > Optional features**.
+
+### 3D layers
+
+- **Place as 3D layer** in the 3D model window puts the model on a layer
+  that keeps it. With the Pointer, drag on the canvas to turn it, Shift +
+  drag to move it and Ctrl + drag to zoom; Space + drag still pans the
+  canvas. The Pointer's panel sets its shading, colors (its own or plain
+  clay), light, light height and field of view, with **Front**, **Frame**
+  and **Reset** views. A quick preview follows the pen and the layer is
+  drawn in full when it lifts, off the frame, so the canvas never pauses.
+- **Lock view** in the panel keeps the model from moving by accident: drags
+  then pan the canvas.
+- **Perspective ruler** adds a ruler with the layer's vanishing points, so
+  what you draw around the model shares its perspective.
+- Brushes, fills and transforms leave a 3D layer alone; **Rasterize** (in
+  the panel or the Layer menu) makes it plain pixels to paint on. **Place
+  as picture** keeps the old way of placing a model as pixels.
+- **Open in 3D window** shows a layer's model and view there, and **Apply
+  to selected 3D layer** gives the layer the window's view.
+- Projects keep their 3D models inside, once each however many layers use
+  them, and remember the model open in the 3D window with its view and
+  texture placement.
+- Turning keeps up on large canvases and slower computers: while the view
+  moves, the model is drawn more coarsely when it has to be, then in full
+  when it stops.
+
+### Painting on 3D models
+
+- **Look / Paint** (P) and **Own / Canvas / Clay** on a bar over the
+  picture. In Paint, the canvas is on the model and the pen paints it: the
+  brush tip's real shape lies on the surface under the pen (narrower where
+  the surface turns away, a crossed ring where nothing would be painted),
+  and the same tip shows on the canvas at that point. Pressure, tilt and
+  the eraser end work as on the canvas.
+- A stroke over a seam paints every side it covers, in one undo step.
+- The brush keeps its size on screen, or **Texture px** keeps its size in
+  canvas pixels for exact work on small textures.
+- **Pucks** at the picture's edge turn, move, zoom and light the model with
+  a pen alone; Space, Alt or the right button turn it while painting.
+- **Layout placement:** where the model's texture lies on the canvas can be
+  arranged by dragging on the canvas, turned, mirrored, or set exactly.
+- **Alt + click** on the model picks the color seen there; the **Fill** tool
+  fills the island clicked; **Bleed edges** carries each island's colors
+  past its edges onto a new layer, for game engines.
+- **Place shading guide** (optional) puts the shadows the window's light
+  casts on a layer to paint light and shade from.
+- **Side by side** (the ⋯ menu) shows the canvas and the model as two
+  halves. In the palette styles the 3D window, References, Mixing palette
+  and History are palettes that dock like the others.
+- The 3D window's settings are labelled rows in four folding sections:
+  Texture, Parts, Light & camera and Use in drawing.
+- Painting with the model in view is several times quicker: only what
+  changed on the canvas is brought to the model.
+
+### Paint, paper and presets
+
+- **Drying:** wet paint dries over time, after a set number of strokes (1
+  to 20), or only when asked (**Keep wet** and **Dry now**), from **Canvas >
+  Drying** or the Paper menu. Several layers can be wet at once.
+- **Glazing:** a watercolor wash over dried paint tints it instead of mixing
+  in, and thick paint standing resists thinner paint.
+- **Paper button** beside a layer's Material switches paper in one click;
+  New canvas has a paper row with a stroke preview.
+- **Presets:** **Save as preset** in the Paper and Material dialogs keeps
+  your own beside Dudel's. Dudel adds material variations (Soft and Blooming
+  watercolor, Heavy tooth, Deep impasto, Glossy oil).
+- **Templates:** New canvas starts with a Templates row (Watercolor sheet,
+  Ink and wash, Oil study, Pastel drawing and your own), each setting size,
+  paper, drying and starting layers. **Canvas > Save as template** keeps the
+  open canvas's setup without its paint.
+- **Paper from a picture:** **Paper > From a picture…** turns a photo, scan
+  or texture into a tiling paper surface.
+- **File > Import / Export > Presets and templates** shares them in one
+  `.dudelpresets` file.
+- **Big pixel brushes keep up:** a 300 px pixel pencil, and wet, smudge,
+  blur and liquify pixel brushes, now follow a fast pen; a stroke that still
+  falls far behind stops where it reached with a message instead of being
+  lost.
+
+### Optional helpers
+
+**Settings > Optional features** lists these; each can be turned off.
+
+- **Value check** (Y) shows the canvas in grays to judge light and dark;
+  **Squint** (Shift+Y) blurs it to judge the big shapes. Display only.
+- **Focus mode** (Ctrl+Shift+F) hides everything but the canvas and a small
+  island with the paint and eraser, size, color, undo and redo.
+- **Mixing palette** (View menu): mix paint on a pad by the pigment model,
+  smudge it, and pick a mixed color.
+- **History scrubber** (Ctrl+Shift+H): a slider over every undo step, to
+  watch the artwork go back through its making.
+- **Pressure curve from your strokes:** the Tablet input window fits a
+  curve to how you press, for the current brush or every brush.
+- **Resume where you left off:** a saved project reopens at the zoom, view,
+  tool and layer it had.
+- A dragged layer resting on a closed folder opens it.
+
+### Pen, windows and layout
+
+- **Settings > Pen & tablet:** what the side button does on the canvas
+  (quick menu, pick color, undo, eraser, nothing), the eraser end, native
+  pen input and the pen test. The quick menu can be set up: one to eight
+  commands, brushes from your starred ones or the group in hand, colors
+  from recent ones or the palette, and its size.
+- **New canvas** is in two columns: sizes, templates and recent sizes on
+  the left; a larger preview with Width, Height, DPI, Portrait and
+  Landscape on the right.
+- **Welcome** lists recent projects as cards with a picture of the artwork;
+  a moved or deleted project can be removed.
+- **Brush Mode** is a list, with Liquify's warp in a second list beside it.
+- **Timeline:** a **Close timeline** button on the strip; in the palette
+  styles the timeline is the Timeline palette, which opens with an animated
+  project.
+- Dragging a layer to the edge of the list scrolls it.
+- The window's Minimize, Maximize and Close buttons stay reachable on a
+  small window or screen.
+
+### Fixes
+
+- The pen's side button opens menus in panels however long it is held.
+- **Save As** of a project with a timelapse starts a branch of the
+  recording for the new project; the original keeps its own.
+- A copy updated from a version without an icon shows the icon on its
+  shortcuts and files.
+- Characters the interface font lacks no longer show as boxes.
+
+### Limits of 3D models
+
+- FBX, `.gltf` with separate files, compressed (Draco, meshopt) models,
+  poses and animations are not read. Only the first texture layout is used.
+- Models are drawn on the processor; very heavy models turn more coarsely.
+- A project with 3D models opens only in 0.8.0 and later.
 
 ## 0.7.0 (2026-11-27)
 
