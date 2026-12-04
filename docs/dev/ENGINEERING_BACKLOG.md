@@ -793,7 +793,7 @@ is unchanged. Never behind by more than a dab, frames p95 10.6 ms, painted
       rectangles.
 - [ ] Display compositing costs about 90 ns a pixel. CSP composites in
       8-bit integers with exact /255 rounding and skips empty coverage 8
-      pixels at a time (CSP_COMPARISON row 13, backlog O8).
+      pixels at a time (backlog O8).
 - [ ] Spacing: CSP and Krita space even hard aliased brushes by a share of
       their size (CSP's default interval is 10%), so a 300 px brush lays a
       dab every few pixels, not every pixel. For a 300 px disc a 4 px step

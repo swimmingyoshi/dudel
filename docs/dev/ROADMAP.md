@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 2026-11-27, with 0.7.0. This replaces the earlier plan
+Updated 2026-12-04, with 0.8.0. This replaces the earlier plan
 files; their history is kept in the project's archive.
 
 ## Direction
@@ -252,8 +252,10 @@ and starts on, since each waits until used.
 0.8: 3D layers (editable camera, saved in the project), plan in
 [3D_LAYERS_PLAN.md](3D_LAYERS_PLAN.md). Built 2026-12-04: the layer type,
 embedded models and project header v9, Pointer controls with a preview, the
-3D window's model kept with the project, a ruler from a layer's view.
-Posable figures are not planned.
+3D window's model kept with the project, a ruler from a layer's view;
+then tidier 3D settings, an adaptive drag preview and redraws off the frame.
+Released as 0.8.0 with everything since 0.7.0 (2026-12-04). Posable figures
+are not planned.
 
 **Releases (owner, 2026-11-26):** as much as possible goes into one release;
 finished work is pushed to master between releases instead of becoming a
