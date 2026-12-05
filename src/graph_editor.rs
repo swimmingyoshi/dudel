@@ -19,10 +19,7 @@ use crate::{
 };
 use std::collections::HashSet;
 
-const NODE_WIDTH: f32 = 132.0;
-const HEADER: f32 = 22.0;
-const ROW: f32 = 20.0;
-const PORT: f32 = 5.0;
+use crate::node_canvas::{self as canvas, View};
 const UNDO_LIMIT: usize = 100;
 
 type Snapshot = (Option<BrushGraph>, Vec<NodePosition>);
@@ -57,8 +54,7 @@ enum Hit {
 }
 
 pub(crate) struct GraphEditor {
-    pan: egui::Vec2,
-    zoom: f32,
+    view: View,
     /// Selected nodes at the current level; the last one's settings show.
     selected: Vec<NodeId>,
     drag: Option<Drag>,
@@ -68,8 +64,6 @@ pub(crate) struct GraphEditor {
     owner: Option<usize>,
     /// Graph position where the context menu was opened, and what was there.
     context: Option<([f32; 2], Hit)>,
-    /// Screen rectangle of the canvas, as last drawn.
-    canvas: egui::Rect,
     /// The view is fitted to the nodes on the next frame.
     fit: bool,
     /// A node setting is being dragged; it is one undo step.
@@ -155,15 +149,13 @@ fn shown_value(value: f32) -> String {
 impl Default for GraphEditor {
     fn default() -> Self {
         Self {
-            pan: egui::Vec2::ZERO,
-            zoom: 1.0,
+            view: View::default(),
             selected: Vec::new(),
             drag: None,
             undo: Vec::new(),
             redo: Vec::new(),
             owner: None,
             context: None,
-            canvas: egui::Rect::ZERO,
             fit: false,
             editing_setting: false,
             path: Vec::new(),
@@ -246,14 +238,13 @@ fn level_mut<'a>(brush: &'a mut Brush, path: &[NodeId]) -> Option<LevelMut<'a>> 
 
 impl GraphEditor {
     fn zoom(&self) -> f32 {
-        if self.zoom > 0.0 { self.zoom } else { 1.0 }
+        self.view.zoom()
     }
     fn to_screen(&self, p: [f32; 2]) -> egui::Pos2 {
-        self.canvas.min + self.pan + egui::vec2(p[0], p[1]) * self.zoom()
+        self.view.to_screen(p)
     }
     fn to_graph(&self, p: egui::Pos2) -> [f32; 2] {
-        let v = (p - self.canvas.min - self.pan) / self.zoom();
-        [v.x, v.y]
+        self.view.to_graph(p)
     }
     fn checkpoint(&mut self, brush: &Brush) {
         self.undo
@@ -266,7 +257,7 @@ impl GraphEditor {
     /// The canvas as last drawn, in screen points.
     #[cfg(test)]
     pub(crate) fn canvas_rect(&self) -> egui::Rect {
-        self.canvas
+        self.view.canvas
     }
     /// Screen position of a node's output dot or of input `port`, at the
     /// level being shown.
@@ -283,29 +274,19 @@ impl GraphEditor {
     fn port_at(&self, level: &Level, node: NodeId, input: Option<u8>) -> Option<egui::Pos2> {
         match input {
             None => self.output_at(level, node, 0),
-            Some(port) => {
-                let top_left = self.to_screen(level.position(node)?);
-                Some(
-                    top_left
-                        + egui::vec2(0.0, HEADER + (f32::from(port) + 0.5) * ROW) * self.zoom(),
-                )
-            }
+            Some(port) => Some(self.view.input_at(level.position(node)?, port)),
         }
     }
     /// Output dot `index` (groups can have several).
     fn output_at(&self, level: &Level, node: NodeId, index: u8) -> Option<egui::Pos2> {
-        let top_left = self.to_screen(level.position(node)?);
-        Some(
-            top_left
-                + egui::vec2(NODE_WIDTH, HEADER + (f32::from(index) + 0.5) * ROW) * self.zoom(),
-        )
+        Some(self.view.output_at(level.position(node)?, index))
     }
     fn node_rect(&self, level: &Level, node: &Node) -> egui::Rect {
         let at = level.position(node.id).unwrap_or_default();
         egui::Rect::from_min_size(self.to_screen(at), node_size(&node.kind) * self.zoom())
     }
     fn hit(&self, level: &Level, pointer: egui::Pos2) -> Hit {
-        let reach = (PORT + 4.0) * self.zoom().max(1.0);
+        let reach = self.view.reach();
         // Topmost (last drawn) first.
         for node in level.nodes.iter().rev() {
             for index in 0..node.kind.outputs() {
@@ -334,8 +315,7 @@ impl GraphEditor {
 
 fn node_size(kind: &NodeKind) -> egui::Vec2 {
     // Port rows, then a footer for the node's setting or problem.
-    let rows = kind.inputs().max(kind.outputs()).max(1) as f32;
-    egui::vec2(NODE_WIDTH, HEADER + (rows + 1.0) * ROW)
+    canvas::node_size(kind.inputs().max(kind.outputs()))
 }
 
 fn set_position(layout: &mut Vec<NodePosition>, id: NodeId, [x, y]: [f32; 2]) {
@@ -1405,7 +1385,7 @@ impl Dudel {
 
     fn graph_canvas(&mut self, ui: &mut egui::Ui, size: egui::Vec2) {
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
-        self.graph_editor.canvas = rect;
+        self.graph_editor.view.canvas = rect;
         if response.hovered() || response.dragged() {
             self.graph_editor.hovered_pass = Some(ui.ctx().cumulative_pass_nr());
         }
@@ -1572,7 +1552,7 @@ impl Dudel {
         ui.horizontal_wrapped(|ui| {
             let center = self
                 .graph_editor
-                .to_graph(self.graph_editor.canvas.center());
+                .to_graph(self.graph_editor.view.canvas.center());
             ui.menu_button("Add node", |ui| self.add_node_menu(ui, center));
             if top {
                 let mut template = None;
@@ -1657,17 +1637,7 @@ impl Dudel {
                 node_size(&node.kind),
             ));
         }
-        let editor = &mut self.graph_editor;
-        if !bounds.is_positive() {
-            editor.zoom = 1.0;
-            editor.pan = egui::vec2(16.0, 16.0);
-            return;
-        }
-        let room = editor.canvas.size() - egui::vec2(32.0, 32.0);
-        editor.zoom = (room.x / bounds.width())
-            .min(room.y / bounds.height())
-            .clamp(0.4, 1.0);
-        editor.pan = editor.canvas.size() / 2.0 - bounds.center().to_vec2() * editor.zoom;
+        self.graph_editor.view.fit(bounds);
     }
 
     fn graph_canvas_input(&mut self, ui: &egui::Ui, response: &egui::Response) {
@@ -1675,11 +1645,7 @@ impl Dudel {
         if let Some(pointer) = response.hover_pos() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0 {
-                let editor = &mut self.graph_editor;
-                let before = editor.to_graph(pointer);
-                editor.zoom = (editor.zoom() * (scroll * 0.002).exp()).clamp(0.3, 2.5);
-                let after = editor.to_screen(before);
-                editor.pan += pointer - after;
+                self.graph_editor.view.zoom_at(pointer, scroll);
                 ui.ctx()
                     .input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
             }
@@ -1743,7 +1709,7 @@ impl Dudel {
             let delta = response.drag_delta();
             let pointer = response.interact_pointer_pos();
             match &self.graph_editor.drag {
-                Some(Drag::Pan) => self.graph_editor.pan += delta,
+                Some(Drag::Pan) => self.graph_editor.view.pan += delta,
                 Some(Drag::Move { from, start }) => {
                     if let Some(pointer) = pointer {
                         let now = self.graph_editor.to_graph(pointer);
@@ -1781,7 +1747,7 @@ impl Dudel {
                     // A new wire over empty canvas: offer a node to connect
                     // to. A wire moved off an input is just removed.
                     Some((pointer, Hit::Empty))
-                        if !moved && self.graph_editor.canvas.contains(pointer) =>
+                        if !moved && self.graph_editor.view.canvas.contains(pointer) =>
                     {
                         self.graph_editor.search.clear();
                         self.graph_editor.dropped = Some(Dropped {
@@ -1890,38 +1856,14 @@ impl Dudel {
         let editor = &self.graph_editor;
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals();
-        painter.rect_filled(rect, 4.0, visuals.extreme_bg_color);
-        // Dot grid that pans and zooms with the nodes.
-        let step = 24.0 * editor.zoom();
-        if step >= 8.0 {
-            let dot = visuals.weak_text_color().gamma_multiply(0.35);
-            let offset = egui::vec2(editor.pan.x.rem_euclid(step), editor.pan.y.rem_euclid(step));
-            let mut y = rect.top() + offset.y;
-            while y < rect.bottom() {
-                let mut x = rect.left() + offset.x;
-                while x < rect.right() {
-                    painter.circle_filled(egui::pos2(x, y), 1.0, dot);
-                    x += step;
-                }
-                y += step;
-            }
-        }
+        canvas::paint_grid(&painter, visuals, rect, &editor.view);
         let Some(level) = level(&self.brush, &editor.path) else {
             return;
         };
         let zoom = editor.zoom();
-        let wire = egui::Stroke::new(
-            2.0 * zoom.max(0.6),
-            visuals.text_color().gamma_multiply(0.8),
-        );
+        let wire = canvas::wire_stroke(visuals, zoom);
         let curve = |a: egui::Pos2, b: egui::Pos2, stroke: egui::Stroke| {
-            let bend = ((b.x - a.x).abs() * 0.5).max(30.0 * zoom);
-            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
-                [a, a + egui::vec2(bend, 0.0), b - egui::vec2(bend, 0.0), b],
-                false,
-                egui::Color32::TRANSPARENT,
-                stroke,
-            ));
+            canvas::paint_wire(&painter, a, b, stroke, zoom);
         };
         for link in level.links {
             if let (Some(a), Some(b)) = (
@@ -1948,20 +1890,16 @@ impl Dudel {
             }
             Some(Drag::Select { from }) => {
                 if let Some(pointer) = response.interact_pointer_pos() {
-                    let area = egui::Rect::from_two_pos(*from, pointer);
-                    painter.rect(
-                        area,
-                        2.0,
-                        visuals.selection.bg_fill.gamma_multiply(0.25),
-                        egui::Stroke::new(1.0_f32, visuals.selection.stroke.color),
-                        egui::StrokeKind::Inside,
+                    canvas::paint_selection_box(
+                        &painter,
+                        visuals,
+                        egui::Rect::from_two_pos(*from, pointer),
                     );
                 }
             }
             _ => {}
         }
-        let font = egui::FontId::proportional(12.0 * zoom);
-        let small = egui::FontId::proportional(11.0 * zoom);
+        let small = canvas::small(zoom);
         let values = self.graph_values();
         let accent = visuals.selection.stroke.color;
         for node in level.nodes {
@@ -1973,67 +1911,39 @@ impl Dudel {
                 node.kind,
                 NodeKind::GroupInput { .. } | NodeKind::GroupResult { .. }
             );
-            painter.rect(
+            let border = if selected {
+                egui::Stroke::new(2.0_f32, visuals.selection.stroke.color)
+            } else if is_group {
+                egui::Stroke::new(1.5_f32, visuals.widgets.active.bg_fill)
+            } else {
+                egui::Stroke::new(1.0_f32, visuals.widgets.noninteractive.bg_stroke.color)
+            };
+            let header_fill = if is_output {
+                visuals.selection.bg_fill
+            } else if is_group || is_boundary {
+                visuals.widgets.active.bg_fill
+            } else {
+                visuals.widgets.inactive.bg_fill
+            };
+            let header = canvas::paint_frame(
+                &painter,
+                visuals,
                 r,
-                6.0 * zoom,
-                visuals.window_fill,
-                if selected {
-                    egui::Stroke::new(2.0_f32, visuals.selection.stroke.color)
-                } else if is_group {
-                    egui::Stroke::new(1.5_f32, visuals.widgets.active.bg_fill)
-                } else {
-                    egui::Stroke::new(1.0_f32, visuals.widgets.noninteractive.bg_stroke.color)
-                },
-                egui::StrokeKind::Inside,
-            );
-            let header = egui::Rect::from_min_size(r.min, egui::vec2(r.width(), HEADER * zoom));
-            painter.rect_filled(
-                header.shrink(1.0),
-                egui::CornerRadius {
-                    nw: (6.0 * zoom) as u8,
-                    ne: (6.0 * zoom) as u8,
-                    sw: 0,
-                    se: 0,
-                },
-                if is_output {
-                    visuals.selection.bg_fill
-                } else if is_group || is_boundary {
-                    visuals.widgets.active.bg_fill
-                } else {
-                    visuals.widgets.inactive.bg_fill
-                },
-            );
-            painter.text(
-                header.left_center() + egui::vec2(8.0 * zoom, 0.0),
-                egui::Align2::LEFT_CENTER,
-                node.kind.title(),
-                font.clone(),
-                visuals.strong_text_color(),
+                zoom,
+                border,
+                header_fill,
+                &node.kind.title(),
             );
             for (port, name) in node.kind.port_names().iter().enumerate() {
                 let port = port as u8;
                 if let Some(p) = editor.port_at(&level, node.id, Some(port)) {
-                    let linked = level.wired(node.id, port);
-                    painter.circle(
+                    canvas::paint_input(
+                        &painter,
+                        visuals,
                         p,
-                        PORT * zoom,
-                        if linked {
-                            visuals.text_color()
-                        } else {
-                            visuals.extreme_bg_color
-                        },
-                        egui::Stroke::new(1.5_f32, visuals.text_color()),
-                    );
-                    painter.text(
-                        p + egui::vec2(10.0 * zoom, 0.0),
-                        egui::Align2::LEFT_CENTER,
+                        zoom,
                         name,
-                        small.clone(),
-                        if linked {
-                            visuals.text_color()
-                        } else {
-                            visuals.weak_text_color()
-                        },
+                        level.wired(node.id, port),
                     );
                 }
             }
@@ -2064,7 +1974,7 @@ impl Dudel {
             let names = node.kind.output_names();
             for index in 0..node.kind.outputs() {
                 if let Some(p) = editor.output_at(&level, node.id, index) {
-                    painter.circle(p, PORT * zoom, visuals.text_color(), egui::Stroke::NONE);
+                    canvas::paint_output(&painter, visuals, p, zoom);
                     if let Some(value) = values.get(&(node.id, index)) {
                         painter.text(
                             p + egui::vec2(7.0 * zoom, -7.0 * zoom),
@@ -2100,13 +2010,7 @@ impl Dudel {
                 setting_label(&node.kind).map(|text| (text, visuals.weak_text_color()))
             };
             if let Some((text, color)) = note {
-                painter.text(
-                    r.left_bottom() + egui::vec2(8.0 * zoom, -ROW * zoom / 2.0),
-                    egui::Align2::LEFT_CENTER,
-                    text,
-                    small.clone(),
-                    color,
-                );
+                canvas::paint_footer(&painter, r, zoom, text, color);
             }
         }
     }

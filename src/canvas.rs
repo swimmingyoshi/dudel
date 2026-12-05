@@ -340,7 +340,13 @@ impl Dudel {
         {
             return;
         }
-        if self.graph_editor_keys(ctx) || self.quick_resize_keys(ctx) {
+        if self.graph_editor_keys(ctx)
+            || self
+                .texture_editor
+                .as_mut()
+                .is_some_and(|editor| editor.keys(ctx))
+            || self.quick_resize_keys(ctx)
+        {
             return;
         }
         let opening_new = self.shortcuts.consume(ctx, crate::commands::Action::New);

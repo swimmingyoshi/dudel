@@ -91,6 +91,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-liquify",
     "--capture-symmetry",
     "--capture-tabs",
+    "--capture-texture-graph",
     "--capture-theme-editor",
     "--capture-timelapse",
     "--capture-tip-cursor",
@@ -823,6 +824,9 @@ pub(crate) fn prepare(
     }
     if capture_brush_graph {
         app.brush_graph_capture_fixture();
+    }
+    if mode == "--capture-texture-graph" {
+        app.texture_graph_capture_fixture();
     }
     if capture_brush_import {
         app.brush_import_capture_fixture();

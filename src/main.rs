@@ -109,6 +109,7 @@ mod material;
 mod native_session;
 mod navigator;
 mod new_canvas;
+mod node_canvas;
 mod palette;
 mod palette_assist;
 mod paper;
@@ -148,6 +149,7 @@ mod tabs;
 mod text_layer;
 mod text_options;
 mod text_tool;
+mod texture_editor;
 mod themes;
 mod thumbnails;
 mod timelapse;
@@ -394,6 +396,9 @@ struct Dudel {
     sidebar_widths: [Option<f32>; 2],
     /// Brush Studio's node editor: view, selection and its own undo steps.
     graph_editor: graph_editor::GraphEditor,
+    /// The texture graph editor, while it is open. Per project: a paper's
+    /// graph belongs to that project's canvas.
+    texture_editor: Option<texture_editor::TextureEditor>,
     /// Brush Studio opens as a tab beside the projects rather than a window;
     /// whether that tab is the one showing; whether the Studio was open last
     /// frame, to bring the tab forward when it opens.
@@ -744,6 +749,7 @@ impl Default for Dudel {
             inspector_navigator: false,
             sidebar_widths: [None; 2],
             graph_editor: Default::default(),
+            texture_editor: None,
             studio_as_tab: true,
             studio_tab_active: false,
             studio_was_open: false,
@@ -1466,6 +1472,7 @@ impl eframe::App for Dudel {
         self.note_preview_pointer(ctx);
         self.preview_window(ctx);
         self.brush_studio_ui(ctx);
+        self.texture_editor_window(ctx);
         self.brush_share_ui(ctx);
         self.paper_dialog(ctx);
         self.material_dialog(ctx);

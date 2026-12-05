@@ -706,17 +706,23 @@ impl TextureGraph {
     ) -> Result<crate::brush::TipImage, String> {
         let mut field = self.bake(TIP, check)?;
         if round {
-            for (index, value) in field.iter_mut().enumerate() {
-                let (u, v) = centre(index % TIP, index / TIP, TIP);
-                let r = ((u - 0.5).hypot(v - 0.5) * 2.0).min(1.0);
-                *value *= 1.0 - smoothstep(0.75, 1.0, r);
-            }
+            round_off(&mut field, TIP);
         }
         Ok(crate::brush::TipImage {
             width: TIP,
             height: TIP,
             alpha: to_bytes(&field).into(),
         })
+    }
+}
+
+/// Fades a `size` × `size` texture out toward a circle's edge, so a
+/// pattern becomes a round dab.
+pub fn round_off(field: &mut [f32], size: usize) {
+    for (index, value) in field.iter_mut().enumerate() {
+        let (u, v) = centre(index % size, index / size, size);
+        let r = ((u - 0.5).hypot(v - 0.5) * 2.0).min(1.0);
+        *value *= 1.0 - smoothstep(0.75, 1.0, r);
     }
 }
 

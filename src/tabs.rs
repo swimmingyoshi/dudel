@@ -222,6 +222,7 @@ project_session! {
     layer_navigation: crate::layer_navigation::Navigation,
     layer_selection: crate::layer_batch::Selection,
     recording: crate::timelapse::Recording,
+    texture_editor: Option<crate::texture_editor::TextureEditor>,
 }
 
 pub(crate) const DEFAULT_MAX: usize = 8;

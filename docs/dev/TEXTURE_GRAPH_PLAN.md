@@ -74,6 +74,24 @@ nodes, `tip(round)`, `grain()` and `paper(size)`, and seven templates
   the session, so the live preview must bake to plain gray buffers and only
   make a `PaperImage` when the graph is applied.
 
+### Milestone 2 status (2026-12-05)
+
+- `src/node_canvas.rs` holds what both node editors share: the view (pan,
+  zoom, fit), the grid, wires, node frames, ports and footers. Brush
+  Studio's graph editor now draws with it; its captures (`--capture-brush-graph`,
+  `--capture-brush-group`) are byte-identical to before.
+- `src/texture_editor.rs` is the texture editor: one level (no groups), node
+  positions kept in the graph, add/wire/move/box-select/delete, a wire let go
+  on empty canvas offers a node, templates, its own undo, keys while the
+  pointer is over the canvas, and node settings for every kind.
+- Preview: baked on the UI thread at 96 px while the pointer is held and
+  256 px once it rests (a few ms to ~40 ms); tiled two by two to check
+  seams, tips shown as ink and optionally rounded, and "Selected node" shows
+  one node's result. Plain gray only: no `PaperImage` until Apply.
+- The editor is per project (in `project_session!`), opened by
+  `open_texture_editor(target, graph)`; Apply hands the graph back. Capture:
+  `--capture-texture-graph`.
+
 ## Interface
 
 - The node canvas from Brush Studio (`graph_editor.rs`) is shared: the
