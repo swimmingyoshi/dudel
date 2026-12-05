@@ -657,8 +657,21 @@ fn preview(
 impl Dudel {
     /// Screenshots: a 3D layer under a sketch, with the Pointer's controls.
     pub(crate) fn model_layer_capture_fixture(&mut self) {
-        let mut ball = crate::mesh::sphere(40);
-        ball.materials[0].color = [120, 170, 220];
+        let mut ball = crate::mesh::sphere(48);
+        // A warm and cool checker, so the turn and the light read at a glance.
+        let size = [16, 8];
+        let rgba = (0..size[0] * size[1])
+            .flat_map(|i| {
+                if (i % size[0] + i / size[0]) % 2 == 0 {
+                    [236, 178, 112, 255]
+                } else {
+                    [92, 140, 196, 255]
+                }
+            })
+            .collect();
+        ball.materials[0].color = [255, 255, 255];
+        ball.materials[0].texture = crate::mesh::Texture::new(size, rgba).map(std::sync::Arc::new);
+        self.symmetry.mode = crate::symmetry::Mode::Off;
         let stored = crate::model_layer::StoredModel::new("Ball", std::sync::Arc::new(ball))
             .expect("the ball can be kept");
         let key = stored.key.clone();
@@ -671,7 +684,8 @@ impl Dudel {
         let index = self.doc.active;
         self.doc.layers[index].name = "Ball".into();
         let mut view = View {
-            shading: Shading::Toon,
+            shading: Shading::Smooth,
+            sharp: true,
             ..View::default()
         };
         view.camera.yaw = 0.5;

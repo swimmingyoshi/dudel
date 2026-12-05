@@ -37,13 +37,18 @@ crash recovery, built for illustrating on a pen display or tablet.
 
 **Painting**
 - **Wet, Smudge, Blur and Liquify** brush modes: wet strokes blend into paint
-  that is still wet, keep spreading and dry over a few seconds; clear water
-  re-wets dried paint. **Liquify** pushes, twirls, pinches and swells the
+  that is still wet and keep spreading; paint dries over time, after a set
+  number of strokes, or only when you ask, and clear water re-wets dried
+  paint. Watercolor washes **glaze** over dried paint. **Liquify** pushes, twirls, pinches and swells the
   pixels under the brush.
 - A **color sphere** beside the color wheel: the current color on a lit ball,
   to pick shades from the highlight to the core shadow.
 - A **paper** for the canvas (hot-pressed, cold-pressed, rough, canvas, washi,
-  pastel paper or your own) that breaks light strokes into grain.
+  pastel paper, your own, or one made from any picture) that breaks light
+  strokes into grain.
+- **Presets and templates:** keep your own papers and materials, start a canvas
+  from a template (Watercolor sheet, Ink and wash, Oil study, Pastel drawing or
+  your own), and share them in one `.dudelpresets` file.
 - **Material layers:** Watercolor (washes dry with darker rims and bloom), Dry
   media (every brush catches on the paper's tooth) and Thick paint (paint
   stands up with bristle streaks under a light you place, and a palette knife
@@ -56,8 +61,9 @@ crash recovery, built for illustrating on a pen display or tablet.
   perspective ruler matched to it.
 - **3D layers** keep their model inside the project: turn, move and relight it
   on the canvas with the Pointer at any time.
-- **Texture painting:** see the canvas on the model as its texture while you
-  paint, with the model's UV layout over the canvas. Each part of a model can
+- **Paint on the model:** the canvas is the model's texture, and the brush tip
+  lies on the surface under the pen; strokes follow it across seams. The UV
+  layout can be shown and arranged on the canvas. Each part of a model can
   paint from its own layer folder: pick it in the list or click it on the model.
 
 **Pixel art and animation**
@@ -81,7 +87,11 @@ crash recovery, built for illustrating on a pen display or tablet.
 - **Editable text** typed on the canvas: installed fonts with kerning, vertical
   and right-to-left text, styles for selected words and *fit text to box*.
 - A **pen quick menu**: the side button opens a ring of favorite brushes, recent
-  colors and your chosen commands under the tip.
+  colors and your chosen commands under the tip; **Settings > Pen & tablet**
+  sets what the side button does and what the menu holds.
+- **Optional helpers:** Value check and Squint, Focus mode, a Mixing palette,
+  a History scrubber, a pressure curve fitted to your strokes, and projects
+  that reopen where you left them. Each can be turned off.
 - **Command search** (`Ctrl+K`), custom keyboard shortcuts and named
   **workspaces** for your panel arrangements.
 - Four **workspace styles** (Classic, and Slate, Float and Atelier as a preview);
@@ -113,8 +123,10 @@ crash recovery, built for illustrating on a pen display or tablet.
 | **References**: organize study images into boards; they never print or export | **Timelapse**: record a canvas and export an MP4, a GIF or its PNG frames |
 | ![Pixel art on a small canvas with the pixel grid](docs/images/pixel-art.png) | ![The animation timeline with onion skin](docs/images/animation.png) |
 | **Pixel art**: whole-pixel brushes, grid and seamless tiles | **Animation**: layers as frames, with a timeline and onion skin |
-| ![The 3D model window beside its controls, a ball wearing the canvas as its texture, with the UV layout over the canvas](docs/images/3d-model.png) | ![A checkerboard pushed, twirled, pinched and swelled with the Liquify brush](docs/images/liquify.png) |
+| ![The 3D model window in Paint mode, the brush tip lying on a ball that wears the canvas as its texture, with the UV layout over the canvas](docs/images/3d-model.png) | ![A checkerboard pushed, twirled, pinched and swelled with the Liquify brush](docs/images/liquify.png) |
 | **3D models**: draw from a model and see the canvas on it as you paint | **Liquify**: push, twirl, pinch and swell with a brush |
+| ![A checkered ball on a 3D layer, with the Pointer's 3D layer panel: view, shading, colors, light and field of view](docs/images/3d-layer.png) | ![New canvas with templates, size presets, your presets, recent sizes and a paper row with a stroke preview](docs/images/new-canvas.png) |
+| **3D layers**: the model stays in the project; turn and relight it with the Pointer | **New canvas**: templates, sizes and paper in one place |
 
 ## Download and install
 
