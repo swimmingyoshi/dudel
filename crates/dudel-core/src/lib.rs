@@ -92,6 +92,7 @@ pub mod svg_export;
 pub mod symmetry;
 pub mod text_layer;
 pub mod text_render;
+pub mod texture_graph;
 pub mod tile_project;
 pub mod transform;
 pub mod uv_islands;
