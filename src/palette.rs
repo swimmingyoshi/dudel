@@ -156,7 +156,7 @@ impl Dudel {
     }
 
     pub(crate) fn compact_palette_ui(&mut self, ui: &mut eframe::egui::Ui) {
-        use crate::color_wheel::{self, color32};
+        use crate::color_wheel;
         use eframe::egui;
         if !self.input_stroke_target().is_raster() {
             egui::ScrollArea::vertical()
@@ -165,6 +165,20 @@ impl Dudel {
             return;
         }
         color_wheel::sync(&mut self.hsv, self.color);
+        // Shorter than its smallest wheel and rows, it scrolls.
+        if ui.available_height() < 150.0 {
+            egui::ScrollArea::vertical()
+                .id_salt("compact palette")
+                .min_scrolled_height(0.0)
+                .show(ui, |ui| self.compact_palette_rows(ui));
+        } else {
+            self.compact_palette_rows(ui);
+        }
+    }
+
+    fn compact_palette_rows(&mut self, ui: &mut eframe::egui::Ui) {
+        use crate::color_wheel::{self, color32};
+        use eframe::egui;
         let size = (ui.available_height() - 78.0)
             .clamp(80.0, 168.0)
             .min(ui.available_width());

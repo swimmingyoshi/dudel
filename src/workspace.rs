@@ -115,6 +115,12 @@ fn bounded(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ));
 }
 
+/// The least heights Classic's panels give their sections one above the
+/// other; a shorter panel shows them as tabs.
+const LAYERS_NEED: f32 = 300.0;
+const COLOR_NEEDS: f32 = 205.0;
+const TOOL_SETTINGS_NEED: f32 = 180.0;
+
 /// Width range for a sidebar whose upper bound leaves the canvas at least
 /// `MIN_CANVAS_WIDTH` beside the rail and the other visible sidebar.
 fn sidebar_range(
@@ -1960,11 +1966,37 @@ impl Dudel {
             egui::vec2(remaining, ui.spacing().interact_size.y),
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
-                ui.label(if self.modified {
-                    egui::RichText::new("Unsaved changes").strong()
+                let state = if self.modified {
+                    "Unsaved changes"
                 } else {
-                    egui::RichText::new("Saved").weak()
-                });
+                    "Saved"
+                };
+                let text = |text: &str| {
+                    if self.modified {
+                        egui::RichText::new(text).strong()
+                    } else {
+                        egui::RichText::new(text).weak()
+                    }
+                };
+                let wide = egui::WidgetText::from(text(state))
+                    .into_galley(
+                        ui,
+                        Some(egui::TextWrapMode::Extend),
+                        f32::INFINITY,
+                        egui::TextStyle::Body,
+                    )
+                    .size()
+                    .x;
+                // Without room beside the menus, unsaved changes are a dot,
+                // as on the document's tab.
+                if wide <= remaining {
+                    ui.label(text(state));
+                } else if self.modified && remaining >= 10.0 {
+                    ui.label(text("•")).on_hover_text(state);
+                }
+                if ui.available_width() < 24.0 {
+                    return;
+                }
                 let name = self
                     .path
                     .as_ref()
@@ -2089,6 +2121,136 @@ impl Dudel {
         self.shortcut_capture_ui(ctx);
     }
 
+    fn scrolled_tool_panel_ui(&mut self, ui: &mut egui::Ui) {
+        if self.tool == Tool::Fill || self.affine_preview.is_some() {
+            egui::ScrollArea::vertical()
+                .id_salt(if self.affine_preview.is_some() {
+                    "transform tool properties"
+                } else {
+                    "fill tool properties"
+                })
+                .max_height(ui.available_height().max(0.0))
+                .min_scrolled_height(0.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| self.tool_panel_ui(ui));
+        } else {
+            self.tool_panel_ui(ui);
+        }
+    }
+
+    /// Color in all the room there is: the full section, or where that is
+    /// short a wheel sized to the room, with swatches behind a button.
+    fn fitted_color_ui(&mut self, ui: &mut egui::Ui) {
+        if ui.available_height() >= 340.0 {
+            egui::ScrollArea::vertical()
+                .id_salt("inspector color")
+                .show(ui, |ui| self.palette_ui(ui));
+            return;
+        }
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+        ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+        ui.spacing_mut().interact_size.y = 26.0;
+        self.compact_palette_ui(ui);
+    }
+
+    /// The left panel of a window too short for the tool's settings above
+    /// color: one at a time, as tabs.
+    fn piled_tool_panel_ui(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let color = if self.input_stroke_target().is_raster() {
+                "COLOR"
+            } else {
+                "MASK COVERAGE"
+            };
+            for (shown, title) in [(false, "TOOL SETTINGS"), (true, color)] {
+                let chosen = self.tool_panel_color == shown;
+                if ui.selectable_label(chosen, section_title(title)).clicked() {
+                    self.tool_panel_color = shown;
+                }
+            }
+        });
+        if self.tool_panel_color {
+            self.fitted_color_ui(ui);
+        } else {
+            self.scrolled_tool_panel_ui(ui);
+        }
+    }
+
+    /// The right panel of a window too short for the layers below color or
+    /// the navigator: each has all of it in turn, as tabs.
+    fn piled_inspector_ui(&mut self, ui: &mut egui::Ui, total: f32, tool_panel: bool) {
+        // Shorter than the least window allows (with a timeline, say), the
+        // layer's controls and then the search go behind buttons, so that a
+        // row still shows.
+        let inline_controls = total >= 300.0;
+        let inline_search = total >= 200.0;
+        if !inline_controls {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
+            ui.spacing_mut().interact_size.y = 24.0;
+        } else {
+            ui.add_space(4.0);
+        }
+        // With the tool panel open, color is there.
+        let navigator = tool_panel || self.inspector_navigator;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let tab = |ui: &mut egui::Ui, chosen: bool, title: &str| {
+                ui.selectable_label(chosen, section_title(title)).clicked()
+            };
+            if tab(ui, !self.inspector_upper, "LAYERS") {
+                self.inspector_upper = false;
+            }
+            let color = if self.input_stroke_target().is_raster() {
+                "COLOR"
+            } else {
+                "COVERAGE"
+            };
+            if !tool_panel && tab(ui, self.inspector_upper && !navigator, color) {
+                self.inspector_upper = true;
+                self.inspector_navigator = false;
+            }
+            if tab(ui, self.inspector_upper && navigator, "NAVIGATOR") {
+                self.inspector_upper = true;
+                self.inspector_navigator = true;
+            }
+        });
+        if self.inspector_upper && navigator {
+            let room = ui.available_height();
+            egui::ScrollArea::vertical()
+                .id_salt("inspector navigator")
+                .min_scrolled_height(0.0)
+                .show(ui, |ui| self.navigator_ui(ui, room));
+            return;
+        }
+        if self.inspector_upper {
+            self.fitted_color_ui(ui);
+            return;
+        }
+        ui.horizontal(|ui| {
+            if !inline_controls {
+                ui.menu_button("Layer", |ui| {
+                    ui.set_width(280.0);
+                    self.layer_controls_ui(ui);
+                })
+                .response
+                .on_hover_text("Layer actions, blend, opacity and mask settings");
+            }
+            if !inline_search {
+                ui.menu_button("Find", |ui| {
+                    ui.set_width(280.0);
+                    self.layer_navigation_ui(ui);
+                })
+                .response
+                .on_hover_text("Search layers, filter types and reveal the active layer");
+            }
+            self.layer_guide_controls(ui);
+        });
+        self.layers_ui(ui, inline_controls, inline_search);
+    }
+
     /// The Classic layout: tool rail, tool settings on the left, color and
     /// layers on the right.
     fn classic_panels(&mut self, ctx: &egui::Context) {
@@ -2162,12 +2324,14 @@ impl Dudel {
                             // Color sits under the tool settings in its own
                             // resizable area, beside the canvas being painted.
                             let total = ui.available_height();
-                            // Tool settings scroll, so color may take all but 180 px.
-                            let minimum = 120.0_f32.min(total.max(0.0));
+                            if total < TOOL_SETTINGS_NEED + COLOR_NEEDS {
+                                self.piled_tool_panel_ui(ui);
+                                return;
+                            }
                             let height = self
                                 .color_height
                                 .unwrap_or((total * 0.35).clamp(210.0, 270.0))
-                                .clamp(minimum, (total - 180.0).max(minimum));
+                                .clamp(COLOR_NEEDS, total - TOOL_SETTINGS_NEED);
                             egui::TopBottomPanel::bottom("color area")
                                 .exact_height(height)
                                 .frame(egui::Frame::NONE)
@@ -2191,20 +2355,7 @@ impl Dudel {
                                     ));
                                     self.compact_palette_ui(ui);
                                 });
-                            if self.tool == Tool::Fill || self.affine_preview.is_some() {
-                                egui::ScrollArea::vertical()
-                                    .id_salt(if self.affine_preview.is_some() {
-                                        "transform tool properties"
-                                    } else {
-                                        "fill tool properties"
-                                    })
-                                    .max_height(ui.available_height().max(0.0))
-                                    .min_scrolled_height(0.0)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| self.tool_panel_ui(ui));
-                            } else {
-                                self.tool_panel_ui(ui);
-                            }
+                            self.scrolled_tool_panel_ui(ui);
                         })
                     });
             }
@@ -2229,60 +2380,11 @@ impl Dudel {
                             // Layers keep a fixed, resizable area so they never
                             // scroll out of reach behind the navigator and color.
                             let total = ui.available_height();
-                            if total < 360.0 {
-                                // Leave room for search/filter controls and at least one layer row.
-                                let inline_controls = total >= 300.0;
-                                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-                                ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
-                                ui.spacing_mut().interact_size.y = 24.0;
-                                ui.horizontal(|ui| {
-                                    ui.menu_button("Navigator", |ui| {
-                                        ui.set_width(240.0);
-                                        let room = (ui.ctx().content_rect().height() - 80.0)
-                                            .clamp(140.0, 360.0);
-                                        self.navigator_ui(ui, room);
-                                    });
-                                    if !tool_panel {
-                                        ui.menu_button("Color", |ui| {
-                                            ui.set_width(240.0);
-                                            let room = (ui.ctx().content_rect().height() - 80.0)
-                                                .max(100.0);
-                                            egui::ScrollArea::vertical()
-                                                .max_height(room)
-                                                .show(ui, |ui| self.palette_ui(ui));
-                                        });
-                                    }
-                                    if !inline_controls {
-                                        ui.menu_button("Layer", |ui| {
-                                            ui.set_width(280.0);
-                                            self.layer_controls_ui(ui);
-                                        })
-                                        .response
-                                        .on_hover_text(
-                                            "Layer actions, blend, opacity and mask settings",
-                                        );
-                                    }
-                                });
-                                ui.horizontal(|ui| {
-                                    if total < 200.0 {
-                                        ui.menu_button(section_title("LAYERS"), |ui| {
-                                            ui.set_width(280.0);
-                                            self.layer_navigation_ui(ui);
-                                        }).response.on_hover_text("Search layers, filter types and reveal the active layer");
-                                    } else {
-                                        ui.label(section_title("LAYERS"));
-                                    }
-                                    self.layer_guide_controls(ui);
-                                });
-                                self.layers_ui(ui, inline_controls, total >= 200.0);
+                            let upper = if tool_panel { 140.0 } else { COLOR_NEEDS };
+                            if total < LAYERS_NEED + upper {
+                                self.piled_inspector_ui(ui, total, tool_panel);
                                 return;
                             }
-                            let minimum = (if self.mask_controls_available() {
-                                300.0_f32
-                            } else {
-                                250.0_f32
-                            })
-                            .min(total.max(0.0));
                             let height = self
                                 .layers_height
                                 .unwrap_or_else(|| {
@@ -2299,7 +2401,16 @@ impl Dudel {
                                     let rows = self.doc.layers.len().clamp(3, 8) as f32;
                                     (220.0 + rows * 48.0).min(total * 0.6)
                                 })
-                                .clamp(minimum, (total - 140.0).max(minimum));
+                                .clamp(
+                                    LAYERS_NEED,
+                                    // The navigator can do with less than color.
+                                    total
+                                        - if self.inspector_navigator {
+                                            140.0
+                                        } else {
+                                            upper
+                                        },
+                                );
                             egui::TopBottomPanel::bottom("layers area")
                                 .exact_height(height)
                                 .frame(egui::Frame::NONE)
@@ -2350,17 +2461,8 @@ impl Dudel {
                                 egui::ScrollArea::vertical()
                                     .id_salt("inspector navigator")
                                     .show(ui, |ui| self.navigator_ui(ui, room));
-                            } else if room >= 340.0 {
-                                egui::ScrollArea::vertical()
-                                    .id_salt("inspector color")
-                                    .show(ui, |ui| self.palette_ui(ui));
                             } else {
-                                // Short panels: a wheel sized to the room,
-                                // with swatches behind a button.
-                                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-                                ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
-                                ui.spacing_mut().interact_size.y = 26.0;
-                                self.compact_palette_ui(ui);
+                                self.fitted_color_ui(ui);
                             }
                         })
                     });

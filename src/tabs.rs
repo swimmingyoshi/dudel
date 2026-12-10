@@ -1469,7 +1469,7 @@ mod tests {
         vector_erase_mode pointer_lasso line_drag bend_reach quick_resize \
         levels_histogram effects_window_open mask_view mask_view_layers mask_view_ids \
         tool_shift shortcuts_window about_window layers_height library_height \
-        brush_panel_page brush_panel_section navigator_height inspector_navigator \
+        brush_panel_page brush_panel_section navigator_height inspector_navigator inspector_upper tool_panel_color \
         sidebar_widths graph_editor studio_as_tab studio_tab_active studio_was_open \
         studio_pad_hidden paper_form material_form material_preview paper_view \
         brush_export brush_import brush_author brush_license presets preset_name workspaces workspace_name \

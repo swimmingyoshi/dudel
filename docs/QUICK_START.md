@@ -171,7 +171,7 @@ folders without expanding them or changing your selection. The **Types** menu
 **Compact rows**, which uses smaller rows with details in their tooltips.
 **Reveal** clears filters, expands the active entry's parent folders and scrolls
 to it. Clear filters before dragging layers into a different stack position.
-In very short windows, click **LAYERS** to open these navigation controls.
+In the shortest layout, click **Find** to open these controls.
 
 ### Select and edit several layers
 
@@ -268,8 +268,9 @@ Navigator, color and layers** or **View > Tool property panel** to show a sideba
 panel choices and shows panels again after manual changes.
 Above the layers, the **Color** and **Navigator** tabs share one area; click a
 tab to switch, and Dudel remembers your choice. While the tool property panel
-is open, color sits there instead. In very short windows, **Navigator** and
-**Color** open from the inspector's top row.
+is open, color sits there instead. When the window is too short for both areas,
+**Layers**, **Color** and **Navigator** become tabs of one area, and so do the
+tool settings and color on the left. They separate again in a taller window.
 In the shortest layout, **Layer** holds layer actions, blend, opacity and masks,
 leaving room for the selected layer. Narrow inspectors use a draggable opacity
 percentage; click it to type a value.
@@ -899,6 +900,10 @@ In these styles every panel is a palette that you can move:
 - Each style remembers your changes. **View > Workspaces** saves the style
   and its arrangement under a name, so you can keep one for sketching and
   another for painting.
+- When the window is too short for a column of palettes, neighbouring groups
+  pile together as tabs, and separate again when there is room. Your own
+  arrangement is kept; if you rearrange palettes while they are piled, that
+  becomes the arrangement. Float's panels don't pile.
 - **Tab** still hides every panel, and the palettes come back as they were.
 
 **View > Theme > Colors** picks the style's own colors or a theme (Dudel

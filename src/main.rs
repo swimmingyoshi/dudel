@@ -394,6 +394,11 @@ struct Dudel {
     navigator_height: Option<f32>,
     /// The right panel shows the navigator instead of color (its tabs).
     inspector_navigator: bool,
+    /// In a window too short for both, the right panel shows color or the
+    /// navigator instead of the layers, and the left one color instead of
+    /// the tool's settings.
+    inspector_upper: bool,
+    tool_panel_color: bool,
     /// Dragged widths of the tool property panel and the inspector.
     sidebar_widths: [Option<f32>; 2],
     /// Brush Studio's node editor: view, selection and its own undo steps.
@@ -750,6 +755,8 @@ impl Default for Dudel {
             brush_panel_section: brush_studio::Section::Pressure,
             navigator_height: None,
             inspector_navigator: false,
+            inspector_upper: false,
+            tool_panel_color: false,
             sidebar_widths: [None; 2],
             graph_editor: Default::default(),
             texture_editor: None,

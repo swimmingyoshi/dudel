@@ -15,6 +15,9 @@ use egui_dock::{AllowedSplits, DockArea, DockState, Node, NodeIndex, SurfaceInde
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+#[path = "dock_pile.rs"]
+mod pile;
+
 /// A palette: one tab of the dock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) enum Palette {
@@ -305,6 +308,11 @@ pub(crate) struct Docks {
     /// While the dock is drawn its arrangement is out of the map: which
     /// palettes are in it, and which are on screen.
     drawn: Option<(Vec<Palette>, Vec<Palette>)>,
+    /// Styles whose arrangement doesn't fit the window's height, with what
+    /// is drawn instead; `states` keeps the arrangement.
+    piles: HashMap<Layout, pile::Pile>,
+    /// Styles rearranged by hand while piled, and the height that was at.
+    kept: HashMap<Layout, f32>,
 }
 
 /// The palettes of an arrangement, and those on screen (each group's chosen tab).
@@ -350,6 +358,8 @@ impl Docks {
         // egui forgets where windows were, so floating palettes are put back
         // where they were left once the window's size is known.
         self.unplaced.clear();
+        self.piles.clear();
+        self.kept.clear();
         let layouts: Vec<Layout> = self.states.keys().copied().collect();
         for layout in layouts {
             self.queue_floating(layout);
@@ -387,6 +397,8 @@ impl Docks {
     /// Every style back to the arrangement it starts with.
     pub(crate) fn reset_all(&mut self) {
         self.states.clear();
+        self.piles.clear();
+        self.kept.clear();
         self.unplaced.clear();
         self.left.clear();
         self.locked = false;
@@ -444,6 +456,7 @@ impl Docks {
     pub(crate) fn set_arrangement(&mut self, layout: Layout, state: DockState<Palette>) {
         if valid(layout, &state) {
             self.states.insert(layout, state);
+            self.drop_pile(layout);
             self.queue_floating(layout);
         }
     }
@@ -458,6 +471,9 @@ impl Docks {
     fn visible(&self, layout: Layout, palette: Palette) -> bool {
         if let Some((_, shown)) = &self.drawn {
             return shown.contains(&palette);
+        }
+        if let Some(front) = self.front_of_pile(layout, palette) {
+            return front;
         }
         let check = |state: &DockState<Palette>| {
             state
@@ -567,6 +583,7 @@ impl Docks {
         }
         match change {
             Change::Reset => {
+                self.drop_pile(layout);
                 self.states.insert(layout, preset(layout));
                 self.unfitted.insert(layout);
                 self.side_by_side.remove(&layout);
@@ -616,6 +633,7 @@ impl Docks {
                 }
             }
             Change::Show(palette) => {
+                self.show_in_pile(layout, palette);
                 let state = self.state(layout);
                 if let Some((surface, node, tab)) = state.find_tab(&palette) {
                     state.set_active_tab((surface, node, tab));
@@ -782,6 +800,20 @@ impl Dudel {
         } else {
             (DockState::new(vec![Palette::Canvas]), Some(saved))
         };
+        // Groups that don't fit above one another are drawn piled into tabs.
+        let mut full = None;
+        if waiting.is_none() && !canvas_outside(layout) {
+            let line = ui.spacing().interact_size.y;
+            let held = ctx.input(|i| i.pointer.any_down());
+            let tree = state.main_surface_mut();
+            if let Some(piled) =
+                self.ui_layout
+                    .docks
+                    .piled(layout, tree, whole.height(), line, held)
+            {
+                full = Some(std::mem::replace(tree, piled));
+            }
+        }
         let before = state.clone();
         let locked = self.ui_layout.docks.locked;
         let mut style = egui_dock::Style::from_egui(ui.style().as_ref());
@@ -866,7 +898,7 @@ impl Dudel {
         let mut state = if valid(layout, &state) || state.iter_all_tabs().next().is_none() {
             state
         } else {
-            before
+            before.clone()
         };
         // A starting arrangement gets its column widths once the window's
         // size holds still, over a few frames, as each column's width
@@ -883,6 +915,10 @@ impl Dudel {
         }
         if waiting.is_none() {
             self.ui_layout.docks.remember_windows(ctx, layout, &state);
+        }
+        if let Some(full) = full {
+            let drawn = before.main_surface();
+            state = self.ui_layout.docks.unpile(layout, drawn, state, full);
         }
         *self.ui_layout.docks.state(layout) = waiting.unwrap_or(state);
         for change in std::mem::take(&mut self.ui_layout.docks.pending) {

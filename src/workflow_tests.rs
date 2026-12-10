@@ -700,6 +700,19 @@ fn fill_edge_controls_remain_reachable_without_a_sidebar_in_small_windows() {
         w.app.tool_panel_override = Some(true);
         w.settle();
         let color_top = w.text("COLOR").y;
+        // Too short for both, the settings and color are tabs.
+        if size[1] < 640.0 {
+            let tab = w.text("TOOL SETTINGS");
+            assert!((tab.y - color_top).abs() < 1.0);
+            w.text("FILL");
+            w.click(w.text("COLOR"));
+            w.settle();
+            assert!(w.app.tool_panel_color);
+            w.click(tab);
+            w.settle();
+            w.text("FILL");
+            continue;
+        }
         fn check(shape: &egui::Shape, clip: egui::Rect, bottom: f32) {
             match shape {
                 egui::Shape::Text(text)
@@ -1210,6 +1223,94 @@ fn each_reference_image_has_its_own_remove_button_and_rows_do_not_overlap() {
     );
     let below = w.text_in(&name, area);
     assert!(below.y > row.bottom() + 8.0, "{below:?} under {row:?}");
+}
+
+#[test]
+fn the_layers_and_color_stay_usable_at_every_window_height() {
+    use crate::ui::style::Layout;
+    fn texts(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Rect, bool)>) {
+        match shape {
+            egui::Shape::Text(text) => {
+                let rect = text.galley.rect.translate(text.pos.to_vec2());
+                let whole = clip.expand(1.0).contains_rect(rect);
+                out.push((text.galley.text().into(), rect, whole));
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, clip, out)),
+            _ => {}
+        }
+    }
+    for layout in [Layout::Classic, Layout::Slate, Layout::Atelier] {
+        for height in [640.0, 680.0, 720.0, 800.0, 900.0, 1080.0] {
+            for (reference, tool_panel) in [(false, false), (true, false), (true, true)] {
+                let mut w = Workspace::sized([1280.0, height]);
+                w.app.interface.layout = layout;
+                w.app.inspector_override = Some(true);
+                w.app.tool_panel_override = Some(tool_panel);
+                w.app.doc = crate::document::Document::new(32, 32);
+                if reference {
+                    w.app.add_reference_image_layer(
+                        "Pose".into(),
+                        crate::reference_layers::Image {
+                            width: 4,
+                            height: 4,
+                            rgba: [90, 120, 180, 255].repeat(16),
+                        },
+                    );
+                }
+                for _ in 0..12 {
+                    w.frame(vec![]);
+                }
+                let case = format!("{layout:?} {height} reference {reference} tools {tool_panel}");
+                let seen = |w: &Workspace| {
+                    let mut all = Vec::new();
+                    for shape in &w.output.shapes {
+                        texts(&shape.shape, shape.clip_rect, &mut all);
+                    }
+                    all
+                };
+                // The layer list shows, wherever it is, and a row of it.
+                let all = seen(&w);
+                let row = if reference { "Pose" } else { "Layer 1" };
+                assert!(
+                    all.iter().any(|(t, _, whole)| t == row && *whole),
+                    "{case}: no row"
+                );
+                // Where the swatches show as well, they end above the layers.
+                let swatches = |all: &[(String, egui::Rect, bool)]| {
+                    all.iter()
+                        .find(|(t, ..)| t == "Swatches")
+                        .map(|(_, rect, whole)| (*rect, *whole))
+                };
+                let guides = all
+                    .iter()
+                    .find(|(t, rect, _)| t == "Guides" && rect.left() > 640.0)
+                    .unwrap_or_else(|| panic!("{case}: layer guides"))
+                    .1;
+                match swatches(&all) {
+                    Some((rect, whole)) => {
+                        assert!(whole, "{case}: swatches cut off");
+                        assert!(
+                            rect.left() < 640.0 || rect.bottom() < guides.top(),
+                            "{case}: {rect:?} over {guides:?}"
+                        );
+                    }
+                    // Otherwise color is a tab away.
+                    None => {
+                        let tab = if layout == Layout::Classic {
+                            "COLOR"
+                        } else {
+                            "Color"
+                        };
+                        w.click(w.text(tab));
+                        w.settle();
+                        let (_, whole) =
+                            swatches(&seen(&w)).unwrap_or_else(|| panic!("{case}: no color"));
+                        assert!(whole, "{case}: swatches cut off in the tab");
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -1979,6 +2080,41 @@ fn brush_studio_compact_creation_revert_and_sections_fit_after_viewport_resize()
     }
 }
 #[test]
+fn the_title_never_covers_the_menus_of_a_narrow_window() {
+    use dudel_ui::style::Layout;
+    fn find(shape: &egui::Shape, wanted: &str) -> Option<egui::Rect> {
+        match shape {
+            egui::Shape::Text(text) if text.galley.text() == wanted => {
+                Some(text.galley.rect.translate(text.pos.to_vec2()))
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, wanted)),
+            _ => None,
+        }
+    }
+    for width in [960.0, 1000.0, 1040.0, 1100.0, 1200.0, 1600.0] {
+        let mut w = Workspace::sized([width, 700.0]);
+        w.app.interface.layout = Layout::Atelier;
+        w.app.modified = true;
+        w.settle();
+        let export = w
+            .output
+            .shapes
+            .iter()
+            .find_map(|s| find(&s.shape, "Export"))
+            .expect("Export");
+        let state = w
+            .output
+            .shapes
+            .iter()
+            .find_map(|s| find(&s.shape, "Unsaved changes"));
+        assert!(
+            state.is_none_or(|state| state.left() >= export.right()),
+            "{width}: {state:?} over {export:?}"
+        );
+        assert!(width < 1600.0 || state.is_some(), "room for the words");
+    }
+}
+#[test]
 fn window_buttons_stay_reachable_when_the_title_bar_runs_out_of_room() {
     use dudel_ui::style::Layout;
     // The floating Close button, if it was drawn on the last frame.
@@ -2355,9 +2491,10 @@ fn short_inspector_keeps_layers_masks_and_navigator_reachable_without_overlap() 
         w.app.layers_height = Some(600.0);
         w.app.navigator_height = Some(600.0);
         w.settle();
-        let navigator = visible(&w, "Navigator");
+        // Too short for both: the layers and the navigator are tabs.
+        let navigator = visible(&w, "NAVIGATOR");
         let layers = visible(&w, "LAYERS");
-        assert!(navigator.bottom() < layers.top());
+        assert!((navigator.center().y - layers.center().y).abs() < 1.0);
         for label in ["Global", "Guides"] {
             visible(&w, label);
         }
@@ -2391,8 +2528,21 @@ fn short_inspector_keeps_layers_masks_and_navigator_reachable_without_overlap() 
         for label in ["Artwork", "Mask", "Mask actions"] {
             visible(&w, label);
         }
+        if compact {
+            // So small a window puts the menu's own submenu over it, opened
+            // by the resting pointer; opened again it is clear.
+            w.key(egui::Key::Escape, Default::default());
+            w.key(egui::Key::Escape, Default::default());
+            w.settle();
+            if !shows(&w, "Artwork") {
+                w.click(w.text("Layer"));
+                w.settle();
+            }
+            assert!(!shows(&w, "Remove mask"));
+        }
         w.click(w.text("Artwork"));
         assert!(w.app.input_stroke_target().is_raster());
+        assert!(w.app.doc.layers[0].mask.is_some());
         w.settle();
         if compact && !shows(&w, "Mask") {
             w.click(w.text("Layer"));
@@ -2401,16 +2551,24 @@ fn short_inspector_keeps_layers_masks_and_navigator_reachable_without_overlap() 
         w.click(w.text("Mask"));
         assert!(!w.app.input_stroke_target().is_raster());
         w.key(egui::Key::Escape, Default::default());
-        w.click(w.text("Navigator"));
+        w.click(w.text("NAVIGATOR"));
         w.settle();
-        w.click(w.text("Flip canvas"));
+        if shows(&w, "Flip canvas") {
+            w.click(w.text("Flip canvas"));
+        } else {
+            w.click(w.text("View options"));
+            w.settle();
+            w.click(w.text("Flip canvas"));
+        }
         assert!(w.app.mirror);
         assert_eq!(w.app.layers_height, Some(600.0));
         assert_eq!(w.app.navigator_height, Some(600.0));
         w.key(egui::Key::Escape, Default::default());
+        // With room again the layers are back below, whatever tab was chosen.
         w.size = [1280.0, 800.0];
         w.settle();
-        visible(&w, "LAYERS");
+        let (navigator, layers) = (visible(&w, "NAVIGATOR"), visible(&w, "LAYERS"));
+        assert!(navigator.bottom() < layers.top());
         visible(&w, "Mask actions");
     }
 }

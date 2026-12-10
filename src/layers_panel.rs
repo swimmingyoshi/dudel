@@ -458,7 +458,12 @@ impl Dudel {
         inline_navigation: bool,
     ) {
         if self.reference_layers.active.is_some() {
-            self.reference_properties_ui(ui);
+            // The rows below keep some room however much is unfolded here.
+            egui::ScrollArea::vertical()
+                .id_salt("reference properties")
+                .max_height((ui.available_height() - 130.0).max(60.0))
+                .min_scrolled_height(0.0)
+                .show(ui, |ui| self.reference_properties_ui(ui));
             ui.add_space(4.0);
             self.layer_rows_ui(ui, inline_navigation);
             return;
