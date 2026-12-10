@@ -976,6 +976,302 @@ fn a_selected_reference_gives_its_color_to_alt_click_and_is_deleted_by_button_or
     assert!(w.app.reference_layers.layers.is_empty());
 }
 
+impl Workspace {
+    /// Alt+click on a document point, as a pen would.
+    fn alt_click(&mut self, at: [f32; 2]) {
+        let at = self
+            .app
+            .view(self.app.canvas_area)
+            .to_screen(egui::pos2(at[0], at[1]));
+        let sample = crate::stroke::Sample {
+            x: at.x,
+            y: at.y,
+            ..Default::default()
+        };
+        self.modifiers = egui::Modifiers::ALT;
+        self.frame_packets(
+            vec![egui::Event::PointerMoved(at)],
+            &[
+                crate::input::Packet::Start(sample),
+                crate::input::Packet::End(sample),
+            ],
+        );
+        self.modifiers = egui::Modifiers::NONE;
+        self.settle();
+    }
+}
+
+#[test]
+fn every_kind_of_layer_gives_its_color_and_is_deleted_and_restored() {
+    use crate::{
+        document::{Document, LayerId, same_snapshot},
+        document_edits::Edit,
+        tools::Tool,
+    };
+    // The same artwork, whether or not it shares memory.
+    let same = |a: &Document, b: &Document| {
+        let mut b = b.clone();
+        a.layers.len() == b.layers.len()
+            && a.layers.iter().zip(&mut b.layers).all(|(a, b)| {
+                let equal = a.pixels == b.pixels;
+                b.pixels = a.pixels.clone();
+                equal
+            })
+            && same_snapshot(a, &b)
+    };
+    const BASE: [u8; 3] = [200, 40, 10];
+    const OWN: [u8; 3] = [20, 90, 160];
+    let solid = |c: [u8; 3]| [c[0], c[1], c[2], 255].repeat(64 * 64);
+    for kind in [
+        "raster",
+        "vector",
+        "text",
+        "3D",
+        "adjustment",
+        "folder",
+        "material",
+        "masked",
+        "clipped",
+    ] {
+        let mut w = Workspace::new();
+        w.app.doc = Document::new(64, 64);
+        w.app.doc.layers[0].pixels = solid(BASE).into();
+        let app = &mut w.app;
+        let id = LayerId::new();
+        match kind {
+            "vector" => app.create_vector_layer(),
+            "text" => {
+                let text = Box::new(crate::text_layer::TextLayer {
+                    string: "Hi".into(),
+                    font: crate::text_render::TEST_FONT.into(),
+                    size: 20.0,
+                    color: OWN,
+                    align: crate::text_render::Align::Left,
+                    vertical: false,
+                    rightward: false,
+                    letters: Default::default(),
+                    format: Default::default(),
+                    wrap: None,
+                    box_height: None,
+                    line_spacing: 1.0,
+                    start: [4.0, 4.0],
+                    along: [1.0, 0.0],
+                    down: [0.0, 1.0],
+                    csp: None,
+                    spans: Vec::new(),
+                });
+                app.dispatch_document_edit(Edit::NewText { id, text }, "", "");
+            }
+            "3D" => {
+                app.dispatch_document_edit(
+                    Edit::NewModel {
+                        id,
+                        name: "Ball".into(),
+                        model: crate::model_layer::Shared(std::sync::Arc::new(
+                            crate::model_layer::StoredModel::new(
+                                "Ball",
+                                std::sync::Arc::new(crate::mesh::sphere(8)),
+                            )
+                            .unwrap(),
+                        )),
+                        view: Default::default(),
+                    },
+                    "",
+                    "",
+                );
+            }
+            "adjustment" => app.create_adjustment_layer(crate::adjustment::Settings::Invert),
+            "material" => app.new_material_layer(crate::material::Kind::Watercolor),
+            _ => app.new_layer(),
+        }
+        app.flush_render_queue();
+        assert_eq!(app.doc.layers.len(), 2, "{kind}: {}", app.status);
+        let expected = if kind == "adjustment" {
+            BASE.map(|c| 255 - c)
+        } else {
+            app.doc.layers[1].pixels = solid(OWN).into();
+            OWN
+        };
+        match kind {
+            "folder" => app.group_into_folder(),
+            "masked" => {
+                app.doc.version = 2;
+                app.doc.layers[1].mask = Some(crate::layer_mask::LayerMask {
+                    id: LayerId::new(),
+                    enabled: true,
+                    linked: true,
+                    coverage: crate::layer_mask::Mask::new(64, 64, 255).unwrap(),
+                })
+            }
+            "clipped" => app.doc.layers[1].clipped = true,
+            _ => {}
+        }
+        app.flush_render_queue();
+        app.dirty = true;
+        w.settle();
+        let before = w.app.doc.clone();
+        for tool in [Tool::Brush, Tool::Pointer, Tool::Picker] {
+            w.app.select_tool(tool);
+            w.app.color = [1, 2, 3];
+            w.alt_click([32.5, 32.5]);
+            if kind != "material" {
+                assert_eq!(w.app.color, expected, "{kind} with {}", w.app.status);
+            } else {
+                assert_eq!(Some(w.app.color), before.pick_color(32, 32), "{kind}");
+            }
+            w.app.flush_render_queue();
+            assert!(same(&before, &w.app.doc), "{kind}: picking edited");
+        }
+        // The Delete key empties pixels, and leaves layers without their own
+        // pixels as they are; either way Undo returns to the same artwork.
+        w.app.select_tool(Tool::Pointer);
+        w.settle();
+        let steps = w.app.history_position().0;
+        w.key(egui::Key::Delete, egui::Modifiers::NONE);
+        w.app.flush_render_queue();
+        let cleared = matches!(kind, "raster" | "material" | "masked" | "clipped");
+        assert_eq!(
+            !same(&before, &w.app.doc),
+            cleared,
+            "{kind}: {}",
+            w.app.status
+        );
+        assert_eq!(w.app.doc.layers.len(), before.layers.len(), "{kind}");
+        if w.app.history_position().0 > steps {
+            w.app.undo();
+            w.app.flush_render_queue();
+        }
+        assert!(same(&before, &w.app.doc), "{kind}: Delete key");
+        w.app.delete_layer();
+        w.app.flush_render_queue();
+        assert_eq!(w.app.doc.layers.len(), 1, "{kind}: {}", w.app.status);
+        assert_eq!(w.app.doc.pick_color(32, 32), Some(BASE), "{kind}");
+        w.app.undo();
+        w.app.flush_render_queue();
+        assert!(same(&before, &w.app.doc), "{kind}: undone deletion");
+    }
+}
+
+#[test]
+fn each_reference_image_has_its_own_remove_button_and_rows_do_not_overlap() {
+    let mut w = Workspace::sized([1280.0, 950.0]);
+    w.app.doc = crate::document::Document::new(32, 32);
+    w.app.inspector_override = Some(true);
+    w.app.layers_height = Some(600.0);
+    // A tall picture: its thumbnail is narrow, and its button still fits.
+    let image = |width, height| crate::reference_layers::Image {
+        width,
+        height,
+        rgba: [90, 120, 180, 255].repeat(width * height),
+    };
+    w.app
+        .add_reference_image_layer("First".into(), image(4, 12));
+    let id = w.app.reference_layers.active.unwrap();
+    for (name, size) in [("Second", 5), ("Third", 6)] {
+        w.app
+            .insert_reference_image(id, name.into(), image(size, 12))
+            .unwrap();
+    }
+    w.settle();
+    let widths = |w: &Workspace| {
+        w.app.reference_layers.layers[0]
+            .placements()
+            .map(|p| p.image.width)
+            .collect::<Vec<_>>()
+    };
+    let remove = |w: &mut Workspace, image: usize| {
+        let button = egui::Id::new(("remove reference image", id, image));
+        let at = w.ctx.read_response(button).expect("a button").rect.center();
+        w.click(at);
+        w.settle();
+    };
+    // Removing another image leaves the selected one selected.
+    assert_eq!(w.app.reference_layers.active_image, 2);
+    remove(&mut w, 1);
+    assert_eq!(widths(&w), [4, 6]);
+    assert_eq!(w.app.reference_layers.active_image, 1);
+    w.key(egui::Key::Z, egui::Modifiers::COMMAND);
+    assert_eq!(widths(&w), [4, 5, 6]);
+    w.settle();
+    remove(&mut w, 0);
+    assert_eq!(widths(&w), [5, 6]);
+    remove(&mut w, 1);
+    assert_eq!(widths(&w), [5]);
+    // The artwork row starts below the whole reference row.
+    let row = w
+        .ctx
+        .read_response(egui::Id::new(("reference row", id)))
+        .unwrap()
+        .rect;
+    let name = w.app.doc.layers[0].name.clone();
+    let area = egui::Rect::from_min_max(
+        egui::pos2(row.left(), row.top()),
+        egui::pos2(row.right(), 950.0),
+    );
+    let below = w.text_in(&name, area);
+    assert!(below.y > row.bottom() + 8.0, "{below:?} under {row:?}");
+}
+
+#[test]
+fn the_colors_in_hand_stay_in_view_however_short_the_tool_rail_is() {
+    use crate::ui::style::Layout;
+    for layout in [Layout::Classic, Layout::Slate, Layout::Atelier] {
+        for height in [480.0, 600.0, 1000.0] {
+            let mut w = Workspace::sized([1280.0, height]);
+            w.app.interface.layout = layout;
+            w.settle();
+            let chips = |w: &Workspace| {
+                w.ctx
+                    .data(|d| {
+                        d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("rail color chips"))
+                    })
+                    .expect("color chips")
+            };
+            let (rect, clip) = chips(&w);
+            assert!(
+                clip.contains_rect(rect),
+                "{layout:?} {height}: {rect:?} in {clip:?}"
+            );
+            // Scrolling the tools leaves them where they are.
+            let over = egui::pos2(rect.center().x, rect.top() - 60.0);
+            w.frame(vec![
+                egui::Event::PointerMoved(over),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -200.0),
+                    modifiers: Default::default(),
+                },
+            ]);
+            w.settle();
+            assert_eq!(chips(&w).0, rect, "{layout:?} {height}");
+            let colors = (w.app.color, w.app.secondary);
+            w.click(rect.center());
+            assert_eq!((w.app.secondary, w.app.color), colors, "{layout:?}");
+        }
+    }
+}
+
+#[test]
+fn the_picker_takes_the_animation_frame_on_screen() {
+    let mut w = Workspace::new();
+    w.app.doc = crate::document::Document::new(32, 32);
+    w.app.toggle_animation();
+    w.app.flush_render_queue();
+    w.app.new_frame();
+    w.app.flush_render_queue();
+    let colors = [[200, 40, 10], [20, 90, 160]];
+    for (layer, c) in w.app.doc.layers.iter_mut().zip(colors) {
+        layer.pixels = [c[0], c[1], c[2], 255].repeat(32 * 32).into();
+    }
+    w.app.dirty = true;
+    for (frame, color) in colors.into_iter().enumerate() {
+        w.app.doc.active = frame;
+        w.settle();
+        w.alt_click([16.5, 16.5]);
+        assert_eq!(w.app.color, color, "frame {}", frame + 1);
+    }
+}
+
 #[test]
 fn window_controls_and_file_exit_preserve_unsaved_artwork() {
     for size in [[800.0, 700.0], [960.0, 640.0], [1600.0, 900.0]] {

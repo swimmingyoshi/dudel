@@ -591,7 +591,8 @@ part of the artwork: painting, the eraser, fill and export ignore them. Use the
 corner to scale and the top handle to rotate (**Shift** snaps to 15°); pressing
 empty canvas pans. Selecting a reference in the layer list switches to the
 Pointer. Its panel sets opacity, above or below the artwork, flip and lock.
-The trash button there or the **Delete** key deletes it, and **Undo** right
+The trash button there deletes it, the × on a thumbnail or the **Delete** key
+removes one image, and **Undo** right
 afterward brings it back. **Alt+click** or the Picker takes colors from it.
 References are saved with the project. Drag their rows among artwork layers or onto folders to organize them.
 Use **+ Add images...** in the selected reference's header to add up to 12 PNGs

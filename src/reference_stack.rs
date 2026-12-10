@@ -168,28 +168,25 @@ impl crate::reference_layers::State {
         }
         opacity
     }
-    /// The color an eyedropper takes at a document point where references
-    /// show: the images' own colors, however faint the boards are, under
-    /// whatever is painted over them. Off the canvas, the topmost image.
-    /// None where there is nothing but artwork or empty workspace.
-    fn pick_color(&mut self, doc: &Document, at: egui::Pos2) -> Option<[u8; 3]> {
+    /// The artwork with the references' own colors, however faint the boards
+    /// are, if one shows at a point of the canvas: what an eyedropper reads.
+    fn pick_document(&mut self, doc: &Document, at: egui::Pos2) -> Option<Document> {
         self.bind_positions(doc);
-        let under = |board: &ReferenceLayer| board.visible && Scene::new(board).color_at(at)[3] > 0;
-        if at.x >= 0.0 && at.y >= 0.0 && at.x < doc.width as f32 && at.y < doc.height as f32 {
-            if !self.layers.iter().any(under) {
-                return None;
-            }
-            return self
-                .stacked_document(doc, true)
-                .pick_color(at.x as usize, at.y as usize);
-        }
+        self.layers
+            .iter()
+            .any(|board| board.visible && Scene::new(board).color_at(at)[3] > 0)
+            .then(|| self.stacked_document(doc, true))
+    }
+    /// The topmost reference image's color at a point beside the canvas.
+    fn pick_margin_color(&mut self, doc: &Document, at: egui::Pos2) -> Option<[u8; 3]> {
+        self.bind_positions(doc);
         self.hit_order.iter().rev().find_map(|id| {
             let board = &self.layers[self.index(Some(*id))?];
-            if !under(board) || self.margin_opacity(board, doc, |_| false) == 0.0 {
+            if !board.visible || self.margin_opacity(board, doc, |_| false) == 0.0 {
                 return None;
             }
-            let [r, g, b, _] = Scene::new(board).color_at(at);
-            Some([r, g, b])
+            let [r, g, b, a] = Scene::new(board).color_at(at);
+            (a > 0).then_some([r, g, b])
         })
     }
     pub(crate) fn saved_positions(&mut self, doc: &Document) {
@@ -205,17 +202,25 @@ impl crate::reference_layers::State {
 }
 impl Dudel {
     /// The color seen at a document point, on the canvas or on a reference
-    /// image beside it. References are left out if the Picker says so.
+    /// image beside it. References are left out if the Picker says so, and an
+    /// animation gives the frame on screen without its onion skin.
     pub(crate) fn pick_visible_color(&mut self, at: egui::Pos2) -> Option<[u8; 3]> {
-        if !self.picker_skips_references
-            && let Some(color) = self.reference_layers.pick_color(&self.doc, at)
-        {
-            return Some(color);
+        let references = !self.picker_skips_references;
+        let size = egui::vec2(self.doc.width as f32, self.doc.height as f32);
+        if at.x < 0.0 || at.y < 0.0 || at.x >= size.x || at.y >= size.y {
+            return references
+                .then(|| self.reference_layers.pick_margin_color(&self.doc, at))
+                .flatten();
         }
-        if at.x < 0.0 || at.y < 0.0 {
-            return None;
-        }
-        self.doc.pick_color(at.x as usize, at.y as usize)
+        let scene = references
+            .then(|| self.reference_layers.pick_document(&self.doc, at))
+            .flatten();
+        let base = scene.as_ref().unwrap_or(&self.doc);
+        let frame = self.animation_frame_document(base);
+        frame
+            .as_ref()
+            .unwrap_or(base)
+            .pick_color(at.x as usize, at.y as usize)
     }
     pub(crate) fn reference_margin_shapes(&self, view: crate::view::View) -> Vec<egui::Shape> {
         self.reference_margin_shapes_with(view, |_| false)

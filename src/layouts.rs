@@ -347,13 +347,14 @@ impl Dudel {
         }
     }
 
-    /// The vertical rail in groups, with undo and redo at the bottom.
+    /// The vertical rail in groups, with the colors, undo and redo always in
+    /// view at the bottom.
     fn grouped_rail(&mut self, ui: &mut egui::Ui) {
         let side = ((ui.available_height() - 100.0) / 17.0).clamp(26.0, 36.0);
         ui.add_space(4.0);
         egui::ScrollArea::vertical()
             .id_salt("styled rail")
-            .max_height((ui.available_height() - 2.0 * (side + 4.0) - 12.0).max(side))
+            .max_height((ui.available_height() - 3.0 * (side + 4.0) - 18.0).max(side))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
@@ -367,7 +368,6 @@ impl Dudel {
                     }
                     ui.add(egui::Separator::default().spacing(8.0).shrink(10.0));
                     self.extension_tools_ui(ui, side);
-                    self.paint_color_chips(ui, side);
                 });
             });
         ui.with_layout(egui::Layout::bottom_up(Align::Center), |ui| {
@@ -387,6 +387,8 @@ impl Dudel {
             {
                 self.undo();
             }
+            ui.add_space(4.0);
+            self.rail_color_chips(ui, side);
         });
     }
 
@@ -421,13 +423,18 @@ impl Dudel {
             return;
         }
         let side = 36.0;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-            for item in rail_sections().into_iter().flatten() {
-                self.rail_button(ui, item, side);
-            }
-            self.paint_color_chips(ui, side);
-        });
+        egui::ScrollArea::vertical()
+            .id_salt("tools grid")
+            .max_height((ui.available_height() - side - 12.0).max(side))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                    for item in rail_sections().into_iter().flatten() {
+                        self.rail_button(ui, item, side);
+                    }
+                });
+            });
+        self.rail_color_chips(ui, side);
     }
 
     /// In the palette styles the timeline is the Timeline palette, and

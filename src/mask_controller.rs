@@ -23,14 +23,27 @@ impl Dudel {
             self.mask_colors.swap(0, 1);
         }
     }
-    pub(crate) fn paint_color_chips(&mut self, ui: &mut crate::egui::Ui, side: f32) {
+    fn paint_color_chips(&mut self, ui: &mut crate::egui::Ui, side: f32) -> crate::egui::Rect {
         if self.input_stroke_target().is_raster() {
-            crate::workspace::color_chips(ui, &mut self.color, &mut self.secondary, side);
+            crate::workspace::color_chips(ui, &mut self.color, &mut self.secondary, side)
         } else {
             let mut main = [self.mask_colors[0]; 3];
             let mut secondary = [self.mask_colors[1]; 3];
-            crate::workspace::color_chips(ui, &mut main, &mut secondary, side);
+            let rect = crate::workspace::color_chips(ui, &mut main, &mut secondary, side);
             self.mask_colors = [main[0], secondary[0]];
+            rect
+        }
+    }
+    /// The colors in hand on a tool rail. Rails place them outside their
+    /// scrolled tools, so they always show.
+    pub(crate) fn rail_color_chips(&mut self, ui: &mut crate::egui::Ui, side: f32) {
+        let _rect = self.paint_color_chips(ui, side);
+        #[cfg(test)]
+        {
+            let shown = ui.clip_rect().intersect(ui.ctx().content_rect());
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(crate::egui::Id::new("rail color chips"), (_rect, shown))
+            });
         }
     }
     pub(crate) fn mask_palette_ui(&mut self, ui: &mut crate::egui::Ui) {

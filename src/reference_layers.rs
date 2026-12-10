@@ -479,6 +479,11 @@ impl Dudel {
     /// Delete the selected image of the selected reference: the Delete key.
     /// A reference's only image takes the reference with it.
     pub(crate) fn delete_reference_image(&mut self) {
+        self.delete_reference_image_at(self.reference_layers.active_image);
+    }
+    /// Delete image `image` of the selected reference, keeping the selected
+    /// one selected if that is another.
+    fn delete_reference_image_at(&mut self, image: usize) {
         let Some(index) = self.reference_layers.index(self.reference_layers.active) else {
             return;
         };
@@ -495,8 +500,11 @@ impl Dudel {
         }
         let before = board.clone();
         let active_image = state.active_image;
-        if active_image > 0 {
-            board.images.remove(active_image - 1);
+        if image > board.images.len() {
+            return;
+        }
+        if image > 0 {
+            board.images.remove(image - 1);
         } else {
             let image = board.images.remove(0);
             board.image = image.image;
@@ -505,7 +513,11 @@ impl Dudel {
             board.rotation = image.rotation;
             board.flip = image.flip;
         }
-        state.active_image = active_image.min(board.images.len());
+        state.active_image = if image < active_image {
+            active_image - 1
+        } else {
+            active_image.min(board.images.len())
+        };
         state.drag = None;
         self.reference_removed(index, active_image, before);
         self.status = "Image removed from the reference · Undo brings it back".into();
@@ -1177,7 +1189,10 @@ impl Dudel {
             }
             let controls =
                 egui::Rect::from_min_max(pos2(rect.right() - 62.0, rect.top() + 12.0), rect.max);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(controls), |ui| {
+            // A child of its own: a scope would move the list's cursor up to the
+            // end of these buttons, and the next row over this one.
+            {
+                let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(controls));
                 ui.spacing_mut().item_spacing.x = 2.0;
                 ui.horizontal(|ui| {
                     let eye = if layer.visible {
@@ -1200,7 +1215,7 @@ impl Dudel {
                         edited = true;
                     }
                 });
-            });
+            }
             if response.clicked()
                 && response
                     .interact_pointer_pos()
@@ -1281,7 +1296,7 @@ impl Dudel {
         let mut step = None;
         let mut add_images = false;
         let mut arrange = false;
-        let mut remove_image = false;
+        let mut remove_image = None;
         let mut active_image = self.reference_layers.active_image;
         let names: Vec<_> = self.reference_layers.layers[index]
             .placements()
@@ -1293,6 +1308,8 @@ impl Dudel {
             .collect();
         let layer = &mut self.reference_layers.layers[index];
         let id = layer.id;
+        // The only image goes with the whole reference: the trash button.
+        let removable = !layer.images.is_empty() && !layer.locked && !inherited_locked;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("REFERENCE").small().strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1345,7 +1362,7 @@ impl Dudel {
                         )
                         .clicked()
                     {
-                        remove_image = true;
+                        remove_image = Some(active_image);
                         ui.close();
                     }
                 },
@@ -1369,7 +1386,7 @@ impl Dudel {
         }
         egui::ScrollArea::horizontal()
             .id_salt(("reference images", id))
-            .max_height(46.0)
+            .max_height(50.0)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().button_padding = vec2(3.0, 3.0);
@@ -1382,6 +1399,7 @@ impl Dudel {
                                             egui::Image::new(texture)
                                                 .fit_to_exact_size(vec2(36.0, 36.0)),
                                         )
+                                        .min_size(vec2(44.0, 42.0))
                                         .selected(active_image == image),
                                     )
                                     .on_hover_text(format!(
@@ -1400,6 +1418,9 @@ impl Dudel {
                             });
                             if response.clicked() {
                                 active_image = image;
+                            }
+                            if removable && remove_image_button(ui, response.rect, id, image) {
+                                remove_image = Some(image);
                             }
                         } else if ui
                             .selectable_label(active_image == image, format!("{}", image + 1))
@@ -1542,8 +1563,8 @@ impl Dudel {
         if edited {
             self.references_edited();
         }
-        if remove_image {
-            self.delete_reference_image();
+        if let Some(image) = remove_image {
+            self.delete_reference_image_at(image);
         }
         if remove {
             self.delete_reference(id);
@@ -1552,6 +1573,43 @@ impl Dudel {
             self.deselect_reference();
         }
     }
+}
+
+/// The × in the corner of an image's thumbnail. Returns whether it was clicked.
+fn remove_image_button(ui: &egui::Ui, thumbnail: egui::Rect, board: u64, image: usize) -> bool {
+    let rect = egui::Rect::from_min_max(
+        pos2(thumbnail.right() - 18.0, thumbnail.top()),
+        pos2(thumbnail.right(), thumbnail.top() + 18.0),
+    );
+    let response = ui
+        .interact(
+            rect,
+            egui::Id::new(("remove reference image", board, image)),
+            egui::Sense::click(),
+        )
+        .on_hover_text("Remove this image");
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            format!("Remove image {}", image + 1),
+        )
+    });
+    // Dark behind light, to show on any picture.
+    let back = if response.hovered() {
+        Color32::from_rgb(190, 45, 45)
+    } else {
+        Color32::from_black_alpha(190)
+    };
+    let center = rect.center();
+    ui.painter().circle_filled(center, 7.5, back);
+    for x in [-3.0, 3.0] {
+        ui.painter().line_segment(
+            [center + vec2(x, -3.0), center + vec2(-x, 3.0)],
+            Stroke::new(1.5_f32, Color32::WHITE),
+        );
+    }
+    response.clicked()
 }
 
 /// Store `value`, reporting whether it differs. Widgets can report a change

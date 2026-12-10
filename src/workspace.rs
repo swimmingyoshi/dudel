@@ -377,7 +377,7 @@ pub(crate) fn color_chips(
     main: &mut [u8; 3],
     secondary: &mut [u8; 3],
     side: f32,
-) {
+) -> egui::Rect {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
     let chip = egui::vec2(side * 0.62, side * 0.62);
     let back = egui::Rect::from_min_size(rect.right_bottom() - chip, chip);
@@ -397,6 +397,7 @@ pub(crate) fn color_chips(
     {
         std::mem::swap(main, secondary);
     }
+    rect
 }
 
 impl Dudel {
@@ -1329,7 +1330,7 @@ impl Dudel {
         ui.add_space(6.0);
         egui::ScrollArea::vertical()
             .id_salt("tool rail scroll")
-            .max_height((ui.available_height() - 2.0 * (side + 4.0) - 12.0).max(side))
+            .max_height((ui.available_height() - 3.0 * (side + 4.0) - 18.0).max(side))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
@@ -1383,7 +1384,6 @@ impl Dudel {
                     ui.separator();
                     ui.add_space(2.0);
                     self.extension_tools_ui(ui, side);
-                    self.paint_color_chips(ui, side);
                 })
             });
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
@@ -1407,6 +1407,9 @@ impl Dudel {
             {
                 self.undo();
             }
+            // Outside the scrolled tools: the colors in hand always show.
+            ui.add_space(4.0);
+            self.rail_color_chips(ui, side);
         });
     }
 

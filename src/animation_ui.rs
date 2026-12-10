@@ -41,6 +41,17 @@ impl Dudel {
         Some(animation::frame_of(frames, doc.active).unwrap_or(0))
     }
 
+    /// `base` with only the frame on screen, if it is an animation, and
+    /// without the onion skin.
+    pub(crate) fn animation_frame_document(&self, base: &Document) -> Option<Document> {
+        let animation = base.animation?;
+        let frames = animation::frames(base, &animation);
+        let frame = self.current_frame(base, &animation, &frames);
+        Some(animation::frame_view(
+            base, &animation, &frames, frame, false,
+        ))
+    }
+
     /// What the canvas shows of `base` when it is an animation: one frame,
     /// the background and foreground, and the onion skin while not playing.
     /// Also returns which frame and onion skin that is; when it differs from

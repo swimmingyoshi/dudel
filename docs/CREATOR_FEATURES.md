@@ -141,7 +141,8 @@ board automatically. Visibility, opacity and position lock are shared by the
 board. **Done** or Esc returns to drawing. Images can extend outside the canvas.
 
 The trash button beside **Done**, or **Delete reference** in the row's context
-menu, deletes the whole reference layer. With the Pointer, the **Delete** key
+menu, deletes the whole reference layer. When it holds several images, the ×
+on a thumbnail removes just that image. With the Pointer, the **Delete** key
 removes the selected image, and the layer with its last image. **Undo** brings
 a deleted reference back as long as nothing else has changed since.
 

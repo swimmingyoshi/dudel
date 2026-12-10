@@ -701,6 +701,18 @@ impl Dudel {
             Action::FocusMode if !self.extras.focus_mode => {
                 Some("Turned off in Settings › Optional features")
             }
+            // These would change an artwork layer the list shows unselected.
+            Action::Merge
+            | Action::MergeUp
+            | Action::Duplicate
+            | Action::Group
+            | Action::Ungroup
+            | Action::Effects
+            | Action::Material
+                if self.reference_layers.active.is_some() =>
+            {
+                Some("A reference is selected; select an artwork layer first")
+            }
             Action::Merge
                 if !self.input_is_folder()
                     && !self.multiple_layers()
