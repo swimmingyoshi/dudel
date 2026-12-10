@@ -1,10 +1,35 @@
 use crate::{Dudel, storage};
 use eframe::egui;
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 pub struct Reference {
     name: String,
     texture: egui::TextureHandle,
+    /// The texture's pixels, for picking colors.
+    pixels: Arc<egui::ColorImage>,
+}
+impl Reference {
+    fn new(ctx: &egui::Context, name: String, image: egui::ColorImage) -> Self {
+        let pixels = Arc::new(image);
+        let texture = ctx.load_texture(
+            format!("reference-{name}"),
+            pixels.clone(),
+            egui::TextureOptions::LINEAR,
+        );
+        Self {
+            name,
+            texture,
+            pixels,
+        }
+    }
+    /// The color at `uv`, 0 to 1 across the image; None where it is clear.
+    fn color(&self, uv: egui::Vec2) -> Option<[u8; 3]> {
+        let [w, h] = self.pixels.size;
+        let x = ((uv.x.max(0.0) * w as f32) as usize).min(w - 1);
+        let y = ((uv.y.max(0.0) * h as f32) as usize).min(h - 1);
+        let [r, g, b, a] = self.pixels[(x, y)].to_srgba_unmultiplied();
+        (a > 0).then_some([r, g, b])
+    }
 }
 pub struct References {
     pub open: bool,
@@ -60,11 +85,9 @@ impl Dudel {
             [self.doc.width, self.doc.height],
             &self.doc.composite(),
         );
-        let texture = ctx.load_texture("capture reference", image, egui::TextureOptions::LINEAR);
-        self.references.images.push(Reference {
-            name: "Color study.png".into(),
-            texture,
-        });
+        self.references
+            .images
+            .push(Reference::new(ctx, "Color study.png".into(), image));
         self.references.open = true;
     }
     pub(crate) fn references_ui(&mut self, ctx: &egui::Context) {
@@ -106,12 +129,9 @@ impl Dudel {
                                     .unwrap_or_default()
                                     .to_string_lossy()
                                     .into_owned();
-                                let texture = ctx.load_texture(
-                                    format!("reference-{name}"),
-                                    image,
-                                    egui::TextureOptions::LINEAR,
-                                );
-                                app.references.images.push(Reference { name, texture });
+                                app.references
+                                    .images
+                                    .push(Reference::new(&ctx, name, image));
                                 app.references.active = app.references.images.len() - 1;
                                 app.references.fit = true;
                                 app.status = "Reference added · artwork unchanged".into();
@@ -138,7 +158,7 @@ impl Dudel {
                 self.model_view.open = true;
             }
             if self.references.images.is_empty() {
-                ui.label("Add a visual reference to keep beside your painting. Up to four PNGs per session; references are separate from the project.");
+                ui.label("Add a visual reference to keep beside your painting; click it to pick a color. Up to four PNGs per session; references are separate from the project.");
                 return;
             }
             egui::ComboBox::from_id_salt("reference chooser")
@@ -162,7 +182,8 @@ impl Dudel {
                     self.references.fit = false;
                 }
             });
-            let texture = &self.references.images[self.references.active].texture;
+            let reference = &self.references.images[self.references.active];
+            let texture = &reference.texture;
             let natural = texture.size_vec2();
             let scale = if self.references.fit {
                 (ui.available_width() / natural.x)
@@ -171,17 +192,45 @@ impl Dudel {
             } else {
                 self.references.zoom
             };
-            egui::ScrollArea::both()
+            let picked = egui::ScrollArea::both()
                 .id_salt(("reference image", self.references.active))
                 .show(ui, |ui| {
-                    ui.add(egui::Image::new(texture).fit_to_exact_size(natural * scale));
-                });
+                    let response = ui
+                        .add(
+                            egui::Image::new(texture)
+                                .fit_to_exact_size(natural * scale)
+                                .sense(egui::Sense::click()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::Crosshair);
+                    let at = response
+                        .clicked()
+                        .then(|| response.interact_pointer_pos())
+                        .flatten()?;
+                    reference.color((at - response.rect.min) / response.rect.size())
+                })
+                .inner;
+            if let Some(color) = picked {
+                self.color = color;
+                self.status = "Color sampled from the reference image".into();
+            }
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_click_on_the_image_finds_the_pixel_under_it() {
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [2, 2],
+            &[255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 0],
+        );
+        let reference = Reference::new(&egui::Context::default(), "Study".into(), image);
+        assert_eq!(reference.color(egui::vec2(0.0, 0.0)), Some([255, 0, 0]));
+        assert_eq!(reference.color(egui::vec2(0.9, 0.1)), Some([0, 255, 0]));
+        assert_eq!(reference.color(egui::vec2(0.1, 1.0)), Some([0, 0, 255]));
+        assert_eq!(reference.color(egui::vec2(1.0, 1.0)), None);
+    }
     #[test]
     fn reference_decode_bounds_display_size_and_preserves_source() {
         let directory = tempfile::tempdir().unwrap();

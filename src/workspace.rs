@@ -676,13 +676,15 @@ impl Dudel {
             ui.menu_button("Merge", |ui| self.merge_menu_items(ui));
             if menu_item(
                 ui,
-                if self.multiple_layers() {
+                if self.reference_layers.active.is_some() {
+                    "Delete reference"
+                } else if self.multiple_layers() {
                     "Delete selected layers"
                 } else {
                     "Delete"
                 },
                 "",
-                self.doc.layers.len() > 1,
+                self.doc.layers.len() > 1 || self.reference_layers.active.is_some(),
             ) {
                 self.delete_layer();
             }
@@ -1399,15 +1401,9 @@ impl Dudel {
             {
                 self.redo();
             }
-            if icons::button(
-                ui,
-                Icon::Undo,
-                side,
-                false,
-                self.history.can_undo() || self.render_queue.busy(),
-            )
-            .on_hover_text(self.command_hint(crate::commands::Action::Undo, "Undo"))
-            .clicked()
+            if icons::button(ui, Icon::Undo, side, false, self.can_undo())
+                .on_hover_text(self.command_hint(crate::commands::Action::Undo, "Undo"))
+                .clicked()
             {
                 self.undo();
             }

@@ -333,7 +333,7 @@ impl Dudel {
 
     fn undo_redo_buttons(&mut self, ui: &mut egui::Ui, side: f32) {
         let busy = self.render_queue.busy();
-        if icons::button(ui, Icon::Undo, side, false, self.history.can_undo() || busy)
+        if icons::button(ui, Icon::Undo, side, false, self.can_undo())
             .on_hover_text(self.command_hint(Action::Undo, "Undo"))
             .clicked()
         {
@@ -381,7 +381,7 @@ impl Dudel {
             {
                 self.redo();
             }
-            if icons::button(ui, Icon::Undo, side, false, self.history.can_undo() || busy)
+            if icons::button(ui, Icon::Undo, side, false, self.can_undo())
                 .on_hover_text(self.command_hint(Action::Undo, "Undo"))
                 .clicked()
             {

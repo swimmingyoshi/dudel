@@ -147,7 +147,10 @@ impl Scene {
         self.images.iter().any(|i| i.bounds.intersects(rect))
     }
     pub fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
-        let p = emath::pos2(x as f32 + 0.5, y as f32 + 0.5);
+        self.color_at(emath::pos2(x as f32 + 0.5, y as f32 + 0.5))
+    }
+    /// The board's color at a document point, which may lie off the canvas.
+    pub fn color_at(&self, p: emath::Pos2) -> [u8; 4] {
         let mut out = [0.0_f32; 4];
         for sample in &self.images {
             if !sample.bounds.contains(p) {

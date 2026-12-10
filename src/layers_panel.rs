@@ -436,6 +436,11 @@ impl Dudel {
         self.combine_layers(crate::folders::Combine::Selected(targets));
     }
     pub(crate) fn delete_layer(&mut self) {
+        // With a reference selected, that is the layer on show as selected.
+        if let Some(id) = self.reference_layers.active {
+            self.delete_reference(id);
+            return;
+        }
         if self.multiple_layers() {
             self.batch_layers(crate::layer_batch::Action::Delete);
             return;

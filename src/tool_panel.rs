@@ -318,14 +318,23 @@ impl Dudel {
                     },
                 );
             }
-            Tool::Picker => hint(
-                ui,
-                if self.input_stroke_target().is_raster() {
-                    "Click to sample the visible artwork. Hold Alt with any tool to pick temporarily."
-                } else {
-                    "Click to sample raw mask coverage, including disabled masks. Hold Alt with any tool to pick temporarily."
-                },
-            ),
+            Tool::Picker => {
+                let raster = self.input_stroke_target().is_raster();
+                hint(
+                    ui,
+                    if raster {
+                        "Click to sample the visible artwork or a reference image. Hold Alt with any tool to pick temporarily."
+                    } else {
+                        "Click to sample raw mask coverage, including disabled masks. Hold Alt with any tool to pick temporarily."
+                    },
+                );
+                if raster {
+                    let mut references = !self.picker_skips_references;
+                    ui.checkbox(&mut references, "Pick from reference images")
+                        .on_hover_text("Takes the image's own color, however faint the reference is. Turn off to pick the artwork under a reference you trace.");
+                    self.picker_skips_references = !references;
+                }
+            }
             Tool::Lasso => {
                 self.lasso_mode_ui(ui);
                 ui.horizontal_wrapped(|ui| {

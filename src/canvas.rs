@@ -260,7 +260,19 @@ impl Dudel {
         }
         self.cancel_gestures();
     }
+    pub(crate) fn can_undo(&self) -> bool {
+        self.history.can_undo() || self.render_queue.busy() || self.can_restore_reference()
+    }
     pub(crate) fn undo(&mut self) {
+        if self.can_restore_reference() && !self.render_queue.busy() && !self.stroking {
+            self.close_input_gestures();
+            self.restore_reference();
+            return;
+        }
+        self.undo_artwork();
+    }
+    /// One step back in the artwork's own history.
+    pub(crate) fn undo_artwork(&mut self) {
         self.cancel_adjustment();
         self.close_input_gestures();
         // What was wet is gone with the step; nothing keeps drying.
@@ -461,7 +473,9 @@ impl Dudel {
         if self.text_edit.is_none()
             && (key(Modifiers::NONE, Key::Delete) || key(Modifiers::NONE, Key::Backspace))
         {
-            if self.tool == Tool::Pointer && !self.picked_lines().is_empty() {
+            if self.tool == Tool::Pointer && self.reference_layers.active.is_some() {
+                self.delete_reference_image();
+            } else if self.tool == Tool::Pointer && !self.picked_lines().is_empty() {
                 self.delete_picked_lines();
             } else {
                 self.clear_selection_pixels();
@@ -838,8 +852,11 @@ impl Dudel {
                 );
                 continue;
             }
-            // A selected reference layer owns canvas input until deselected.
+            let picking = self.tool == Tool::Picker || alt;
+            // A selected reference layer owns canvas input until deselected,
+            // except that Alt picks its colors.
             if navigation_allowed
+                && !(start && picking)
                 && self.reference_packet(
                     view,
                     pos,
@@ -851,7 +868,6 @@ impl Dudel {
             {
                 continue;
             }
-            let picking = self.tool == Tool::Picker || alt;
             // Dragging the symmetry center handle repositions the guide.
             if start
                 && navigation_allowed
@@ -905,6 +921,7 @@ impl Dudel {
                 continue;
             }
             if navigation_allowed
+                && !(start && picking)
                 && !self.text_moving
                 && self.vector_pick_packet(
                     view,
@@ -936,10 +953,25 @@ impl Dudel {
                     } else {
                         self.status = "Mask sampling target is not ready".into();
                     }
-                } else if let Some(color) = self.doc.pick_color(local_x, local_y) {
+                } else if let Some(color) = self.pick_visible_color(at) {
                     self.color = color;
-                    self.status = "Color sampled from visible artwork".into();
+                    self.status = "Color sampled from the canvas".into();
                 }
+                self.finish_painted_stroke();
+                continue;
+            }
+            // Reference images can lie beside the canvas.
+            if start
+                && !on_canvas
+                && on_workspace
+                && navigation_allowed
+                && picking
+                && self.input_stroke_target().is_raster()
+                && let Some(color) = self.pick_visible_color(at)
+            {
+                self.cancel_gestures();
+                self.color = color;
+                self.status = "Color sampled from the reference image".into();
                 self.finish_painted_stroke();
                 continue;
             }

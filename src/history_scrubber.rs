@@ -25,7 +25,7 @@ impl Dudel {
             let (done, _) = self.history_position();
             let before = self.history_position();
             if done > target {
-                self.undo();
+                self.undo_artwork();
             } else if done < target {
                 self.redo();
             } else {

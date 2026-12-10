@@ -930,6 +930,53 @@ fn reference_board_drag_into_artwork_folder_and_select_individual_images() {
 }
 
 #[test]
+fn a_selected_reference_gives_its_color_to_alt_click_and_is_deleted_by_button_or_key() {
+    let mut w = Workspace::sized([1280.0, 950.0]);
+    w.app.doc = crate::document::Document::new(32, 32);
+    w.app.inspector_override = Some(true);
+    w.app.add_reference_image_layer(
+        "Pose".into(),
+        crate::reference_layers::Image {
+            width: 4,
+            height: 4,
+            rgba: [90, 120, 180, 255].repeat(16),
+        },
+    );
+    w.settle();
+    let center = w.app.reference_layers.layers[0].center;
+    let at = w
+        .app
+        .view(w.app.canvas_area)
+        .to_screen(egui::pos2(center[0], center[1]));
+    let sample = crate::stroke::Sample {
+        x: at.x,
+        y: at.y,
+        ..Default::default()
+    };
+    w.modifiers = egui::Modifiers::ALT;
+    w.frame_packets(
+        vec![egui::Event::PointerMoved(at)],
+        &[
+            crate::input::Packet::Start(sample),
+            crate::input::Packet::End(sample),
+        ],
+    );
+    w.modifiers = egui::Modifiers::NONE;
+    assert_eq!(w.app.color, [90, 120, 180]);
+    assert_eq!(w.app.reference_layers.layers[0].center, center);
+    let trash = w
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::new("delete reference")))
+        .expect("the delete button shows without opening any section");
+    w.click(trash.center());
+    assert!(w.app.reference_layers.layers.is_empty());
+    w.key(egui::Key::Z, egui::Modifiers::COMMAND);
+    assert_eq!(w.app.reference_layers.layers.len(), 1);
+    w.key(egui::Key::Delete, egui::Modifiers::NONE);
+    assert!(w.app.reference_layers.layers.is_empty());
+}
+
+#[test]
 fn window_controls_and_file_exit_preserve_unsaved_artwork() {
     for size in [[800.0, 700.0], [960.0, 640.0], [1600.0, 900.0]] {
         let mut w = Workspace::sized(size);

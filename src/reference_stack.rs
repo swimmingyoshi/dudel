@@ -83,6 +83,11 @@ impl crate::reference_layers::State {
             self.scene_cache.clear();
             return None;
         }
+        Some(self.stacked_document(doc, false))
+    }
+    /// The artwork with every reference board as a layer in its place.
+    /// `solid` shows boards at full opacity, for picking their own colors.
+    fn stacked_document(&mut self, doc: &Document, solid: bool) -> Document {
         self.scene_cache
             .retain(|c| self.layers.iter().any(|r| r.id == c.id));
         let mut insertions = Vec::new();
@@ -117,7 +122,11 @@ impl crate::reference_layers::State {
             };
             let mut layer = layer;
             layer.depth = depth;
-            layer.opacity = board.opacity;
+            layer.opacity = if solid && board.opacity > 0.0 {
+                1.0
+            } else {
+                board.opacity
+            };
             layer.visible = board.visible;
             insertions.push((gap, layer));
         }
@@ -134,7 +143,54 @@ impl crate::reference_layers::State {
                 scene.layers.push(layer.clone());
             }
         }
-        Some(scene)
+        scene
+    }
+    /// How strongly a board shows beside the canvas, through its folders.
+    /// Folder masks end at the canvas, so a masked folder shows none of it.
+    fn margin_opacity(
+        &self,
+        board: &ReferenceLayer,
+        doc: &Document,
+        excluded: impl Fn(crate::document::LayerId) -> bool,
+    ) -> f32 {
+        let mut opacity = board.opacity;
+        let mut current = self.location(board, doc).2;
+        while let Some(index) = current {
+            let folder = &doc.layers[index];
+            if !folder.visible
+                || excluded(folder.id)
+                || folder.mask.as_ref().is_some_and(|m| m.enabled)
+            {
+                return 0.0;
+            }
+            opacity *= folder.opacity;
+            current = doc.parent(index);
+        }
+        opacity
+    }
+    /// The color an eyedropper takes at a document point where references
+    /// show: the images' own colors, however faint the boards are, under
+    /// whatever is painted over them. Off the canvas, the topmost image.
+    /// None where there is nothing but artwork or empty workspace.
+    fn pick_color(&mut self, doc: &Document, at: egui::Pos2) -> Option<[u8; 3]> {
+        self.bind_positions(doc);
+        let under = |board: &ReferenceLayer| board.visible && Scene::new(board).color_at(at)[3] > 0;
+        if at.x >= 0.0 && at.y >= 0.0 && at.x < doc.width as f32 && at.y < doc.height as f32 {
+            if !self.layers.iter().any(under) {
+                return None;
+            }
+            return self
+                .stacked_document(doc, true)
+                .pick_color(at.x as usize, at.y as usize);
+        }
+        self.hit_order.iter().rev().find_map(|id| {
+            let board = &self.layers[self.index(Some(*id))?];
+            if !under(board) || self.margin_opacity(board, doc, |_| false) == 0.0 {
+                return None;
+            }
+            let [r, g, b, _] = Scene::new(board).color_at(at);
+            Some([r, g, b])
+        })
     }
     pub(crate) fn saved_positions(&mut self, doc: &Document) {
         self.bind_positions(doc);
@@ -148,6 +204,19 @@ impl crate::reference_layers::State {
     }
 }
 impl Dudel {
+    /// The color seen at a document point, on the canvas or on a reference
+    /// image beside it. References are left out if the Picker says so.
+    pub(crate) fn pick_visible_color(&mut self, at: egui::Pos2) -> Option<[u8; 3]> {
+        if !self.picker_skips_references
+            && let Some(color) = self.reference_layers.pick_color(&self.doc, at)
+        {
+            return Some(color);
+        }
+        if at.x < 0.0 || at.y < 0.0 {
+            return None;
+        }
+        self.doc.pick_color(at.x as usize, at.y as usize)
+    }
     pub(crate) fn reference_margin_shapes(&self, view: crate::view::View) -> Vec<egui::Shape> {
         self.reference_margin_shapes_with(view, |_| false)
     }
@@ -176,21 +245,9 @@ impl Dudel {
             .collect();
         boards.sort_by_key(|(i, b)| (self.reference_layers.location(b, &self.doc).0, *i));
         for (_, board) in boards {
-            let (_, _, parent) = self.reference_layers.location(board, &self.doc);
-            let mut opacity = board.opacity;
-            let mut current = parent;
-            while let Some(index) = current {
-                let folder = &self.doc.layers[index];
-                if !folder.visible
-                    || excluded(folder.id)
-                    || folder.mask.as_ref().is_some_and(|m| m.enabled)
-                {
-                    opacity = 0.0;
-                    break;
-                }
-                opacity *= folder.opacity;
-                current = self.doc.parent(index);
-            }
+            let opacity = self
+                .reference_layers
+                .margin_opacity(board, &self.doc, &excluded);
             if opacity == 0.0 {
                 continue;
             }

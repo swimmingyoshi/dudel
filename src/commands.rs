@@ -735,9 +735,7 @@ impl Dudel {
             Action::MergeVisibleToNew if !self.doc.has_room(1, 1) => Some("Layer limit reached"),
             Action::Flatten if self.doc.layers.len() < 2 => Some("There is only one layer"),
             Action::Ungroup if !self.input_is_folder() => Some("Select a folder first"),
-            Action::Undo if !self.history.can_undo() && !self.render_queue.busy() => {
-                Some("Nothing to undo")
-            }
+            Action::Undo if !self.can_undo() => Some("Nothing to undo"),
             Action::Redo if !self.history.can_redo() && !self.render_queue.busy() => {
                 Some("Nothing to redo")
             }

@@ -140,6 +140,17 @@ artwork stay usable. A thumbnail strip selects the individual image to move/scal
 board automatically. Visibility, opacity and position lock are shared by the
 board. **Done** or Esc returns to drawing. Images can extend outside the canvas.
 
+The trash button beside **Done**, or **Delete reference** in the row's context
+menu, deletes the whole reference layer. With the Pointer, the **Delete** key
+removes the selected image, and the layer with its last image. **Undo** brings
+a deleted reference back as long as nothing else has changed since.
+
+The **Picker (I)** and **Alt+click** take colors from reference images, also
+beside the canvas. They take the image's own color, however faint the reference
+is; paint over the reference is picked as paint. To pick the artwork under a
+reference you trace, turn off **Pick from reference images** in the Picker's
+settings. In the **References** window, click the image to pick a color.
+
 New images are reduced to a 1536-pixel longest edge and share a **128 MiB RGBA
 import budget per project**. Image allocations are shared with display workers;
 unchanged textures are reused. In-stack boards use bounded display tiles and

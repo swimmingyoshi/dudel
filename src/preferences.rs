@@ -153,6 +153,9 @@ pub struct ToolPrefs {
     /// Erase with a separate eraser tip instead of the current brush's shape.
     #[serde(default)]
     pub eraser_own: bool,
+    /// Pick colors from the artwork only, not from reference images.
+    #[serde(default)]
+    pub picker_skips_references: bool,
     #[serde(default)]
     pub eraser: Option<crate::brush::Brush>,
 }

@@ -586,11 +586,13 @@ visible color. **Help > Keyboard shortcuts** lists the full bindings.
 
 To draw from a picture, use **Layer > Add reference image…** (or the layer
 toolbar's **⋯** menu). References are listed with the layers but are never
-part of the artwork: painting, fill, export and undo ignore them. Use the
+part of the artwork: painting, the eraser, fill and export ignore them. Use the
 **Pointer (O)** to manage them: press on a reference to select and move it, drag a
 corner to scale and the top handle to rotate (**Shift** snaps to 15°); pressing
 empty canvas pans. Selecting a reference in the layer list switches to the
 Pointer. Its panel sets opacity, above or below the artwork, flip and lock.
+The trash button there or the **Delete** key deletes it, and **Undo** right
+afterward brings it back. **Alt+click** or the Picker takes colors from it.
 References are saved with the project. Drag their rows among artwork layers or onto folders to organize them.
 Use **+ Add images...** in the selected reference's header to add up to 12 PNGs
 to one layer. Select a thumbnail to transform that image; **Images** menu has

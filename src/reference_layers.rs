@@ -44,12 +44,27 @@ pub struct State {
     pub(crate) hidden: Vec<u64>,
     pub(crate) hit_order: Vec<u64>,
     import_job: Option<ImportJob>,
+    /// What the last deletion took away, until something else changes.
+    removed: Option<Removed>,
+}
+
+/// A board as it was before it, or one of its images, was deleted.
+struct Removed {
+    index: usize,
+    active_image: usize,
+    board: ReferenceLayer,
+    /// `Dudel::content_revision` just after the deletion.
+    revision: u64,
 }
 
 impl State {
     pub(crate) fn register_allocations(&self, registry: &mut crate::snapshot_memory::Registry) {
         registry.add_owned(self.layers.capacity() * std::mem::size_of::<ReferenceLayer>());
-        for board in &self.layers {
+        for board in self
+            .layers
+            .iter()
+            .chain(self.removed.iter().map(|r| &r.board))
+        {
             registry.add_owned(board.images.capacity() * std::mem::size_of::<ReferenceLayer>());
             for reference in board.placements() {
                 registry.add_owned(reference.name.capacity());
@@ -107,6 +122,7 @@ impl State {
             }
         }
         self.layers = layers;
+        self.removed = None;
         self.active = None;
         self.drag = None;
         self.active_image = 0;
@@ -362,6 +378,9 @@ impl Dudel {
     /// reference must show between the paper and the artwork.
     pub(crate) fn prepare_reference_layers(&mut self, ctx: &egui::Context) {
         self.poll_reference_import(ctx);
+        if !self.can_restore_reference() {
+            self.reference_layers.removed = None;
+        }
         self.reference_layers.bind_positions(&self.doc);
         self.reference_layers
             .sync_textures(ctx, [self.doc.width, self.doc.height]);
@@ -435,6 +454,92 @@ impl Dudel {
         self.reference_layers.active = Some(id);
         self.reference_layers.drag = None;
         self.status = "Pointer (O): drag the reference to move it, a corner to scale, the top handle to rotate · Esc deselects".into();
+    }
+    /// Delete a whole reference layer. Undo brings it back until something
+    /// else changes.
+    pub(crate) fn delete_reference(&mut self, id: u64) {
+        let Some(index) = self.reference_layers.index(Some(id)) else {
+            return;
+        };
+        let state = &mut self.reference_layers;
+        let active_image = if state.active == Some(id) {
+            state.active_image
+        } else {
+            0
+        };
+        let board = state.layers.remove(index);
+        if state.active == Some(id) {
+            state.active = None;
+            state.active_image = 0;
+            state.drag = None;
+        }
+        self.reference_removed(index, active_image, board);
+        self.status = "Reference deleted · Undo brings it back".into();
+    }
+    /// Delete the selected image of the selected reference: the Delete key.
+    /// A reference's only image takes the reference with it.
+    pub(crate) fn delete_reference_image(&mut self) {
+        let Some(index) = self.reference_layers.index(self.reference_layers.active) else {
+            return;
+        };
+        let state = &mut self.reference_layers;
+        let board = &mut state.layers[index];
+        if board.images.is_empty() {
+            let id = board.id;
+            self.delete_reference(id);
+            return;
+        }
+        if board.locked || state.blocked.contains(&board.id) {
+            self.status = "Unlock the reference to remove one of its images".into();
+            return;
+        }
+        let before = board.clone();
+        let active_image = state.active_image;
+        if active_image > 0 {
+            board.images.remove(active_image - 1);
+        } else {
+            let image = board.images.remove(0);
+            board.image = image.image;
+            board.center = image.center;
+            board.scale = image.scale;
+            board.rotation = image.rotation;
+            board.flip = image.flip;
+        }
+        state.active_image = active_image.min(board.images.len());
+        state.drag = None;
+        self.reference_removed(index, active_image, before);
+        self.status = "Image removed from the reference · Undo brings it back".into();
+    }
+    fn reference_removed(&mut self, index: usize, active_image: usize, board: ReferenceLayer) {
+        self.references_edited();
+        self.reference_layers.removed = Some(Removed {
+            index,
+            active_image,
+            board,
+            revision: self.content_revision,
+        });
+    }
+    /// Whether deleting a reference was the last change, so Undo reverts it.
+    pub(crate) fn can_restore_reference(&self) -> bool {
+        self.reference_layers
+            .removed
+            .as_ref()
+            .is_some_and(|r| r.revision == self.content_revision)
+    }
+    pub(crate) fn restore_reference(&mut self) {
+        let Some(removed) = self.reference_layers.removed.take() else {
+            return;
+        };
+        let id = removed.board.id;
+        let layers = &mut self.reference_layers.layers;
+        match layers.iter_mut().find(|b| b.id == id) {
+            Some(board) => *board = removed.board,
+            None => layers.insert(removed.index.min(layers.len()), removed.board),
+        }
+        self.references_edited();
+        self.select_reference(id);
+        self.reference_layers.active_image = removed.active_image;
+        self.status = "Deleted reference restored".into();
     }
     pub(crate) fn add_reference_layer(&mut self) {
         if self.reference_layers.layers.len() >= MAX_REFERENCES {
@@ -925,6 +1030,7 @@ impl Dudel {
     /// Compact fixed-width rows: text never pushes controls outside the panel.
     pub(crate) fn reference_rows_for_ids(&mut self, ui: &mut egui::Ui, ids: Vec<u64>) {
         let mut select = None;
+        let mut delete = None;
         let mut reorder = None;
         let mut edited = false;
         let mut placement = None;
@@ -1127,6 +1233,11 @@ impl Dudel {
                     reorder = Some((id, false));
                     ui.close();
                 }
+                ui.separator();
+                if ui.button("Delete reference").clicked() {
+                    delete = Some(id);
+                    ui.close();
+                }
             });
         }
         if let Some((id, gap, depth)) = placement {
@@ -1146,6 +1257,9 @@ impl Dudel {
         }
         if let Some((id, up)) = reorder {
             self.step_reference(id, up);
+        }
+        if let Some(id) = delete {
+            self.delete_reference(id);
         }
     }
 
@@ -1189,6 +1303,17 @@ impl Dudel {
                 {
                     done = true;
                 }
+                let trash =
+                    crate::icons::button(ui, crate::icons::Icon::Trash, 24.0, false, true)
+                        .on_hover_text(if layer.images.is_empty() {
+                            "Delete this reference · Delete key"
+                        } else {
+                            "Delete this reference and all its images · the Delete key removes only the selected image"
+                        });
+                #[cfg(test)]
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(egui::Id::new("delete reference"), trash.rect));
+                remove = trash.clicked();
             });
         });
         let name = ui.add(egui::TextEdit::singleline(&mut layer.name).char_limit(64));
@@ -1399,32 +1524,12 @@ impl Dudel {
                     if ui.checkbox(&mut layer.locked, "Locked").changed() {
                         edited = true;
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Delete").clicked() {
-                            remove = true;
-                        }
-                    });
                 });
             });
         if cancel_import && let Some(job) = &self.reference_layers.import_job {
             job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.reference_layers.active_image = active_image;
-        if remove_image {
-            let board = &mut self.reference_layers.layers[index];
-            if active_image > 0 {
-                board.images.remove(active_image - 1);
-            } else {
-                let image = board.images.remove(0);
-                board.image = image.image;
-                board.center = image.center;
-                board.scale = image.scale;
-                board.rotation = image.rotation;
-                board.flip = image.flip;
-            }
-            self.reference_layers.active_image = active_image.min(board.images.len());
-            edited = true;
-        }
         if add_images {
             self.add_reference_images(id);
         }
@@ -1434,15 +1539,14 @@ impl Dudel {
         if let Some(up) = step {
             self.step_reference(id, up);
         }
-        if remove {
-            self.reference_layers.layers.remove(index);
-            self.reference_layers.active = None;
-            self.reference_layers.drag = None;
-            self.status = "Reference removed · artwork unchanged".into();
-            edited = true;
-        }
         if edited {
             self.references_edited();
+        }
+        if remove_image {
+            self.delete_reference_image();
+        }
+        if remove {
+            self.delete_reference(id);
         }
         if done {
             self.deselect_reference();
@@ -1730,6 +1834,88 @@ mod tests {
         assert!(app.reference_layers.active.is_none());
         assert_eq!(app.doc.composite(), artwork);
         assert_eq!(app.reference_layers.layers[0].id, id);
+    }
+
+    #[test]
+    fn colors_are_picked_from_references_at_full_strength() {
+        let solid = |rgb: [u8; 3]| Image {
+            width: 8,
+            height: 8,
+            rgba: [rgb[0], rgb[1], rgb[2], 255].repeat(64),
+        };
+        let mut app = Dudel {
+            doc: crate::document::Document::new(32, 32),
+            ..Default::default()
+        };
+        let at = pos2(16.5, 16.5);
+        let artwork = app.doc.pick_color(16, 16).unwrap();
+        // Placed in the stack and, as older projects have it, just above.
+        for stacked in [true, false] {
+            app.add_reference_image_layer("Pose".into(), solid([200, 40, 10]));
+            if !stacked {
+                app.reference_layers.layers[0].position = None;
+            }
+            assert_eq!(app.reference_layers.layers[0].opacity, 0.6);
+            assert_eq!(app.pick_visible_color(at), Some([200, 40, 10]));
+            app.picker_skips_references = true;
+            assert_eq!(app.pick_visible_color(at), Some(artwork));
+            app.picker_skips_references = false;
+            app.reference_layers.layers[0].visible = false;
+            assert_eq!(app.pick_visible_color(at), Some(artwork));
+            app.reference_layers.layers[0].visible = true;
+            // Beside the canvas.
+            app.reference_layers.layers[0].center = [-40.0, 16.0];
+            assert_eq!(
+                app.pick_visible_color(pos2(-40.0, 16.0)),
+                Some([200, 40, 10])
+            );
+            assert_eq!(app.pick_visible_color(pos2(-40.0, 90.0)), None);
+            assert_eq!(app.pick_visible_color(at), Some(artwork));
+            let id = app.reference_layers.layers[0].id;
+            app.delete_reference(id);
+        }
+        // Paint over a reference is picked as paint.
+        app.add_reference_image_layer("Under".into(), solid([200, 40, 10]));
+        let id = app.reference_layers.layers[0].id;
+        app.place_reference(id, 0, 0);
+        app.doc.layers[0].pixels = [10, 20, 30, 255].repeat(32 * 32).into();
+        assert_eq!(app.pick_visible_color(at), Some([10, 20, 30]));
+    }
+
+    #[test]
+    fn deleted_references_and_images_come_back_with_undo() {
+        let (mut app, _) = app_with_reference();
+        let id = app.reference_layers.layers[0].id;
+        app.insert_reference_image(id, "Second".into(), image(10, 10, 2))
+            .unwrap();
+        let before = app.reference_layers.layers[0].clone();
+        for selected in [0, 1] {
+            app.reference_layers.active_image = selected;
+            app.delete_reference_image();
+            assert!(app.reference_layers.layers[0].images.is_empty());
+            assert!(app.can_undo());
+            app.undo();
+            assert!(same(&app.reference_layers.layers[0], &before));
+            assert_eq!(app.reference_layers.layers[0].images.len(), 1);
+            assert_eq!(app.reference_layers.active_image, selected);
+        }
+        // The layer menu's Delete takes the selected reference, not artwork.
+        let layers = app.doc.layers.len();
+        app.delete_layer();
+        assert!(app.reference_layers.layers.is_empty());
+        assert_eq!(app.doc.layers.len(), layers);
+        app.undo();
+        assert!(same(&app.reference_layers.layers[0], &before));
+        assert_eq!(app.reference_layers.active, Some(id));
+        // After another edit, Undo belongs to that edit.
+        app.delete_reference(id);
+        app.new_layer();
+        app.flush_render_queue();
+        app.undo();
+        app.flush_render_queue();
+        assert_eq!(app.doc.layers.len(), layers);
+        assert!(app.reference_layers.layers.is_empty());
+        assert!(!app.can_restore_reference());
     }
 
     #[test]

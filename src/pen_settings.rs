@@ -60,10 +60,7 @@ impl Dudel {
             SideAction::QuickMenu => self.open_quick_menu(at, area),
             SideAction::PickColor => {
                 let p = self.view(area).to_doc(at);
-                if p.x >= 0.0
-                    && p.y >= 0.0
-                    && let Some(color) = self.doc.pick_color(p.x as usize, p.y as usize)
-                {
+                if let Some(color) = self.pick_visible_color(p) {
                     self.color = color;
                     self.hsv = crate::color_wheel::rgb_to_hsv(color);
                     self.status = format!("Picked #{}", crate::color_wheel::hex(color));
