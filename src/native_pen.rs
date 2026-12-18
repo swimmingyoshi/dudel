@@ -226,6 +226,10 @@ impl Backend {
             self.state.enabled = enabled;
         }
     }
+    /// The pen is near the screen or touching it.
+    pub fn pen_near(&self) -> bool {
+        self.state.enabled && (self.state.stream.in_range || self.state.stream.active.is_some())
+    }
     /// The pen near the screen is flipped to its eraser end.
     pub fn eraser_in_range(&self) -> bool {
         self.state.enabled && self.state.stream.in_range && self.state.stream.inverted

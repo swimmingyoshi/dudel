@@ -55,6 +55,13 @@ choice can be changed later.
    else, then use the **Window** menu to bring back one you closed. Is the
    layout comfortable with your pen? Classic is one click away in the same
    menu.
+7. **Optional, touch screens only: try finger gestures (5 minutes).** If your
+   screen or pen display takes touch, pinch with two fingers on the canvas to
+   zoom, twist to turn it, drag with one finger to pan, and tap with two
+   fingers to undo (three to redo). Then rest your palm on the screen while
+   drawing with the pen: nothing should happen. These gestures have never
+   been tried on a real touch screen, so anything you notice helps. The
+   choices are in **Settings > Pen & tablet > Touch on the canvas**.
 
 ## Tell us how it went
 

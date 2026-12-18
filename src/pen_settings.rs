@@ -43,12 +43,18 @@ pub(crate) struct PenPrefs {
     /// Turning the pen over to its eraser end erases while a paint tool is
     /// in hand.
     pub eraser_end: bool,
+    /// What fingers do on the canvas of a touch screen.
+    pub touch: crate::touch::TouchMode,
+    /// Two fingers may turn the view.
+    pub touch_turns: bool,
 }
 impl Default for PenPrefs {
     fn default() -> Self {
         Self {
             side: SideAction::QuickMenu,
             eraser_end: true,
+            touch: crate::touch::TouchMode::Gestures,
+            touch_turns: true,
         }
     }
 }
@@ -108,7 +114,30 @@ impl Dudel {
                 ui.label("Pen input");
                 ui.checkbox(&mut self.input.native_requested, "Use native pen input");
                 ui.end_row();
+                ui.label("Touch on the canvas");
+                egui::ComboBox::from_id_salt("touch on the canvas")
+                    .selected_text(self.pen.touch.name())
+                    .show_ui(ui, |ui| {
+                        for mode in crate::touch::TouchMode::ALL {
+                            ui.selectable_value(&mut self.pen.touch, mode, mode.name())
+                                .on_hover_text(mode.describe());
+                        }
+                    })
+                    .response
+                    .on_hover_text(self.pen.touch.describe());
+                ui.end_row();
+                ui.label("");
+                ui.add_enabled(
+                    self.pen.touch != crate::touch::TouchMode::Off,
+                    egui::Checkbox::new(&mut self.pen.touch_turns, "Two fingers turn the canvas"),
+                );
+                ui.end_row();
             });
+        ui.weak(
+            "For touch screens: fingers on the canvas are told from the pen only with native \
+             pen input on, and are ignored while the pen is near the screen. Not yet tried \
+             on real touch hardware; please report how it works for you.",
+        );
         ui.weak(&self.input.diagnostics.status);
         ui.horizontal(|ui| {
             if ui

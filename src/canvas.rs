@@ -123,6 +123,66 @@ impl Dudel {
         self.pan = vec2(pan[0], pan[1]);
         self.zoom = next;
     }
+    /// Fingers on the canvas (`touch`): this frame's finger contacts are
+    /// taken out of `raw_input` and what they ask for kept for the frame.
+    pub(crate) fn take_touch_gestures(
+        &mut self,
+        ctx: &egui::Context,
+        raw_input: &mut egui::RawInput,
+    ) {
+        if !self.input.fingers_apart() {
+            return;
+        }
+        // Last frame's canvas, under no window or popup.
+        let (area, layer) = (self.canvas_area, self.canvas_layer);
+        let on_canvas =
+            |at: Pos2| area.contains(at) && layer.is_some() && ctx.layer_id_at(at) == layer;
+        let frame = crate::touch::Frame {
+            mode: self.pen.touch,
+            rotate: self.pen.touch_turns,
+            pen_near: self.input.pen_near(),
+            time: raw_input.time.unwrap_or(0.0),
+            on_canvas: &on_canvas,
+        };
+        let gestures = self.input.touch.take(&mut raw_input.events, &frame);
+        self.input.gestures.extend(gestures);
+    }
+
+    /// Applies what the fingers asked for: the view moves at once; a tap
+    /// undoes or redoes as the menu commands do.
+    pub(crate) fn apply_touch_gestures(&mut self) {
+        for gesture in std::mem::take(&mut self.input.gestures) {
+            match gesture {
+                crate::touch::Gesture::View {
+                    anchor,
+                    pan,
+                    zoom,
+                    turn,
+                } => self.move_view_by(anchor, pan, zoom, turn),
+                crate::touch::Gesture::Undo => self.execute_command(crate::commands::Action::Undo),
+                crate::touch::Gesture::Redo => self.execute_command(crate::commands::Action::Redo),
+            }
+        }
+    }
+
+    /// Scale the view by `ratio` and turn it by `turn` radians about the
+    /// screen point `anchor`, then move it by `pan` points.
+    pub(crate) fn move_view_by(&mut self, anchor: Pos2, pan: egui::Vec2, ratio: f32, turn: f32) {
+        if self.zoom <= 0.0 || !self.canvas_area.is_positive() {
+            return;
+        }
+        self.auto_fit = false;
+        let a = anchor - self.canvas_area.center();
+        let next = (self.zoom * ratio).clamp(view::MIN_ZOOM, view::MAX_ZOOM);
+        self.pan = a + (self.pan - a) * (next / self.zoom);
+        self.zoom = next;
+        if turn != 0.0 {
+            self.rotation = view::normalize(self.rotation + turn);
+            self.pan = a + view::rotate(self.pan - a, turn);
+        }
+        self.pan += pan;
+    }
+
     /// Rotate the view about the viewport center.
     pub(crate) fn rotate_view(&mut self, delta: f32) {
         self.rotation = view::normalize(self.rotation + delta);

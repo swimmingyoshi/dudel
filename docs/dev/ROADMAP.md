@@ -298,6 +298,22 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
 - [x] The owner's pen pass: "everything works fine on tablet"
       (2026-11-18). The `ui` branch was then deleted.
 
+## Touch gestures (2026-12-18)
+
+- [x] Fingers on the canvas (`src/touch.rs`): one finger pans; two pan,
+      pinch-zoom and turn (after a 12° latch); two- and three-finger taps
+      undo and redo. Settings > Pen & tablet > Touch on the canvas:
+      Gestures (default), Paint with one finger, Nothing; Two fingers turn
+      the canvas. Fingers are ignored while the pen is near, and are told
+      from the pen only with native pen input.
+- [ ] **Try on real touch hardware.** The owner's tablet is pen-only; the
+      gestures are checked only with simulated touches (unit tests and a
+      workflow test). Needs a tester with a touch screen or a pen display
+      with touch, on Windows and on Linux Wayland. Unknowns: whether Windows
+      delivers finger touches while Windows Ink handles the pen as assumed,
+      how a resting palm behaves between pen strokes, and whether 300 ms
+      and 10 pt suit taps on real screens.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:

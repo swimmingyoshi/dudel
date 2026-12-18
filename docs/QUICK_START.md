@@ -558,6 +558,26 @@ switch the eraser on and off. Over panels and layers it is always a right-click,
 so a layer's menu opens however long you hold the button. The eraser end can be
 told not to erase, and **Test pen and pressure…** shows what the tablet sends.
 
+**Touch on the canvas:** on a touch screen or a pen display with touch,
+**Settings > Pen & tablet > Touch on the canvas** chooses what fingers do there.
+**Gestures** (the default): one finger pans, two fingers pan, pinch to zoom and
+turn the canvas, a two-finger tap undoes and a three-finger tap redoes; fingers
+never paint. **Two fingers turn the canvas** can be switched off, and a
+twist turns it only after about 12°, so pinching does not turn it by accident.
+**Paint with one finger** paints with one finger as the pen would, and a
+second finger cancels that stroke and starts a gesture. **Nothing** ignores
+fingers on the canvas. Fingers on panels work as clicks either way. While the
+pen is near the screen, fingers on the canvas are ignored, so a resting palm
+does nothing. Fingers are told apart from the pen only with **Use native pen
+input** on (Windows Ink, or the tablet protocol on Linux Wayland); with it
+off, touches are taken as the pen, as before.
+
+> **Not yet tried on real touch hardware.** Dudel's developers draw on a
+> pen-only tablet, so these gestures have been checked only with simulated
+> touches in the test suite. If you have a touch screen, please
+> [tell us](https://github.com/swimmingyoshi/dudel/issues/new?template=bug_report.md)
+> how they behave: which device, and what happened.
+
 **Masks:** the mask button in the layer toolbar (a frame around a dot) adds one in
 a click: it shows everything, or only the selection when there is one, and you paint
 on it at once. **Layer > Layer mask** (also in the toolbar's **⋯** menu) adds one that

@@ -102,6 +102,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-mixing",
     "--capture-shading-guide",
     "--capture-pen-settings",
+    "--capture-touch-settings",
     "--capture-updates",
     "--capture-view-menu",
     "--capture-welcome",
@@ -909,6 +910,11 @@ pub(crate) fn prepare(
     }
     if mode == "--capture-value-check" {
         app.value_view.gray = true;
+    }
+    if mode == "--capture-touch-settings" {
+        app.settings_open = true;
+        app.settings_section = crate::settings_ui::page::PEN;
+        app.settings_search = "gestures".into();
     }
     if mode == "--capture-pen-settings" {
         app.settings_open = true;

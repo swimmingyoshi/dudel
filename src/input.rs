@@ -23,9 +23,19 @@ pub struct Input {
     /// A side-button press away from the canvas was answered as a whole
     /// click at once; its own release is left out.
     side_clicked: bool,
+    /// Finger contacts on the canvas (`touch`), and what they asked for
+    /// until the frame applies it.
+    pub(crate) touch: crate::touch::Gestures,
+    pub(crate) gestures: Vec<crate::touch::Gesture>,
     /// Tests stand in for a pen flipped to its eraser end.
     #[cfg(test)]
     pub(crate) test_eraser_in_range: bool,
+    /// Tests stand in for a pen reader that keeps the pen apart from
+    /// fingers, and for the pen near the screen.
+    #[cfg(test)]
+    pub(crate) test_fingers: bool,
+    #[cfg(test)]
+    pub(crate) test_pen_near: bool,
 }
 /// The pen's side button as the interface wants it. Over the canvas its
 /// press and release pass through as they are, for the quick menu's
@@ -81,8 +91,14 @@ impl Default for Input {
             #[cfg(windows)]
             side_echo_until: f64::NEG_INFINITY,
             side_clicked: false,
+            touch: Default::default(),
+            gestures: Vec::new(),
             #[cfg(test)]
             test_eraser_in_range: false,
+            #[cfg(test)]
+            test_fingers: false,
+            #[cfg(test)]
+            test_pen_near: false,
         }
     }
 }
@@ -157,6 +173,32 @@ impl Input {
         self.native
             .get_or_insert_with(|| crate::native_pen::Backend::with_test_packets(vec![]))
             .test_side_button(pressed, at);
+    }
+    /// Whether egui's touches are fingers: true only while a pen reader of
+    /// our own (Windows Ink, Wayland's tablet protocol) takes the pen's
+    /// strokes. Without one, the pen itself arrives as touches.
+    pub fn fingers_apart(&self) -> bool {
+        #[cfg(test)]
+        if self.test_fingers {
+            return true;
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(native) = &self.native {
+            return native.enabled();
+        }
+        false
+    }
+    /// The pen is near the screen or touching it.
+    pub fn pen_near(&self) -> bool {
+        #[cfg(test)]
+        if self.test_pen_near {
+            return true;
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(native) = &self.native {
+            return native.pen_near();
+        }
+        false
     }
     /// A pen hovering or touching with its eraser end.
     pub fn eraser_in_range(&self) -> bool {

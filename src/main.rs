@@ -159,6 +159,7 @@ mod tool_panel;
 mod tool_shift;
 mod tools;
 #[cfg(windows)]
+mod touch;
 mod touch_keyboard;
 use dudel_ui as ui;
 mod extras;
@@ -1351,6 +1352,7 @@ impl eframe::App for Dudel {
             raw_input.events.clear();
             return;
         }
+        self.take_touch_gestures(ctx, raw_input);
         if self.capture_shortcut_input(raw_input) {
             return;
         }
@@ -1440,6 +1442,7 @@ impl eframe::App for Dudel {
         let packets =
             generated.unwrap_or_else(|| self.input.frame_packets(&events, ctx.pixels_per_point()));
         self.frame_packets.clone_from(&packets);
+        self.apply_touch_gestures();
         self.pressure = self.input.diagnostics.pressure;
         self.pressure_seen |= self
             .input

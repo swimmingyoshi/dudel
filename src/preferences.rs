@@ -257,6 +257,8 @@ mod tests {
             pen: crate::pen_settings::PenPrefs {
                 side: crate::pen_settings::SideAction::PickColor,
                 eraser_end: false,
+                touch: crate::touch::TouchMode::PaintAndGestures,
+                touch_turns: false,
             },
             places: vec![crate::resume::Place {
                 path: "painting.dudel".into(),

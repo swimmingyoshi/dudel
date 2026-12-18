@@ -2281,6 +2281,7 @@ impl Workspace {
         eframe::App::raw_input_hook(&mut self.app, &self.ctx, &mut raw_input);
         self.output = self.ctx.run(raw_input, |ctx| {
             crate::workspace::theme(ctx);
+            self.app.apply_touch_gestures();
             self.app.poll_adjustment(ctx);
             let previous_tool = self.app.tool;
             self.app.update_tool_shift(ctx);
@@ -7070,4 +7071,96 @@ fn a_brush_tip_and_grain_made_from_graphs_keep_them_and_graphs_become_presets() 
     // Graph presets travel in preset files.
     let file = dudel_core::library::Library::decode(&ui.app.presets.encode()).unwrap();
     assert_eq!(file.textures, ui.app.presets.textures);
+}
+
+#[test]
+fn fingers_on_the_canvas_pinch_turn_and_tap_through_the_app() {
+    let mut ui = Workspace::sized([1280.0, 800.0]);
+    ui.app.input.test_fingers = true;
+    ui.settle();
+    let area = ui.app.canvas_area;
+    let center = area.center();
+    let touch = |id: u64, phase: egui::TouchPhase, at: egui::Pos2| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(id),
+        phase,
+        pos: at,
+        force: None,
+    };
+    let (a, b) = (
+        center - egui::vec2(60.0, 0.0),
+        center + egui::vec2(60.0, 0.0),
+    );
+    let under = |ui: &Workspace, at: egui::Pos2| ui.app.view(ui.app.canvas_area).to_doc(at);
+    let (doc_a, doc_b) = (under(&ui, a), under(&ui, b));
+    let zoom = ui.app.zoom;
+    let layers = ui.app.doc.layers.len();
+    // Pinch apart, and twist past the latch: the artwork stays under the
+    // fingers, larger and turned.
+    ui.frame(vec![
+        touch(1, egui::TouchPhase::Start, a),
+        touch(2, egui::TouchPhase::Start, b),
+    ]);
+    let turn = 0.5f32;
+    for step in 1..=10 {
+        let t = step as f32 / 10.0;
+        let half = egui::Vec2::angled(turn * t) * (60.0 + 60.0 * t);
+        ui.frame(vec![
+            touch(1, egui::TouchPhase::Move, center - half),
+            touch(2, egui::TouchPhase::Move, center + half),
+        ]);
+    }
+    let half = egui::Vec2::angled(turn) * 120.0;
+    assert!(
+        (ui.app.zoom / zoom - 2.0).abs() < 1e-3,
+        "{}",
+        ui.app.zoom / zoom
+    );
+    assert!((ui.app.rotation - turn).abs() < 1e-3, "{}", ui.app.rotation);
+    assert!((under(&ui, center - half) - doc_a).length() < 0.05);
+    assert!((under(&ui, center + half) - doc_b).length() < 0.05);
+    ui.frame(vec![
+        touch(1, egui::TouchPhase::End, center - half),
+        touch(2, egui::TouchPhase::End, center + half),
+    ]);
+    // Nothing was painted or added by the fingers.
+    assert_eq!(ui.app.doc.layers.len(), layers);
+    assert!(!ui.app.dirty && !ui.app.stroking);
+
+    // A two-finger tap undoes, a three-finger tap redoes.
+    ui.app.execute_command(crate::commands::Action::NewLayer);
+    ui.settle();
+    assert_eq!(ui.app.doc.layers.len(), layers + 1);
+    let tap = |ui: &mut Workspace, fingers: u64| {
+        let at = |i: u64| center + egui::vec2(40.0 * i as f32, 0.0);
+        ui.frame(
+            (1..=fingers)
+                .map(|i| touch(10 + i, egui::TouchPhase::Start, at(i)))
+                .collect(),
+        );
+        ui.frame(
+            (1..=fingers)
+                .map(|i| touch(10 + i, egui::TouchPhase::End, at(i)))
+                .collect(),
+        );
+        ui.settle();
+    };
+    tap(&mut ui, 2);
+    assert_eq!(ui.app.doc.layers.len(), layers);
+    tap(&mut ui, 3);
+    assert_eq!(ui.app.doc.layers.len(), layers + 1);
+    // With the pen near the screen, fingers do nothing.
+    ui.app.input.test_pen_near = true;
+    tap(&mut ui, 2);
+    assert_eq!(ui.app.doc.layers.len(), layers + 1);
+    let zoom = ui.app.zoom;
+    ui.frame(vec![
+        touch(21, egui::TouchPhase::Start, a),
+        touch(22, egui::TouchPhase::Start, b),
+    ]);
+    ui.frame(vec![
+        touch(21, egui::TouchPhase::Move, a - egui::vec2(80.0, 0.0)),
+        touch(22, egui::TouchPhase::Move, b + egui::vec2(80.0, 0.0)),
+    ]);
+    assert_eq!(ui.app.zoom, zoom);
 }

@@ -33,7 +33,7 @@ const PAGES: [(&str, &str, &str, &str); 8] = [
         "Pen & tablet",
         "Pen, tablet and quick menu",
         "What the pen's buttons do, and the ring the side button opens on the canvas.",
-        "Side button opens the quick menu, the eraser end erases, native pen input on, and the quick menu as it first was.",
+        "Side button opens the quick menu, the eraser end erases, native pen input on, fingers make gestures, and the quick menu as it first was.",
     ),
     (
         "Shortcuts",
@@ -148,7 +148,7 @@ impl Item {
             Item::Theme => "choose customize theme colors dark light appearance",
             Item::Extensions => "manage extensions plugins add-ons filters install",
             Item::NativePen => {
-                "native pen input tablet wacom xp-pen huion windows ink pressure stylus side barrel button eraser end right click test"
+                "native pen input tablet wacom xp-pen huion windows ink pressure stylus side barrel button eraser end right click test touch screen fingers finger gestures pinch zoom rotate turn pan two three finger tap undo redo palm rejection"
             }
             Item::QuickMenu => {
                 "pen quick menu ring radial popup palette side barrel button right click favorite brushes colors"

@@ -352,6 +352,11 @@ impl Backend {
         }
     }
     /// Surface coordinates are logical pixels; egui points also divide by zoom.
+    /// A tool is near the screen or touching it.
+    pub fn pen_near(&self) -> bool {
+        let shared = lock(&self.shared);
+        shared.enabled && (shared.in_range || shared.active)
+    }
     /// The tool near the screen is an eraser (or a flipped pen).
     pub fn eraser_in_range(&self) -> bool {
         let shared = lock(&self.shared);
