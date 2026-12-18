@@ -4525,7 +4525,8 @@ fn the_ring_picks_a_recent_color_and_stays_shut_while_typing() {
 fn toolbar_symmetry_popup_stays_open_while_its_label_grows() {
     // These widths fit the bar with "Symmetry" but not "Symmetry: Four-way";
     // a label naming the mode collapsed the bar and closed the popup.
-    for width in [950.0, 1000.0, 1030.0, 1430.0, 1470.0] {
+    // (The Shape button moved them up from 950–1030 and 1430–1470.)
+    for width in [1040.0, 1050.0, 1060.0, 1480.0, 1490.0] {
         let mut w = Workspace::sized([width, 800.0]);
         w.app.select_tool(crate::tools::Tool::Brush);
         w.settle();
@@ -7163,4 +7164,196 @@ fn fingers_on_the_canvas_pinch_turn_and_tap_through_the_app() {
         touch(22, egui::TouchPhase::Move, b + egui::vec2(80.0, 0.0)),
     ]);
     assert_eq!(ui.app.zoom, zoom);
+}
+
+impl Workspace {
+    /// Pen packets at document points, one frame each, the pen staying down.
+    fn pen_path(&mut self, points: &[[f32; 2]], start: bool) {
+        for (i, p) in points.iter().enumerate() {
+            let at = self.canvas_screen(*p);
+            let sample = crate::stroke::Sample {
+                x: at.x,
+                y: at.y,
+                pressure: 1.0,
+                pressure_known: true,
+                ..Default::default()
+            };
+            let packet = if start && i == 0 {
+                crate::input::Packet::Start(sample)
+            } else {
+                crate::input::Packet::Move(sample)
+            };
+            self.frame_packets(vec![egui::Event::PointerMoved(at)], &[packet]);
+        }
+    }
+    fn pen_lift(&mut self, at: [f32; 2]) {
+        let at = self.canvas_screen(at);
+        let sample = crate::stroke::Sample {
+            x: at.x,
+            y: at.y,
+            pressure: 1.0,
+            pressure_known: true,
+            ..Default::default()
+        };
+        self.frame_packets(vec![], &[crate::input::Packet::End(sample)]);
+        self.finish_geometry();
+    }
+    /// The most paint within `reach` pixels of `at` on the active layer.
+    fn paint_near(&self, at: [f32; 2], reach: i64) -> u8 {
+        let doc = &self.app.doc;
+        let pixels = &doc.layers[doc.active].pixels;
+        let mut most = 0;
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                let (x, y) = (at[0] as i64 + dx, at[1] as i64 + dy);
+                if (0..doc.width as i64).contains(&x) && (0..doc.height as i64).contains(&y) {
+                    most = most.max(pixels.rgba(y as usize * doc.width + x as usize)[3]);
+                }
+            }
+        }
+        most
+    }
+    fn painted_pixels(&self) -> usize {
+        let doc = &self.app.doc;
+        let pixels = &doc.layers[doc.active].pixels;
+        (0..doc.width * doc.height)
+            .filter(|p| pixels.rgba(*p)[3] > 0)
+            .count()
+    }
+}
+
+fn shape_workspace() -> Workspace {
+    let mut w = Workspace::new();
+    w.app.select_tool(crate::tools::Tool::Brush);
+    w.app.brush.size = 6.0;
+    w.app.brush.stabilization = 0.0;
+    w.settle();
+    w
+}
+
+#[test]
+fn a_rectangle_drag_previews_then_paints_its_outline_with_the_brush() {
+    let mut w = shape_workspace();
+    w.app.shapes.kind = dudel_core::shapes::StrokeShape::Rectangle;
+    let path: Vec<[f32; 2]> = (0..=10)
+        .map(|i| [300.0 + 30.0 * i as f32, 250.0 + 20.0 * i as f32])
+        .collect();
+    w.pen_path(&path, true);
+    w.app.flush_render_queue();
+    assert!(
+        w.app
+            .shape_stroke
+            .as_ref()
+            .and_then(crate::shape_stroke::ShapeStroke::dragged)
+            .is_some(),
+        "the drag shows its shape"
+    );
+    assert_eq!(
+        w.painted_pixels(),
+        0,
+        "nothing is painted until the pen lifts"
+    );
+    w.pen_lift([600.0, 450.0]);
+    for side in [
+        [450.0, 250.0],
+        [600.0, 350.0],
+        [450.0, 450.0],
+        [300.0, 350.0],
+    ] {
+        assert!(w.paint_near(side, 2) > 0, "{side:?} is on the outline");
+    }
+    assert_eq!(
+        w.paint_near([450.0, 350.0], 40),
+        0,
+        "the inside stays empty"
+    );
+    assert!(w.app.shape_stroke.is_none());
+    // One undo step takes the whole shape away.
+    w.app.undo();
+    w.app.flush_render_queue();
+    assert_eq!(w.painted_pixels(), 0);
+}
+
+#[test]
+fn a_loop_held_still_snaps_to_a_circle_and_a_wave_stays_freehand() {
+    let mut w = shape_workspace();
+    assert!(w.app.shapes.hold_to_snap, "on by default");
+    let center = [500.0f32, 380.0];
+    // A wobbly loop, drawn by hand.
+    let path: Vec<[f32; 2]> = (0..=80)
+        .map(|i| {
+            let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * 1.03 * i as f32 / 80.0;
+            let r = 150.0 + 8.0 * (t * 5.0).sin();
+            [center[0] + r * t.cos(), center[1] + r * t.sin()]
+        })
+        .collect();
+    w.pen_path(&path, true);
+    let last = *path.last().unwrap();
+    // Held still for longer than the hold time: frames go by with no packets.
+    for _ in 0..16 {
+        w.frame(vec![]);
+    }
+    assert!(
+        w.app.status.contains("Snapped to a circle"),
+        "{}",
+        w.app.status
+    );
+    w.pen_lift(last);
+    // The clean circle is painted; the hand's wobble is gone.
+    for i in 0..12 {
+        let t = std::f32::consts::TAU * i as f32 / 12.0;
+        let on = [center[0] + 150.0 * t.cos(), center[1] + 150.0 * t.sin()];
+        assert!(w.paint_near(on, 3) > 0, "{on:?} is on the circle");
+    }
+    // Where the loop bulged 8 px out (5t = 90°): the circle passes inside it.
+    let t = std::f32::consts::PI / 10.0;
+    let wobble_peak = [center[0] + 158.0 * t.cos(), center[1] + 158.0 * t.sin()];
+    assert_eq!(
+        w.paint_near(wobble_peak, 1),
+        0,
+        "{wobble_peak:?} was only in the freehand loop"
+    );
+    w.app.undo();
+    w.app.flush_render_queue();
+    assert_eq!(w.painted_pixels(), 0, "the snapped shape is one undo step");
+
+    // Still holding after the snap, the pen sizes the shape: moving out
+    // from the center by a fifth makes the circle a fifth bigger.
+    w.pen_path(&path, true);
+    for _ in 0..16 {
+        w.frame(vec![]);
+    }
+    let out = [
+        center[0] + (last[0] - center[0]) * 1.2,
+        center[1] + (last[1] - center[1]) * 1.2,
+    ];
+    w.pen_path(&[out], false);
+    w.pen_lift(out);
+    let below = [center[0], center[1] + 180.0];
+    assert!(
+        w.paint_near(below, 4) > 0,
+        "the circle grew to about 180 px"
+    );
+    assert_eq!(w.paint_near([center[0], center[1] + 150.0], 3), 0);
+    w.app.undo();
+    w.app.flush_render_queue();
+    assert_eq!(w.painted_pixels(), 0);
+
+    // A wave held still is not a shape: it stays as drawn.
+    let wave: Vec<[f32; 2]> = (0..=60)
+        .map(|i| {
+            [
+                200.0 + 10.0 * i as f32,
+                380.0 + 60.0 * (i as f32 * 0.3).sin(),
+            ]
+        })
+        .collect();
+    w.pen_path(&wave, true);
+    for _ in 0..16 {
+        w.frame(vec![]);
+    }
+    assert!(!w.app.status.contains("Snapped"), "{}", w.app.status);
+    w.pen_lift(*wave.last().unwrap());
+    let peak = wave[5]; // near the first crest
+    assert!(w.paint_near(peak, 3) > 0, "the wave is painted as drawn");
 }

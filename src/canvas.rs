@@ -245,6 +245,7 @@ impl Dudel {
     pub(crate) fn finish_painted_stroke(&mut self) {
         let ended = self.stroking;
         self.stroke_snap = None;
+        self.shape_stroke = None;
         if let Some(id) = self.queued_stroke.take() {
             let record = self.vector_record.take().map(std::sync::Arc::new);
             if let Err(error) = self.render_queue.end_recorded(id, record) {
@@ -294,6 +295,7 @@ impl Dudel {
     }
     pub(crate) fn cancel_painted_stroke(&mut self) {
         self.stroke_snap = None;
+        self.shape_stroke = None;
         if self.queued_stroke.take().is_some() {
             self.render_queue.cancel_open();
             self.last_stroke_end = self.stroke_previous_end;
@@ -319,6 +321,63 @@ impl Dudel {
             self.status = "Stroke canceled".into();
         }
         self.cancel_gestures();
+    }
+    /// Paint document-space `points` into the open stroke; `end` lifts the
+    /// pen at the last one. `local` records them for replay one by one
+    /// (snapped and shape strokes, whose points are not the pen's). A failed
+    /// scripted tool keeps what it drew, as one undo step, and stops.
+    pub(crate) fn draw_stroke_points(
+        &mut self,
+        points: Vec<stroke::Sample>,
+        end: bool,
+        local: bool,
+    ) -> bool {
+        let Some(settings) = self.stroke_settings.take() else {
+            return false;
+        };
+        let brush = &settings.brush;
+        let count = points.len();
+        let mut dabs = Vec::new();
+        let mut failed = None;
+        for (index, point) in points.into_iter().enumerate() {
+            let lift = end && index + 1 == count;
+            if local {
+                self.replay.local(point, self.zoom, lift);
+            }
+            let drawn = match &mut self.script_stroke {
+                Some(script) if lift => script.finish(point, brush, self.zoom),
+                Some(script) => script.sample(point, brush, self.zoom),
+                None if lift => Ok(self.stroke.finish_at_zoom(point, brush, self.zoom)),
+                None => Ok(self.stroke.sample_at_zoom(point, brush, self.zoom)),
+            };
+            if self.script_stroke.is_none() {
+                crate::vector_layer::record(
+                    &mut self.vector_record,
+                    crate::vector_layer::Command::Sample {
+                        sample: point,
+                        zoom: self.zoom,
+                        lift,
+                    },
+                );
+            }
+            match drawn {
+                Ok(drawn) => dabs.extend(drawn),
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
+            self.last_stroke_end = Some(point);
+        }
+        self.stroke_settings = Some(settings);
+        self.deliver_canvas_dabs(dabs);
+        if let Some(error) = failed {
+            let label = self.scripted_tool.take().map(|a| a.label);
+            self.status = format!("{}: {error}", label.unwrap_or_default());
+            self.finish_painted_stroke();
+            return false;
+        }
+        true
     }
     pub(crate) fn can_undo(&self) -> bool {
         self.history.can_undo() || self.render_queue.busy() || self.can_restore_reference()
@@ -711,6 +770,7 @@ impl Dudel {
             return;
         }
         self.space_tap(ctx, typing);
+        let now = ctx.input(|i| i.time);
         let (space, shift, command, rotate_key, middle, alt) = ctx.input(|i| {
             (
                 i.key_down(egui::Key::Space) && !typing,
@@ -1159,6 +1219,11 @@ impl Dudel {
                     } else {
                         self.brush.clone()
                     };
+                    let mut brush = brush;
+                    if self.shapes.kind != dudel_core::shapes::StrokeShape::Freehand {
+                        // A shape's corners stay sharp.
+                        brush.stabilization = 0.0;
+                    }
                     let settings = crate::stroke_buffer::Settings {
                         target: self.input_stroke_target(),
                         brush,
@@ -1176,9 +1241,25 @@ impl Dudel {
                     if self.tool == Tool::Brush {
                         self.note_recent_color();
                     }
+                    self.begin_shape_stroke(
+                        [at.x, at.y],
+                        stroke::Sample {
+                            x: at.x,
+                            y: at.y,
+                            ..sample
+                        },
+                        now,
+                    );
+                    let dragging_shape = self
+                        .shape_stroke
+                        .as_ref()
+                        .is_some_and(crate::shape_stroke::ShapeStroke::is_drag);
                     // Shift+click continues from the previous stroke's end as a
                     // line (scripted tools draw only what their script asks).
-                    if shift
+                    // A dragged shape keeps Shift for squares and 15° lines.
+                    if dragging_shape {
+                        self.stroke_snap = None;
+                    } else if shift
                         && self.script_stroke.is_none()
                         && let Some(last) = self.last_stroke_end
                     {
@@ -1235,7 +1316,20 @@ impl Dudel {
                     self.cancel_gestures();
                     continue;
                 }
-                let brush = &settings.brush;
+                let local = [at.x, at.y];
+                if self.shape_packet(
+                    local,
+                    stroke::Sample {
+                        x: at.x,
+                        y: at.y,
+                        ..sample
+                    },
+                    shift,
+                    end,
+                    now,
+                ) {
+                    continue;
+                }
                 // The stroke owns this contact until lift/cancel. Keep off-page
                 // samples for stabilization and edge crossings; raster writes clip.
                 let local = stroke::Sample {
@@ -1256,53 +1350,14 @@ impl Dudel {
                     }
                 };
                 let snapped = self.stroke_snap.is_some();
-                let count = points.len();
-                let mut dabs = Vec::new();
-                let mut failed = None;
-                for (index, point) in points.into_iter().enumerate() {
-                    let lift = end && index + 1 == count;
-                    if snapped {
-                        self.replay.local(point, self.zoom, lift);
-                    }
-                    let drawn = match &mut self.script_stroke {
-                        Some(script) if lift => script.finish(point, brush, self.zoom),
-                        Some(script) => script.sample(point, brush, self.zoom),
-                        None if lift => Ok(self.stroke.finish_at_zoom(point, brush, self.zoom)),
-                        None => Ok(self.stroke.sample_at_zoom(point, brush, self.zoom)),
-                    };
-                    if self.script_stroke.is_none() {
-                        crate::vector_layer::record(
-                            &mut self.vector_record,
-                            crate::vector_layer::Command::Sample {
-                                sample: point,
-                                zoom: self.zoom,
-                                lift,
-                            },
-                        );
-                    }
-                    match drawn {
-                        Ok(drawn) => dabs.extend(drawn),
-                        Err(error) => {
-                            failed = Some(error);
-                            break;
-                        }
-                    }
-                    self.last_stroke_end = Some(point);
-                }
-                self.deliver_canvas_dabs(dabs);
-                if let Some(error) = failed {
-                    // What was drawn stays, as one undo step; the tool stops.
-                    let label = self.scripted_tool.take().map(|a| a.label);
-                    self.status = format!("{}: {error}", label.unwrap_or_default());
-                    self.finish_painted_stroke();
-                    continue;
-                }
+                self.draw_stroke_points(points, end, snapped);
             }
             if end {
                 self.finish_painted_stroke();
             }
         }
         self.stabilizer_catch_up(ctx, allowed);
+        self.shape_stroke_frame(ctx);
         self.apply_line_drag();
         if moved || self.move_drag.is_some() || self.pending_move.is_some() {
             self.apply_move();
@@ -1909,6 +1964,7 @@ impl Dudel {
             self.snapping,
             self.stroke_snap.as_ref().and_then(|snap| snap.chosen()),
         );
+        self.paint_shape_preview(&painter, view);
         if self.show_rulers {
             crate::guides::paint_rulers(&painter, area, view, self.rotation.abs() > 1e-4);
         }

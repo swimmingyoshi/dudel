@@ -314,6 +314,27 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       how a resting palm behaves between pen strokes, and whether 300 ms
       and 10 pt suit taps on real screens.
 
+## Shape strokes and hold to snap (2026-12-18)
+
+- [x] Brush and Eraser **Shape**: Freehand, Line, Rectangle, Ellipse
+      (Shape button in the top bar, or inside Stroke options). The outline
+      shows while dragging and is painted with the brush on lift, at the
+      drag's mean pressure, without the stabilizer. Shift: squares,
+      circles, 15° lines; From the center.
+- [x] **Hold to snap**, on by default, 0.6 s (Settings > Drawing): a
+      freehand stroke the pen holds still becomes a line, circle,
+      ellipse, rectangle (lined up with the canvas within 5°), triangle
+      or open polyline; curves and scribbles stay freehand. Still
+      holding, the pen turns and sizes the shape. Fitting is in
+      `crates/dudel-core/src/shapes.rs`, the stroke side in
+      `src/shape_stroke.rs`; both paint through the ordinary stroke, so
+      a shape is one undo step and works on vector layers.
+- [ ] The owner's pen pass: does 0.6 s and the 6 px stillness suit the
+      hand; are any everyday strokes snapping by surprise.
+- [ ] Not yet: polylines clicked point by point, editing a shape's
+      corners after it is drawn, snapping arcs, and a shape preview with
+      the real brush instead of an outline.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:

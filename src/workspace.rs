@@ -1159,12 +1159,15 @@ impl Dudel {
                     // switching Smooth/Rope never changes the bar's width.
                     let follow_width = text_width("Smooth", egui::TextStyle::Button)
                         .max(text_width("Rope", egui::TextStyle::Button));
+                    // A fixed label, so choosing a shape never changes the bar's width.
+                    let shape_width = text_width("Shape", egui::TextStyle::Button);
                     let inline_width = text_width("Stabilizer", egui::TextStyle::Body)
                         + follow_width
                         + 2.0 * ui.spacing().button_padding.x
                         + ui.spacing().item_spacing.x
                         + ui.spacing().slider_width + ui.spacing().interact_size.x
                         + text_width("Snap", egui::TextStyle::Button)
+                        + shape_width + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x
                         + text_width("Symmetry", egui::TextStyle::Button)
                         + 4.0 * ui.spacing().button_padding.x + 18.0
                         + 8.0 * ui.spacing().item_spacing.x + 16.0;
@@ -1249,6 +1252,31 @@ impl Dudel {
                         self.open_capture_popup(&response.0, crate::capture::Popup::Symmetry);
                         response.0
                             .on_hover_text(format!("{symmetry_label}\nDraw mirrored or radial copies of every stroke"));
+                        }
+                        let shape_hint = "What a stroke draws: freehand, or a line, rectangle or ellipse \
+                                          dragged out. Hold the pen still at the end of a freehand \
+                                          stroke to snap it into a shape.";
+                        if compact {
+                            egui::CollapsingHeader::new(format!("Shape: {}", self.shapes.kind.name()))
+                                .id_salt("stroke shape settings")
+                                .default_open(self.shapes.kind != dudel_core::shapes::StrokeShape::Freehand)
+                                .show(ui, |ui| self.stroke_shape_ui(ui))
+                                .header_response
+                                .on_hover_text(shape_hint);
+                        } else {
+                            let kind = self.shapes.kind;
+                            let width = shape_width + 2.0 * ui.spacing().button_padding.x;
+                            let menu = egui::Button::new("Shape")
+                                .selected(kind != dudel_core::shapes::StrokeShape::Freehand)
+                                .min_size(egui::vec2(width, 0.0));
+                            egui::containers::menu::MenuButton::from_button(menu)
+                                .config(egui::containers::menu::MenuConfig::default().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+                                .ui(ui, |ui| {
+                                    ui.set_width(280.0);
+                                    self.stroke_shape_ui(ui);
+                                })
+                                .0
+                                .on_hover_text(format!("Shape: {}\n{shape_hint}", kind.name()));
                         }
                     };
                     if compact {

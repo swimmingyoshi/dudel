@@ -1918,10 +1918,11 @@ mod tests {
         let start = std::time::Instant::now();
         graph.paper(1024, &ok).unwrap();
         let took = start.elapsed();
-        // Unoptimized test builds take about three times as long; there the
-        // test only guards against a bake gone badly wrong.
-        let limit = if cfg!(debug_assertions) { 12.0 } else { 3.0 };
-        assert!(took.as_secs_f32() < limit, "{took:?}");
+        // Unoptimized builds, running beside every other test, took from 3 to
+        // over 12 s: their time says nothing, so only optimized builds are timed.
+        if !cfg!(debug_assertions) {
+            assert!(took.as_secs_f32() < 3.0, "{took:?}");
+        }
     }
 
     #[test]

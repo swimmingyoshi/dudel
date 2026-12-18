@@ -83,6 +83,7 @@ enum Item {
     Timelapse,
     LockGuides,
     Snapping,
+    HoldToSnap,
     Graphics,
     Performance,
     Folders,
@@ -102,6 +103,7 @@ impl Item {
         Item::NativePen,
         Item::QuickMenu,
         Item::Snapping,
+        Item::HoldToSnap,
         Item::LockGuides,
         Item::Timelapse,
         Item::Shortcuts,
@@ -120,7 +122,7 @@ impl Item {
                 page::INTERFACE
             }
             Item::NativePen | Item::QuickMenu => page::PEN,
-            Item::Timelapse | Item::LockGuides | Item::Snapping => page::DRAWING,
+            Item::Timelapse | Item::LockGuides | Item::Snapping | Item::HoldToSnap => page::DRAWING,
             Item::Shortcuts => page::SHORTCUTS,
             Item::ProjectLimit | Item::Folders => page::FILES,
             #[cfg(windows)]
@@ -156,6 +158,9 @@ impl Item {
             Item::Timelapse => "record timelapses new canvases speed paint",
             Item::LockGuides => "lock guide handles rulers symmetry",
             Item::Snapping => "snap strokes to guides rulers",
+            Item::HoldToSnap => {
+                "hold still snap stroke shape quick shape line circle ellipse rectangle square triangle polygon delay"
+            }
             Item::Graphics => {
                 "graphics api latency renderer gpu opengl directx dx12 vulkan vsync tearing lag"
             }
@@ -403,6 +408,7 @@ impl Dudel {
             Item::Snapping => {
                 ui.checkbox(&mut self.snapping, "Snap strokes to guides");
             }
+            Item::HoldToSnap => self.hold_to_snap_ui(ui),
             Item::Graphics => {
                 if ui.button("Graphics API and latency…").clicked() {
                     self.display_window = true;
@@ -457,6 +463,11 @@ impl Dudel {
                 self.timelapse.prefs.record_new = false;
                 self.guides_locked = true;
                 self.snapping = true;
+                let kind = self.shapes.kind;
+                self.shapes = crate::shape_stroke::Options {
+                    kind,
+                    ..Default::default()
+                };
             }
             page::PEN => {
                 self.input.native_requested = true;

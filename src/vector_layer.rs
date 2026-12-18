@@ -333,6 +333,22 @@ mod tests {
     }
 
     #[test]
+    fn a_dragged_shape_on_a_vector_layer_is_one_line_that_redraws_exactly() {
+        let mut app = app();
+        app.shapes.kind = dudel_core::shapes::StrokeShape::Ellipse;
+        stroke(&mut app, [10.0, 10.0], [86.0, 54.0]);
+        let vector = layer(&app).vector.as_ref().unwrap();
+        assert_eq!(vector.strokes.len(), 1, "{}", app.status);
+        let count = 96 * 64;
+        assert!(same_pixels(&rendered(&app), &layer(&app).pixels, count));
+        // The ellipse's top and left are painted; its middle is not.
+        let alpha = |x: usize, y: usize| layer(&app).pixels.rgba(y * 96 + x)[3];
+        assert!((44..52).any(|x| alpha(x, 10) > 0 || alpha(x, 11) > 0));
+        assert!((28..36).any(|y| alpha(10, y) > 0 || alpha(11, y) > 0));
+        assert_eq!(alpha(48, 32), 0);
+    }
+
+    #[test]
     fn strokes_on_a_vector_layer_are_kept_and_redraw_exactly() {
         let mut app = app();
         assert_eq!(layer(&app).name, "Vector 1");

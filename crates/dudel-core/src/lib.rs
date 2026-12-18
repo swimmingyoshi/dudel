@@ -83,6 +83,7 @@ pub mod screentone;
 pub mod selection;
 pub mod selection_mask;
 pub mod sha256;
+pub mod shapes;
 pub mod snapshot_memory;
 pub mod stage_timer;
 pub mod storage;

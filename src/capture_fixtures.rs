@@ -85,6 +85,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-rope",
     "--capture-settings",
     "--capture-settings-recovery",
+    "--capture-shape-strokes",
     "--capture-shortcut-conflict",
     "--capture-shortcuts",
     "--capture-smudge",
@@ -200,7 +201,9 @@ pub(crate) fn prepare(
         "--capture-brush-picker" => Some(capture::Popup::Brushes),
         "--capture-color-picker" => Some(capture::Popup::Color),
         "--capture-mask-coverage" => Some(capture::Popup::Color),
-        "--capture-long-toolbar-options" => Some(capture::Popup::StrokeOptions),
+        "--capture-long-toolbar-options" | "--capture-shape-strokes" => {
+            Some(capture::Popup::StrokeOptions)
+        }
         "--capture-long-toolbar-brushes" => Some(capture::Popup::Brushes),
         "--capture-symmetry" => Some(capture::Popup::Symmetry),
         "--capture-layer-guides" => Some(capture::Popup::Guides),
@@ -910,6 +913,10 @@ pub(crate) fn prepare(
     }
     if mode == "--capture-value-check" {
         app.value_view.gray = true;
+    }
+    if mode == "--capture-shape-strokes" {
+        app.select_tool(crate::tools::Tool::Brush);
+        app.shapes.kind = dudel_core::shapes::StrokeShape::Rectangle;
     }
     if mode == "--capture-touch-settings" {
         app.settings_open = true;

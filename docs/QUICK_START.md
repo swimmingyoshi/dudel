@@ -255,6 +255,19 @@ state, not part of the saved artwork or undo history.
    [Pen display and graphics](#pen-display-and-graphics).
 3. Draw a few strokes. **Ctrl+Z** undoes; **Ctrl+Shift+Z** redoes. These shortcuts
    act on artwork when you are drawing; text fields retain normal text editing.
+
+   **Clean shapes:** hold the pen still for a moment at the end of a stroke and
+   it snaps into the shape it looks like: a line, circle, ellipse, rectangle,
+   triangle, or a few straight pieces. Keep holding and move the pen to turn and
+   size the shape (a line's end follows the pen); lift to keep it. Strokes that
+   look like none of these stay as drawn. **Settings > Drawing** turns this off
+   or changes how long to hold. To drag shapes out instead, choose **Line**,
+   **Rectangle** or **Ellipse** from the **Shape** button in the top bar (inside
+   **Stroke options** when the bar is narrow): the outline
+   shows while you drag and is painted with the brush when you lift. **Shift**
+   makes squares and circles and keeps lines to 15° steps; **From the center**
+   grows the box from where you pressed. Both work with the Eraser too, and
+   each shape is one undo step.
 4. Hold **Space** and drag to pan; scroll to zoom. **Ctrl+0** fits the canvas and
    **Ctrl+1** shows actual pixels. **H** flips the view without changing artwork.
    The checkerboard button at the right end of the status bar (**Ctrl+Shift+T**, or
