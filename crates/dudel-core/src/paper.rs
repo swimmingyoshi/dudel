@@ -52,6 +52,11 @@ pub struct Paper {
     /// The heights of an Image paper.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<crate::paper_image::PaperImage>,
+    /// The texture graph `image` was baked from, kept to open it again.
+    /// Painting reads only the image; versions without texture graphs
+    /// ignore this and paint the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<crate::texture_graph::KeptGraph>,
 }
 
 /// An Image paper's `scale` at which one picture pixel covers one canvas
@@ -68,6 +73,7 @@ impl Paper {
             direction,
             absorbency,
             image: None,
+            graph: None,
         };
         [
             ("Hot-pressed", paper(Pattern::Grain, 0.2, 3.0, 0.0, 0.4)),
@@ -87,7 +93,8 @@ impl Paper {
             && (-180.0..=180.0).contains(&self.direction)
             && self.absorbency.is_finite()
             && (0.0..=1.0).contains(&self.absorbency)
-            && (self.pattern == Pattern::Image) == self.image.is_some();
+            && (self.pattern == Pattern::Image) == self.image.is_some()
+            && (self.graph.is_none() || self.image.is_some());
         if ok {
             Ok(())
         } else {
@@ -104,6 +111,7 @@ impl Paper {
             direction: 0.0,
             absorbency: 0.4,
             image: Some(image),
+            graph: None,
         }
     }
     /// The preset this paper matches, if any.

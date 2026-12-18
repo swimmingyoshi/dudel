@@ -4,6 +4,7 @@
 use crate::{Dudel, egui};
 pub(crate) use dudel_core::paper::*;
 use dudel_core::paper_image::{self, PaperImage, Prepare};
+use dudel_core::texture_graph::KeptGraph;
 
 /// The Canvas > Paper dialog's state.
 pub(crate) struct PaperForm {
@@ -15,7 +16,31 @@ pub(crate) struct PaperForm {
     /// The last picture paper's heights, to go back to after trying a
     /// pattern.
     image: Option<PaperImage>,
+    /// The texture graph `image` was made from, if it was.
+    graph: Option<KeptGraph>,
     error: Option<String>,
+}
+
+impl PaperForm {
+    /// The paper becomes `image`, baked from `graph`: an Image paper that
+    /// keeps its roughness, size and absorbency if it was one already.
+    pub(crate) fn use_graph(&mut self, image: PaperImage, graph: KeptGraph) {
+        self.paper = Some(match self.paper {
+            Some(paper) if paper.pattern == Pattern::Image => Paper {
+                image: Some(image),
+                graph: Some(graph),
+                ..paper
+            },
+            _ => Paper {
+                graph: Some(graph),
+                ..Paper::from_image(image)
+            },
+        });
+        self.image = Some(image);
+        self.graph = Some(graph);
+        self.picture = None;
+        self.error = None;
+    }
 }
 
 /// A picture's heights as paper.
@@ -30,7 +55,9 @@ fn picture_heights(
 
 /// What an unnamed paper is called: Picture for one made from a picture.
 pub(crate) fn unnamed(paper: &Paper) -> &'static str {
-    if paper.pattern == Pattern::Image {
+    if paper.graph.is_some() {
+        "Graph"
+    } else if paper.pattern == Pattern::Image {
         "Picture"
     } else {
         "Custom"
@@ -283,6 +310,7 @@ impl Dudel {
             picture: None,
             prepare: Prepare::default(),
             image: paper.and_then(|p| p.image),
+            graph: paper.and_then(|p| p.graph),
             error: None,
         });
     }
@@ -311,12 +339,14 @@ impl Dudel {
                 form.paper = Some(match form.paper {
                     Some(paper) if paper.pattern == Pattern::Image => Paper {
                         image: Some(image),
+                        graph: None,
                         ..paper
                     },
                     _ => Paper::from_image(image),
                 });
                 form.picture = Some(picture);
                 form.image = Some(image);
+                form.graph = None;
                 form.error = None;
             }
             Err(error) => form.error = Some(error),
@@ -324,11 +354,17 @@ impl Dudel {
     }
 
     pub(crate) fn paper_dialog(&mut self, ctx: &egui::Context) {
+        // Waits behind the texture graph editor (From a graph…), which it
+        // would otherwise cover; the editor's Apply or Close returns to it.
+        if self.texture_editor.is_some() {
+            return;
+        }
         let Some(form) = &mut self.paper_form else {
             return;
         };
         let (mut apply, mut cancel) = (false, false);
         let (mut delete, mut saved, mut choose) = (None, false, false);
+        let mut from_graph = None;
         let response = crate::dialogs::modal(ctx, egui::Id::new("paper dialog")).show(ctx, |ui| {
             ui.set_width(PREVIEW[0] as f32 + 16.0);
             cancel |= crate::dialogs::dialog_title(ui, "Paper");
@@ -340,19 +376,39 @@ impl Dudel {
                 }
                 delete = choice.delete;
             });
-            choose = ui
-                .button("From a picture…")
-                .on_hover_text(
-                    "Make the paper from a photo or scan of paper, or any texture: its light \
-                     parts become the surface's peaks and its dark parts the valleys",
-                )
-                .clicked();
+            let editing = form
+                .graph
+                .filter(|_| form.paper.is_some_and(|p| p.pattern == Pattern::Image));
+            ui.horizontal_wrapped(|ui| {
+                choose = ui
+                    .button("From a picture…")
+                    .on_hover_text(
+                        "Make the paper from a photo or scan of paper, or any texture: its \
+                         light parts become the surface's peaks and its dark parts the valleys",
+                    )
+                    .clicked();
+                if ui
+                    .button(if editing.is_some() {
+                        "Edit graph…"
+                    } else {
+                        "From a graph…"
+                    })
+                    .on_hover_text(
+                        "Make the paper from a texture graph: noise, cells, weave and the \
+                         like, combined with nodes. It repeats without a seam.",
+                    )
+                    .clicked()
+                {
+                    from_graph = Some(editing.map(|g| g.graph().clone()));
+                }
+            });
             if let Some(error) = &form.error {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
             if let Some(paper) = &mut form.paper {
                 if paper.image.is_some() {
                     form.image = paper.image;
+                    form.graph = paper.graph;
                 }
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Surface");
@@ -363,13 +419,26 @@ impl Dudel {
                         {
                             paper.pattern = pattern;
                             paper.image = None;
+                            paper.graph = None;
                         }
                     }
                     if let Some(image) = form.image
                         && ui
-                            .selectable_label(paper.pattern == Pattern::Image, "Picture")
+                            .selectable_label(
+                                paper.pattern == Pattern::Image,
+                                if form.graph.is_some() {
+                                    "Graph"
+                                } else {
+                                    "Picture"
+                                },
+                            )
                             .on_hover_text(format!(
-                                "The picture's heights, {} × {} px, repeated",
+                                "The {}'s heights, {} × {} px, repeated",
+                                if form.graph.is_some() {
+                                    "graph"
+                                } else {
+                                    "picture"
+                                },
                                 image.width(),
                                 image.height()
                             ))
@@ -377,6 +446,7 @@ impl Dudel {
                     {
                         paper.pattern = Pattern::Image;
                         paper.image = Some(image);
+                        paper.graph = form.graph;
                     }
                 });
                 if paper.pattern == Pattern::Image
@@ -500,6 +570,9 @@ impl Dudel {
         }
         if choose {
             self.choose_paper_picture();
+        }
+        if let Some(graph) = from_graph {
+            self.open_texture_editor(crate::texture_editor::Target::Paper, graph);
         }
         if saved {
             self.status = "Saved the paper preset".into();

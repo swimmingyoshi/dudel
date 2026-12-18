@@ -597,7 +597,7 @@ impl Dudel {
                 self.open_canvas_size();
             }
             let paper = match self.paper_name().as_str() {
-                name @ ("Smooth" | "Custom" | "Picture") => {
+                name @ ("Smooth" | "Custom" | "Picture" | "Graph") => {
                     format!("Paper… ({})", name.to_lowercase())
                 }
                 name => format!("Paper… ({name})"),

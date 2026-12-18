@@ -68,6 +68,7 @@ impl Dudel {
         self.ask_open_file(dialog, |app, path| match mask_from_png(&path, false) {
             Ok(mask) => {
                 app.brush.grain = Some(mask);
+                app.brush.grain_graph = None;
                 app.brush.grain_amount = 0.5;
                 app.scratchpad.reset_stroke();
                 app.status = "Grain imported — Save as new to keep this brush".into();
@@ -80,6 +81,7 @@ impl Dudel {
         self.ask_open_file(dialog, |app, path| match from_png(&path) {
             Ok(image) => {
                 app.brush.image = Some(image);
+                app.brush.tip_graph = None;
                 app.brush.tip = Tip::Image;
                 app.scratchpad.reset_stroke();
                 app.status = "Tip imported — Save as new to keep this brush".into();

@@ -163,6 +163,10 @@ stored as a grayscale PNG in base64, so projects, presets, preset files and
 settings carry the picture. In the app: Paper › From a picture…, with Even
 out lighting, Hide tile edges, Invert and Size.
 
+Phase 2, texture graphs, is built (2026-12-18): tips, grains and papers
+from a graph, kept with the brush or paper, and graph presets in the
+library and preset files. See [TEXTURE_GRAPH_PLAN.md](TEXTURE_GRAPH_PLAN.md).
+
 Not yet: the built-ins loaded from embedded files, plugins
 adding presets, guides and backgrounds in templates, and an asset registry
 with ids and sources.

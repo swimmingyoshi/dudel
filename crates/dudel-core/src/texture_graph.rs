@@ -716,6 +716,74 @@ impl TextureGraph {
     }
 }
 
+/// The graph a brush's tip was made from, kept with the brush so it can be
+/// opened and changed again. Painting reads only the baked tip.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TipSource {
+    pub graph: TextureGraph,
+    /// The texture was faded into a round dab (`round_off`).
+    #[serde(default)]
+    pub round: bool,
+}
+
+/// The graph a paper was made from, kept with the paper. Like the paper's
+/// `PaperImage` it is copied freely and kept once per distinct graph for
+/// the session, so `Paper` stays `Copy`.
+#[derive(Clone, Copy)]
+pub struct KeptGraph(&'static TextureGraph);
+
+impl KeptGraph {
+    /// Keeps `graph`, once it checks out; the same graph gives the same
+    /// handle.
+    pub fn new(graph: TextureGraph) -> Result<Self, String> {
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+        graph.validate()?;
+        let key = serde_json::to_string(&graph).map_err(|e| e.to_string())?;
+        static KEPT: Mutex<Option<HashMap<String, &'static TextureGraph>>> = Mutex::new(None);
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = kept.get_or_insert_with(HashMap::new);
+        if let Some(graph) = kept.get(&key) {
+            return Ok(Self(graph));
+        }
+        // Kept for the session: a graph is a few kilobytes at most, and only
+        // graphs applied or opened are kept.
+        let graph: &'static TextureGraph = Box::leak(Box::new(graph));
+        kept.insert(key, graph);
+        Ok(Self(graph))
+    }
+
+    pub fn graph(&self) -> &'static TextureGraph {
+        self.0
+    }
+}
+
+impl PartialEq for KeptGraph {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+}
+
+impl std::fmt::Debug for KeptGraph {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "KeptGraph({} nodes)", self.0.nodes.len())
+    }
+}
+
+impl Serialize for KeptGraph {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for KeptGraph {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let graph = TextureGraph::deserialize(deserializer)?;
+        Self::new(graph).map_err(serde::de::Error::custom)
+    }
+}
+
 /// Fades a `size` × `size` texture out toward a circle's edge, so a
 /// pattern becomes a round dab.
 pub fn round_off(field: &mut [f32], size: usize) {
@@ -1850,6 +1918,82 @@ mod tests {
         let start = std::time::Instant::now();
         graph.paper(1024, &ok).unwrap();
         let took = start.elapsed();
-        assert!(took.as_secs_f32() < 3.0, "{took:?}");
+        // Unoptimized test builds take about three times as long; there the
+        // test only guards against a bake gone badly wrong.
+        let limit = if cfg!(debug_assertions) { 12.0 } else { 3.0 };
+        assert!(took.as_secs_f32() < limit, "{took:?}");
+    }
+
+    #[test]
+    fn kept_graphs_are_one_handle_per_graph_and_checked() {
+        let a = KeptGraph::new(templates().remove(0).graph).unwrap();
+        let again = KeptGraph::new(templates().remove(0).graph).unwrap();
+        let b = KeptGraph::new(templates().remove(1).graph).unwrap();
+        assert_eq!(a, again);
+        assert_ne!(a, b);
+        assert_eq!(a.graph(), &templates().remove(0).graph);
+        let mut broken = TextureGraph::empty();
+        broken.links.push(Link {
+            from: NodeId(9),
+            to: NodeId(0),
+            port: 0,
+        });
+        assert!(KeptGraph::new(broken.clone()).is_err());
+        let json = serde_json::to_string(&broken).unwrap();
+        assert!(serde_json::from_str::<KeptGraph>(&json).is_err());
+        let json = serde_json::to_string(&a).unwrap();
+        assert_eq!(serde_json::from_str::<KeptGraph>(&json).unwrap(), a);
+    }
+
+    #[test]
+    fn a_paper_from_a_graph_keeps_it_beside_an_image_earlier_versions_read() {
+        let graph = templates().remove(0).graph;
+        let image = graph.paper(64, &ok).unwrap();
+        let paper = crate::paper::Paper {
+            graph: Some(KeptGraph::new(graph.clone()).unwrap()),
+            ..crate::paper::Paper::from_image(image)
+        };
+        paper.validate().unwrap();
+        let json = serde_json::to_value(paper).unwrap();
+        // 0.8 reads the image with unknown fields refused, and the paper
+        // with unknown fields ignored: the graph sits beside the image.
+        let image_fields: Vec<_> = json["image"].as_object().unwrap().keys().collect();
+        assert_eq!(image_fields, ["height", "png", "width"]);
+        assert_eq!(json["graph"], serde_json::to_value(&graph).unwrap());
+        let back: crate::paper::Paper = serde_json::from_value(json).unwrap();
+        assert_eq!(back, paper);
+        // A graph without the image it made is not a paper.
+        let lost = crate::paper::Paper {
+            pattern: crate::paper::Pattern::Grain,
+            image: None,
+            ..paper
+        };
+        assert!(lost.validate().is_err());
+    }
+
+    #[test]
+    fn a_brush_keeps_the_graphs_of_its_tip_and_grain() {
+        let graph = templates().remove(4).graph;
+        let brush = crate::brush::Brush {
+            image: Some(graph.tip(true, &ok).unwrap()),
+            tip: crate::brush::Tip::Image,
+            tip_graph: Some(TipSource {
+                graph: graph.clone(),
+                round: true,
+            }),
+            grain: Some(graph.grain(&ok).unwrap()),
+            grain_graph: Some(graph.clone()),
+            ..Default::default()
+        };
+        brush.validate().unwrap();
+        let json = serde_json::to_string(&brush).unwrap();
+        let back: crate::brush::Brush = serde_json::from_str(&json).unwrap();
+        assert!(back == brush);
+        let mut broken = brush.clone();
+        broken.grain_graph.as_mut().unwrap().nodes.clear();
+        assert!(broken.validate().is_err());
+        // Brushes without graphs are written as before.
+        let plain = serde_json::to_string(&crate::brush::Brush::default()).unwrap();
+        assert!(!plain.contains("tip_graph") && !plain.contains("grain_graph"));
     }
 }

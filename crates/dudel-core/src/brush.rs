@@ -172,6 +172,13 @@ pub struct Brush {
     pub image: Option<TipImage>,
     #[serde(default)]
     pub grain: Option<TipImage>,
+    /// The texture graph `image` was made from, kept to open it again.
+    /// Painting reads only the image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip_graph: Option<crate::texture_graph::TipSource>,
+    /// The texture graph `grain` was made from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grain_graph: Option<crate::texture_graph::TextureGraph>,
     #[serde(default)]
     pub grain_amount: f32,
     #[serde(default = "linear_pressure")]
@@ -430,6 +437,8 @@ impl Default for Brush {
             angle: 0.0,
             image: None,
             grain: None,
+            tip_graph: None,
+            grain_graph: None,
             grain_amount: 0.0,
             grain_scale: 1.0,
             scatter: 0.0,
@@ -757,6 +766,12 @@ impl Brush {
         }
         if let Some(grain) = &self.grain {
             grain.validate()?;
+        }
+        if let Some(source) = &self.tip_graph {
+            source.graph.validate()?;
+        }
+        if let Some(graph) = &self.grain_graph {
+            graph.validate()?;
         }
         if self.tip == Tip::Image && self.image.is_none() {
             return Err("Image tip is missing its embedded image".into());

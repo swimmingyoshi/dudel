@@ -8,6 +8,7 @@ use crate::{
     document::{Document, Layer, MAX_PIXELS, MAX_SIDE},
     material::{Kind, Material, Settings},
     paper::Paper,
+    texture_graph::TextureGraph,
     wet::Drying,
 };
 use serde::{Deserialize, Serialize};
@@ -22,7 +23,9 @@ pub const MAX_LAYERS: usize = 16;
 pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 /// What a preset file says it is.
 const FORMAT: &str = "dudel-presets";
-const VERSION: u32 = 1;
+/// Version 2 added texture graphs; a file without any is still written as
+/// version 1, so earlier versions read it.
+const VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +39,14 @@ pub struct PaperPreset {
 pub struct MaterialPreset {
     pub name: String,
     pub settings: Settings,
+}
+
+/// A texture graph kept to start tips, grains and papers from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TexturePreset {
+    pub name: String,
+    pub graph: TextureGraph,
 }
 
 /// A layer a template starts with.
@@ -85,6 +96,8 @@ pub struct Library {
     pub materials: Vec<MaterialPreset>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<CanvasTemplate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub textures: Vec<TexturePreset>,
 }
 
 fn check_name(name: &str) -> Result<(), String> {
@@ -232,15 +245,26 @@ fn keep<T>(list: &mut Vec<T>, item: T, name: impl Fn(&T) -> &str) -> Result<(), 
 
 impl Library {
     pub fn is_empty(&self) -> bool {
-        self.papers.is_empty() && self.materials.is_empty() && self.templates.is_empty()
+        self.papers.is_empty()
+            && self.materials.is_empty()
+            && self.templates.is_empty()
+            && self.textures.is_empty()
     }
 
     pub fn validate(&self) -> Result<(), String> {
         if self.papers.len() > MAX_EACH
             || self.materials.len() > MAX_EACH
             || self.templates.len() > MAX_EACH
+            || self.textures.len() > MAX_EACH
         {
             return Err(format!("At most {MAX_EACH} presets of each kind"));
+        }
+        for preset in &self.textures {
+            check_name(&preset.name)?;
+            preset
+                .graph
+                .validate()
+                .map_err(|e| format!("“{}”: {e}", preset.name))?;
         }
         for preset in &self.papers {
             check_name(&preset.name)?;
@@ -269,7 +293,10 @@ impl Library {
         self.materials
             .retain(|p| check_name(&p.name).is_ok() && p.settings.validate().is_ok());
         self.templates.retain(|t| t.validate().is_ok());
+        self.textures
+            .retain(|p| check_name(&p.name).is_ok() && p.graph.validate().is_ok());
         self.papers.truncate(MAX_EACH);
+        self.textures.truncate(MAX_EACH);
         self.materials.truncate(MAX_EACH);
         self.templates.truncate(MAX_EACH);
         self
@@ -299,6 +326,15 @@ impl Library {
         keep(&mut self.templates, template, |t| &t.name)
     }
 
+    pub fn keep_texture(&mut self, name: &str, graph: TextureGraph) -> Result<(), String> {
+        check_name(name)?;
+        graph.validate()?;
+        let name = name.trim().to_owned();
+        keep(&mut self.textures, TexturePreset { name, graph }, |p| {
+            &p.name
+        })
+    }
+
     /// Add what another library holds; entries of the same name are
     /// replaced. How many were taken.
     pub fn merge(&mut self, other: Library) -> Result<usize, String> {
@@ -314,6 +350,10 @@ impl Library {
         }
         for template in other.templates {
             self.keep_template(template)?;
+            taken += 1;
+        }
+        for preset in other.textures {
+            self.keep_texture(&preset.name, preset.graph)?;
             taken += 1;
         }
         Ok(taken)
@@ -338,7 +378,7 @@ impl Library {
         }
         serde_json::to_vec_pretty(&File {
             format: FORMAT,
-            version: VERSION,
+            version: if self.textures.is_empty() { 1 } else { VERSION },
             library: self,
         })
         .unwrap_or_default()
@@ -357,6 +397,8 @@ impl Library {
             materials: Vec<MaterialPreset>,
             #[serde(default)]
             templates: Vec<CanvasTemplate>,
+            #[serde(default)]
+            textures: Vec<TexturePreset>,
         }
         if bytes.len() > MAX_FILE_BYTES {
             return Err("The preset file is larger than 32 MiB".into());
@@ -373,6 +415,7 @@ impl Library {
             papers: file.papers,
             materials: file.materials,
             templates: file.templates,
+            textures: file.textures,
         };
         library.validate()?;
         Ok(library)
@@ -507,6 +550,7 @@ mod tests {
             papers: built_in_papers(),
             materials: built_in_materials(),
             templates: built_in_templates(),
+            textures: Vec::new(),
         };
         built_in.validate().unwrap();
         for template in &built_in.templates {
@@ -576,7 +620,7 @@ mod tests {
         typo["templates"][0]["widht"] = serde_json::json!(5);
         assert!(Library::decode(&serde_json::to_vec(&typo).unwrap()).is_err());
         let mut newer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        newer["version"] = serde_json::json!(2);
+        newer["version"] = serde_json::json!(VERSION + 1);
         assert!(Library::decode(&serde_json::to_vec(&newer).unwrap()).is_err());
         assert!(Library::decode(b"{\"format\":\"other\",\"version\":1}").is_err());
         // Merging replaces by name and counts what it took.
@@ -589,5 +633,43 @@ mod tests {
         damaged.materials[0].settings.edges = f32::NAN;
         let kept = damaged.sanitized();
         assert!(kept.materials.is_empty() && kept.papers.len() == 1);
+    }
+
+    #[test]
+    fn texture_graphs_are_kept_and_only_their_files_say_version_2() {
+        let mut library = Library::default();
+        library.keep_paper("Mine", Paper::presets()[1].1).unwrap();
+        // Without texture graphs a file stays readable by earlier versions.
+        let version = |library: &Library| {
+            serde_json::from_slice::<serde_json::Value>(&library.encode()).unwrap()["version"]
+                .clone()
+        };
+        assert_eq!(version(&library), 1);
+        let graph = crate::texture_graph::templates().remove(0).graph;
+        library.keep_texture("Speckle", graph.clone()).unwrap();
+        library.keep_texture("Speckle", graph.clone()).unwrap();
+        assert_eq!(library.textures.len(), 1, "same name replaces");
+        assert_eq!(version(&library), 2);
+        assert_eq!(Library::decode(&library.encode()).unwrap(), library);
+        let mut other = Library::default();
+        assert_eq!(other.merge(library.clone()).unwrap(), 2);
+        // A graph that does not check out refuses the file, and is dropped
+        // from an edited settings file.
+        let mut bad: serde_json::Value = serde_json::from_slice(&library.encode()).unwrap();
+        bad["textures"][0]["graph"]["links"] =
+            serde_json::json!([{ "from": 999, "to": 0, "port": 0 }]);
+        let error = Library::decode(&serde_json::to_vec(&bad).unwrap()).unwrap_err();
+        assert!(error.contains("Speckle"), "{error}");
+        let mut damaged = library.clone();
+        damaged.textures[0]
+            .graph
+            .links
+            .push(crate::texture_graph::Link {
+                from: crate::texture_graph::NodeId(999),
+                to: crate::texture_graph::NodeId(0),
+                port: 0,
+            });
+        assert!(damaged.sanitized().textures.is_empty());
+        assert!(library.keep_texture("Empty", TextureGraph::empty()).is_ok());
     }
 }

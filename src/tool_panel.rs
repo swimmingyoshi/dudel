@@ -1150,9 +1150,26 @@ impl Dudel {
                 )
                 .on_hover_text("Turns each dab randomly by up to this much");
                 });
-                if ui.button("Import PNG tip…").clicked() {
-                    self.import_tip();
-                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Import PNG tip…").clicked() {
+                        self.import_tip();
+                    }
+                    let label = if self.brush.tip_graph.is_some() {
+                        "Edit graph…"
+                    } else {
+                        "From a graph…"
+                    };
+                    if ui
+                        .button(label)
+                        .on_hover_text(
+                            "Make the tip from a texture graph: noise, cells, stripes and the \
+                             like, combined with nodes",
+                        )
+                        .clicked()
+                    {
+                        self.open_tip_graph();
+                    }
+                });
                 hint(
                     ui,
                     "Dark marks paint; white or transparent areas do not. Tips are saved inside the preset.",
@@ -1188,6 +1205,18 @@ impl Dudel {
                     if ui.button("Import PNG grain…").clicked() {
                         self.import_grain();
                     }
+                    let label = if self.brush.grain_graph.is_some() {
+                        "Edit graph…"
+                    } else {
+                        "From a graph…"
+                    };
+                    if ui
+                        .button(label)
+                        .on_hover_text("Make the grain from a texture graph")
+                        .clicked()
+                    {
+                        self.open_grain_graph();
+                    }
                     if ui
                         .add_enabled(
                             self.brush.grain.is_some(),
@@ -1196,6 +1225,7 @@ impl Dudel {
                         .clicked()
                     {
                         self.brush.grain = None;
+                        self.brush.grain_graph = None;
                     }
                 });
                 ui.separator();

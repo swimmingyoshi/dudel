@@ -2289,6 +2289,7 @@ impl Workspace {
             self.app
                 .canvas_after_tool_change(ctx, packets, previous_tool);
             self.app.brush_studio_ui(ctx);
+            self.app.texture_editor_window(ctx);
             self.app.brush_share_ui(ctx);
             self.app.paper_dialog(ctx);
             self.app.material_dialog(ctx);
@@ -6916,4 +6917,157 @@ fn presets_travel_in_a_file_and_a_bad_file_changes_nothing() {
     third.import_presets_from(path);
     assert!(third.status.starts_with("Preset file:"), "{}", third.status);
     assert!(third.presets.is_empty());
+}
+
+/// Whether `wanted` is drawn anywhere in the last frame.
+fn shows(ui: &Workspace, wanted: &str) -> bool {
+    fn find(shape: &egui::Shape, wanted: &str) -> bool {
+        match shape {
+            egui::Shape::Text(text) => text.galley.text() == wanted,
+            egui::Shape::Vec(shapes) => shapes.iter().any(|s| find(s, wanted)),
+            _ => false,
+        }
+    }
+    ui.output.shapes.iter().any(|s| find(&s.shape, wanted))
+}
+
+/// A texture graph template that bakes quickly, by name.
+fn texture_template(name: &str) -> dudel_core::texture_graph::TextureGraph {
+    dudel_core::texture_graph::templates()
+        .into_iter()
+        .find(|t| t.name == name)
+        .unwrap()
+        .graph
+}
+
+#[test]
+fn a_paper_made_from_a_graph_keeps_it_and_opens_it_again() {
+    use crate::texture_editor::Target;
+    let mut ui = Workspace::sized([1280.0, 800.0]);
+    ui.settle();
+    ui.click(ui.text("Canvas"));
+    ui.click(ui.text("Paper… (smooth)"));
+    ui.click(ui.text("From a graph…"));
+    ui.settle();
+    // The editor opens on a template, with the Paper window waiting behind.
+    assert_eq!(
+        ui.app.texture_editor.as_ref().unwrap().target,
+        Target::Paper
+    );
+    assert!(!shows(&ui, "From a picture…"));
+    let dots = texture_template("Dots");
+    ui.app.texture_editor.as_mut().unwrap().graph = dots.clone();
+    ui.settle();
+    ui.click(ui.text("Apply"));
+    ui.settle();
+    // Apply bakes the paper into the Paper window and returns to it.
+    assert!(ui.app.texture_editor.is_none());
+    let paper = ui.app.paper_form.as_ref().unwrap().paper.unwrap();
+    assert_eq!(paper.pattern, crate::paper::Pattern::Image);
+    assert_eq!(paper.graph.unwrap().graph(), &dots);
+    let image = paper.image.unwrap();
+    assert_eq!(image.width(), dudel_core::paper_image::MAX_SIDE);
+    ui.text("Graph");
+    ui.text("Edit graph…");
+    // Trying a pattern and coming back to the graph keeps the graph.
+    ui.click(ui.text("Weave"));
+    assert_eq!(
+        ui.app.paper_form.as_ref().unwrap().paper.unwrap().graph,
+        None
+    );
+    ui.text("From a graph…");
+    ui.click(ui.text("Graph"));
+    assert_eq!(ui.app.paper_form.as_ref().unwrap().paper.unwrap(), paper);
+    ui.click(ui.text("Apply"));
+    ui.finish_geometry();
+    assert_eq!(ui.app.doc.paper, Some(paper));
+    // The canvas's paper opens its graph again; Close returns unchanged.
+    ui.click(ui.text("Canvas"));
+    assert_eq!(ui.app.paper_name(), "Graph");
+    ui.click(ui.text("Paper… (graph)"));
+    ui.click(ui.text("Edit graph…"));
+    ui.settle();
+    assert_eq!(ui.app.texture_editor.as_ref().unwrap().graph, dots);
+    ui.click(ui.text("Close"));
+    ui.settle();
+    assert!(ui.app.texture_editor.is_none());
+    assert_eq!(ui.app.paper_form.as_ref().unwrap().paper, Some(paper));
+    ui.text("From a picture…");
+}
+
+#[test]
+fn a_brush_tip_and_grain_made_from_graphs_keep_them_and_graphs_become_presets() {
+    use crate::texture_editor::Target;
+    let mut ui = Workspace::sized([1600.0, 900.0]);
+    ui.app.select_tool(crate::tools::Tool::Brush);
+    ui.app.tool_panel_override = Some(true);
+    ui.app.inspector_override = Some(true);
+    ui.app.sidebar_widths[0] = Some(260.0);
+    ui.settle();
+    ui.click(ui.text("Tip"));
+    ui.click(ui.text("From a graph…"));
+    ui.settle();
+    assert_eq!(ui.app.texture_editor.as_ref().unwrap().target, Target::Tip);
+    let dots = texture_template("Dots");
+    {
+        let editor = ui.app.texture_editor.as_mut().unwrap();
+        editor.graph = dots.clone();
+        editor.round = false;
+    }
+    ui.settle();
+    ui.click(ui.text("Apply"));
+    ui.settle();
+    // The tip is made and kept with its graph; the editor stays to try it.
+    assert!(ui.app.texture_editor.is_some());
+    assert_eq!(ui.app.brush.tip, crate::brush::Tip::Image);
+    let source = ui.app.brush.tip_graph.clone().unwrap();
+    assert_eq!((source.graph.clone(), source.round), (dots.clone(), false));
+    let check = || Ok(());
+    assert!(ui.app.brush.image == Some(dots.tip(false, &check).unwrap()));
+    // Save as preset keeps the graph in the artist's library.
+    ui.click(ui.text("Save as preset…"));
+    ui.frame(vec![egui::Event::Text("Polka".into())]);
+    ui.click(ui.text("Save"));
+    assert_eq!(ui.app.presets.textures.len(), 1);
+    assert_eq!(ui.app.presets.textures[0].graph, dots);
+    ui.click(ui.text("Close"));
+    ui.settle();
+    // Edit graph… opens the tip's own graph, as it was rounded.
+    ui.click(ui.text("Edit graph…"));
+    ui.settle();
+    let editor = ui.app.texture_editor.as_ref().unwrap();
+    assert_eq!((editor.graph.clone(), editor.round), (dots.clone(), false));
+    ui.click(ui.text("Close"));
+    ui.settle();
+
+    // The grain, from the preset under Templates.
+    ui.app.brush.grain_amount = 0.0;
+    ui.click(ui.text("Texture"));
+    ui.click(ui.text("From a graph…"));
+    ui.settle();
+    assert_eq!(
+        ui.app.texture_editor.as_ref().unwrap().target,
+        Target::Grain
+    );
+    ui.click(ui.text("Templates"));
+    ui.click(ui.text("Polka"));
+    ui.settle();
+    assert_eq!(ui.app.texture_editor.as_ref().unwrap().graph, dots);
+    ui.click(ui.text("Apply"));
+    ui.settle();
+    assert_eq!(ui.app.brush.grain_graph.as_ref(), Some(&dots));
+    assert_eq!(
+        ui.app.brush.grain_amount, 0.5,
+        "a grain that did nothing shows"
+    );
+    ui.app.brush.validate().unwrap();
+    ui.click(ui.text("Close"));
+    ui.settle();
+    // Back to the built-in grain drops the graph with it.
+    ui.click(ui.text("Built-in grain"));
+    assert!(ui.app.brush.grain.is_none() && ui.app.brush.grain_graph.is_none());
+    ui.text("From a graph…");
+    // Graph presets travel in preset files.
+    let file = dudel_core::library::Library::decode(&ui.app.presets.encode()).unwrap();
+    assert_eq!(file.textures, ui.app.presets.textures);
 }

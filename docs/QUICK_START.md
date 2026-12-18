@@ -417,6 +417,21 @@ than 1024 pixels are scaled down. The picture's heights are kept in the
 project, so it does not need the file later; save it as a preset to use it
 on other canvases.
 
+**Textures from a graph:** **From a graph…** makes a texture from nodes
+instead of a picture: noise, cells, stripes, dots, weave and the like,
+changed and mixed together. It is beside **From a picture…** in the Paper
+dialog, beside **Import PNG tip…** on the brush's **Tip** page and beside
+**Import PNG grain…** on its **Texture** page. The texture graph window
+opens on a template (**Templates** lists Cold-pressed, Canvas, Wood grain
+and others); add nodes from **Add node** or by letting go of a wire on empty
+space, and the preview beside the graph shows the result. **Tiled** shows it
+two by two to check that it repeats without a seam. For a tip, **Round**
+fades the texture into a round dab. **Apply** makes the tip or grain at once,
+so you can try it on the canvas with the window still open; for a paper it
+returns to the Paper dialog. The brush or paper keeps its graph, so the
+button then reads **Edit graph…** and opens it again. **Save as preset…**
+keeps a graph under **Templates** for later, and preset files carry it.
+
 **Wet paint:** a brush in **Wet** mode (the **Watercolor wash** and
 **Watercolor round** presets, or Mode > Wet on any brush) paints with water.
 Painting into paint that is still wet blends the two; on dry paint or paper

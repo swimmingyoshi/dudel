@@ -308,7 +308,8 @@ These wait for tester feedback or for a reason to do them:
 - Texture node graphs, image papers, asset packs and document access for
   plugins: proposal in [EXTENSIBILITY_PLAN.md](EXTENSIBILITY_PLAN.md).
   Its first part, paper and material presets, canvas templates and preset
-  files, is built (2026-12-03).
+  files, is built (2026-12-03); texture graphs for tips, grains and papers
+  followed (2026-12-18, [TEXTURE_GRAPH_PLAN.md](TEXTURE_GRAPH_PLAN.md)).
 - Store distribution.
 
 ## Known gaps in imports and exports

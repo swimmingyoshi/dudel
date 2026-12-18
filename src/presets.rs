@@ -17,6 +17,8 @@ pub(crate) enum Kind {
     Material,
     /// The open canvas as a template (Canvas › Save as template…).
     Template,
+    /// A texture graph, in the texture graph editor.
+    Texture,
 }
 
 /// A preset name being typed, and why saving it last failed.
@@ -385,6 +387,9 @@ impl Dudel {
     }
 
     fn preset_count(&self) -> usize {
-        self.presets.papers.len() + self.presets.materials.len() + self.presets.templates.len()
+        self.presets.papers.len()
+            + self.presets.materials.len()
+            + self.presets.templates.len()
+            + self.presets.textures.len()
     }
 }

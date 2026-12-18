@@ -92,6 +92,36 @@ nodes, `tip(round)`, `grain()` and `paper(size)`, and seven templates
   `open_texture_editor(target, graph)`; Apply hands the graph back. Capture:
   `--capture-texture-graph`.
 
+### Milestone 3 status (2026-12-18)
+
+- **Tip and grain:** "From a graph…" beside Import PNG tip… and Import PNG
+  grain… (Brush settings and Brush Studio share the section). Apply bakes
+  into `Brush::image` (tip set to Image) or `Brush::grain` (amount 50% when
+  it was 0) and keeps the graph in `Brush::tip_graph` (a `TipSource` with
+  Round) or `Brush::grain_graph`; the editor stays open to try it. The
+  button then reads "Edit graph…". Importing a PNG, or Built-in grain,
+  drops the graph.
+- **Paper:** "From a graph…" in the Paper dialog. The dialog waits hidden
+  while the editor is open (a modal would cover it); Apply bakes a 1024 px
+  `PaperImage` into the dialog's paper and returns to it. The graph is a
+  `KeptGraph` on `Paper::graph`, interned like `PaperImage` so `Paper`
+  stays `Copy`. It sits beside the image, not in it: 0.8 reads the image
+  with unknown fields refused, the paper with them ignored, so a project
+  with a graph paper opens in 0.8 and paints the same. The paper is named
+  "Graph" where a picture paper is named "Picture".
+- **Presets:** `Library::textures` (`TexturePreset`), Save as preset… in
+  the editor, listed under Templates as "Yours" (right-click deletes).
+  Preset files are version 2 only when they hold graphs, so other files
+  still open in 0.8.
+- Tests: `kept_graphs_are_one_handle_per_graph_and_checked`,
+  `a_paper_from_a_graph_keeps_it_beside_an_image_earlier_versions_read`,
+  `a_brush_keeps_the_graphs_of_its_tip_and_grain`,
+  `texture_graphs_are_kept_and_only_their_files_say_version_2`, and the
+  workflows `a_paper_made_from_a_graph_keeps_it_and_opens_it_again` and
+  `a_brush_tip_and_grain_made_from_graphs_keep_them_and_graphs_become_presets`.
+- Not done: baking off the interface thread (a 1024 px paper takes up to
+  about 0.6 s on Apply); release notes come with the next version.
+
 ## Interface
 
 - The node canvas from Brush Studio (`graph_editor.rs`) is shared: the

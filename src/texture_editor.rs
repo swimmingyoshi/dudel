@@ -4,17 +4,23 @@
 //!
 //! The editor works on its own copy of the graph and keeps its own undo
 //! steps; every change is checked, so the graph is always one that bakes.
-//! Apply hands the graph back; whoever opened the editor bakes it into the
-//! tip, grain or paper. The preview bakes small while a change is being made
-//! and a little larger once it rests.
+//! Apply hands the graph back and the app bakes it into the brush's tip or
+//! grain, or the Paper window's paper; the graph is kept with them, so
+//! "Edit graph…" opens it again. The preview bakes small while a change is
+//! being made and a little larger once it rests. Graphs can be kept as
+//! presets, listed under Templates and shared in preset files.
 use crate::{
     egui,
     node_canvas::{self as canvas, View},
 };
+use dudel_core::library::Library;
 use dudel_core::texture_graph::{
-    self, CellsMode, Direction, GradientKind, Link, MixMode, Node, NodeId, NodeKind, NoiseKind,
-    Profile, TextureGraph,
+    self, CellsMode, Direction, GradientKind, KeptGraph, Link, MixMode, Node, NodeId, NodeKind,
+    NoiseKind, Profile, TextureGraph, TipSource,
 };
+
+/// Side of a paper baked from a graph: the largest a paper picture takes.
+const PAPER_SIDE: usize = dudel_core::paper_image::MAX_SIDE;
 
 const UNDO_LIMIT: usize = 100;
 /// Preview sides while a change is being made, and once it rests.
@@ -25,10 +31,6 @@ const RESTING: usize = 256;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     Tip,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "opened from grains in milestone 3")
-    )]
     Grain,
     Paper,
 }
@@ -113,6 +115,8 @@ pub(crate) struct TextureEditor {
     message: Option<String>,
     /// Frames left in which the window is placed in the middle.
     placing: u8,
+    /// A preset name being typed (Save as preset…).
+    naming: Option<crate::presets::Naming>,
 }
 
 impl TextureEditor {
@@ -137,14 +141,11 @@ impl TextureEditor {
             preview: None,
             message: None,
             placing: 3,
+            naming: None,
         }
     }
 
     /// A new editor starting from the first template.
-    #[expect(
-        dead_code,
-        reason = "opened from tips, grains and papers in milestone 3"
-    )]
     pub(crate) fn from_template(target: Target) -> Self {
         let graph = texture_graph::templates()
             .into_iter()
@@ -390,9 +391,11 @@ impl TextureEditor {
     }
 
     /// The whole editor. Returns what its owner should do.
-    pub(crate) fn ui(&mut self, ui: &mut egui::Ui) -> Option<Event> {
+    /// The editor; `presets` holds the artist's graph presets, listed under
+    /// Templates and added to by Save as preset.
+    pub(crate) fn ui(&mut self, ui: &mut egui::Ui, presets: &mut Library) -> Option<Event> {
         self.update_preview(ui.ctx());
-        let event = self.toolbar(ui);
+        let event = self.toolbar(ui, presets);
         if let Some(message) = &self.message {
             ui.colored_label(ui.visuals().warn_fg_color, message);
         }
@@ -421,7 +424,7 @@ impl TextureEditor {
         event
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui) -> Option<Event> {
+    fn toolbar(&mut self, ui: &mut egui::Ui, presets: &mut Library) -> Option<Event> {
         let mut event = None;
         ui.horizontal_wrapped(|ui| {
             let center = self.view.to_graph(self.view.canvas.center());
@@ -442,6 +445,20 @@ impl TextureEditor {
                         self.use_template(template.graph);
                         ui.close();
                     }
+                }
+                if !presets.textures.is_empty() {
+                    ui.separator();
+                    ui.weak("Yours");
+                }
+                let mut delete = None;
+                for preset in &presets.textures {
+                    if crate::presets::chip(ui, false, &preset.name, "", true, &mut delete) {
+                        self.use_template(preset.graph.clone());
+                        ui.close();
+                    }
+                }
+                if let Some(name) = delete {
+                    presets.textures.retain(|p| p.name != name);
                 }
             });
             if ui
@@ -464,6 +481,17 @@ impl TextureEditor {
             if ui.button("Fit").on_hover_text("Show every node").clicked() {
                 self.fit = true;
             }
+            // The new preset under Templates is the confirmation.
+            let graph = &self.graph;
+            crate::presets::save_as(
+                ui,
+                &mut self.naming,
+                crate::presets::Kind::Texture,
+                true,
+                "Keep this graph to start from again: it is listed under Templates and saved \
+                 in preset files (File › Export › Presets and templates…)",
+                |name| presets.keep_texture(name, graph.clone()),
+            );
             ui.separator();
             if ui
                 .button("Apply")
@@ -951,15 +979,28 @@ impl TextureEditor {
 impl crate::Dudel {
     /// Opens the texture graph editor for `target`, on `graph` or, without
     /// one, on the first template.
-    #[expect(
-        dead_code,
-        reason = "opened from tips, grains and papers in milestone 3"
-    )]
     pub(crate) fn open_texture_editor(&mut self, target: Target, graph: Option<TextureGraph>) {
         self.texture_editor = Some(match graph {
             Some(graph) => TextureEditor::new(target, graph),
             None => TextureEditor::from_template(target),
         });
+    }
+
+    /// Brush settings › Tip shape › From a graph… (Edit graph… once the tip
+    /// was made from one).
+    pub(crate) fn open_tip_graph(&mut self) {
+        let source = self.brush.tip_graph.clone();
+        let round = source.as_ref().is_none_or(|s| s.round);
+        self.open_texture_editor(Target::Tip, source.map(|s| s.graph));
+        if let Some(editor) = &mut self.texture_editor {
+            editor.round = round;
+        }
+    }
+
+    /// Brush settings › Texture › From a graph…
+    pub(crate) fn open_grain_graph(&mut self) {
+        let graph = self.brush.grain_graph.clone();
+        self.open_texture_editor(Target::Grain, graph);
     }
 
     /// The editor's window, while it is open.
@@ -988,7 +1029,7 @@ impl crate::Dudel {
             .min_size([560.0, 360.0])
             .resizable(true)
             .collapsible(false)
-            .show(ctx, |ui| event = editor.ui(ui));
+            .show(ctx, |ui| event = editor.ui(ui, &mut self.presets));
         if !open {
             event = Some(Event::Close);
         }
@@ -1002,14 +1043,59 @@ impl crate::Dudel {
         }
     }
 
-    /// Bakes `graph` into the target. The uses (tip, grain, paper) come
-    /// with milestone 3 of the plan; until then this only reports.
-    fn apply_texture_graph(&mut self, target: Target, graph: TextureGraph) {
-        self.status = format!(
-            "A {} from a graph of {} nodes is not wired up yet",
-            target.noun(),
-            graph.nodes.len()
-        );
+    /// Bakes `graph` into the target and keeps it there. A tip or grain
+    /// goes into the current brush and the editor stays open to try it; a
+    /// paper goes into the Paper window, which the editor closes to return
+    /// to. When baking fails, the editor stays open and says why.
+    pub(crate) fn apply_texture_graph(&mut self, target: Target, graph: TextureGraph) {
+        let check = || Ok(());
+        let result = match target {
+            Target::Tip => {
+                let round = self.texture_editor.as_ref().is_none_or(|e| e.round);
+                graph.tip(round, &check).map(|image| {
+                    self.brush.image = Some(image);
+                    self.brush.tip = crate::brush::Tip::Image;
+                    self.brush.tip_graph = Some(TipSource { graph, round });
+                    self.scratchpad.reset_stroke();
+                    "Tip made from the graph — try it on the canvas; Save as new to keep this brush"
+                })
+            }
+            Target::Grain => graph.grain(&check).map(|grain| {
+                self.brush.grain = Some(grain);
+                if self.brush.grain_amount <= 0.0 {
+                    self.brush.grain_amount = 0.5;
+                }
+                self.brush.grain_graph = Some(graph);
+                self.scratchpad.reset_stroke();
+                "Grain made from the graph — try it on the canvas; Save as new to keep this brush"
+            }),
+            Target::Paper => self.paper_from_graph(graph).map(|()| {
+                self.texture_editor = None;
+                "Paper made from the graph — Apply in the Paper window to use it"
+            }),
+        };
+        match result {
+            Ok(status) => self.status = status.into(),
+            Err(error) => {
+                let message = format!("Could not make the {}: {error}", target.noun());
+                if let Some(editor) = &mut self.texture_editor {
+                    editor.message = Some(message.clone());
+                }
+                self.status = message;
+            }
+        }
+    }
+
+    /// The Paper window's paper baked from `graph`, keeping the paper's
+    /// roughness, size and absorbency when it was already a picture.
+    fn paper_from_graph(&mut self, graph: TextureGraph) -> Result<(), String> {
+        let Some(form) = &mut self.paper_form else {
+            return Err("the Paper window was closed".into());
+        };
+        let image = graph.paper(PAPER_SIDE, &|| Ok(()))?;
+        let kept = KeptGraph::new(graph)?;
+        form.use_graph(image, kept);
+        Ok(())
     }
 
     /// Screenshot scene: the editor on the Canvas template, its Mix node
@@ -1496,7 +1582,7 @@ mod tests {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let _ = editor.ui(ui);
+                    let _ = editor.ui(ui, &mut Library::default());
                 });
             },
         );
@@ -1589,7 +1675,7 @@ mod tests {
                         },
                         |ctx| {
                             egui::CentralPanel::default().show(ctx, |ui| {
-                                assert_eq!(editor.ui(ui), None);
+                                assert_eq!(editor.ui(ui, &mut Library::default()), None);
                             });
                         },
                     );
