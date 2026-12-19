@@ -19,6 +19,8 @@ pub(crate) enum Kind {
     Template,
     /// A texture graph, in the texture graph editor.
     Texture,
+    /// A gradient, in the Fill tool's Gradient mode.
+    Gradient,
 }
 
 /// A preset name being typed, and why saving it last failed.
@@ -391,5 +393,6 @@ impl Dudel {
             + self.presets.materials.len()
             + self.presets.templates.len()
             + self.presets.textures.len()
+            + self.presets.gradients.len()
     }
 }

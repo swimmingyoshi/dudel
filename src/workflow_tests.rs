@@ -7498,3 +7498,31 @@ fn dragging_a_timeline_cell_moves_that_frame() {
         "the moved frame stays selected"
     );
 }
+
+#[test]
+fn a_gradient_swatch_becomes_the_custom_gradient_and_can_be_saved() {
+    let mut w = Workspace::sized([1600.0, 1000.0]);
+    w.app.select_tool(crate::tools::Tool::Fill);
+    w.app.gradient.active = true;
+    w.settle();
+    let sky = dudel_core::library::built_in_gradients()
+        .into_iter()
+        .find(|p| p.name == "Sky")
+        .unwrap()
+        .ramp;
+    let swatch: egui::Rect = w
+        .ctx
+        .data(|d| d.get_temp(egui::Id::new(("gradient swatch", "Sky"))))
+        .expect("the Gradient options show Dudel's gradients");
+    w.click(swatch.center());
+    assert_eq!(w.app.gradient.colors, crate::gradient_tool::Colors::Custom);
+    assert_eq!(w.app.gradient.custom, sky);
+    w.click(w.text("Save as preset…"));
+    w.frame(vec![egui::Event::Text("My sky".into())]);
+    w.click(w.text("Save"));
+    assert_eq!(w.app.presets.gradients.len(), 1);
+    assert_eq!(w.app.presets.gradients[0].name, "My sky");
+    assert_eq!(w.app.presets.gradients[0].ramp, sky);
+    let file = crate::library::Library::decode(&w.app.presets.encode()).unwrap();
+    assert_eq!(file.gradients, w.app.presets.gradients);
+}

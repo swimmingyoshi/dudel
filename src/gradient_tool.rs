@@ -151,6 +151,66 @@ impl crate::Dudel {
         });
     }
 
+    /// Dudel's gradients and the artist's as swatches: a click makes it the
+    /// Custom gradient, ready to edit; the artist's can be deleted from the
+    /// right-click menu. `ramp` is the gradient shown now, for Save as preset.
+    fn gradient_presets_ui(
+        &mut self,
+        ui: &mut crate::egui::Ui,
+        ramp: &crate::psd_vector::Gradient,
+    ) {
+        use crate::egui;
+        ui.label("Gradients");
+        let mut chosen = None;
+        let mut delete = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            for preset in dudel_core::library::built_in_gradients() {
+                let response = gradient_swatch(ui, &preset.ramp, &preset.name, false);
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::new(("gradient swatch", preset.name.as_str())),
+                        response.rect,
+                    )
+                });
+                if response.clicked() {
+                    chosen = Some(preset.ramp);
+                }
+            }
+            for preset in &self.presets.gradients {
+                let response = gradient_swatch(ui, &preset.ramp, &preset.name, true);
+                if response.clicked() {
+                    chosen = Some(preset.ramp.clone());
+                }
+                response.context_menu(|ui| {
+                    if ui.button("Delete").clicked() {
+                        delete = Some(preset.name.clone());
+                        ui.close();
+                    }
+                });
+            }
+        });
+        if let Some(ramp) = chosen {
+            self.gradient.custom = ramp;
+            self.gradient.colors = Colors::Custom;
+        }
+        if let Some(name) = delete {
+            self.presets.gradients.retain(|p| p.name != name);
+        }
+        let presets = &mut self.presets;
+        let ramp = ramp.clone();
+        crate::presets::save_as(
+            ui,
+            &mut self.preset_name,
+            crate::presets::Kind::Gradient,
+            true,
+            "Keep the gradient shown above: it joins these swatches and is saved in preset \
+             files (File › Export › Presets and templates…)",
+            |name| presets.keep_gradient(name, ramp),
+        );
+    }
+
     /// The Gradient mode's options, in the tool panel or the options bar's
     /// menu (which has its own opacity slider beside it).
     pub(crate) fn gradient_options_ui(&mut self, ui: &mut crate::egui::Ui, opacity: bool) {
@@ -175,6 +235,7 @@ impl crate::Dudel {
                     ui.selectable_value(&mut self.gradient.colors, colors, colors.name());
                 }
             });
+        self.gradient_presets_ui(ui, &ramp);
         if self.gradient.colors == Colors::Custom {
             crate::effects_panel::gradient_stops_editor(ui, &mut self.gradient.custom);
         }
@@ -207,4 +268,52 @@ impl crate::Dudel {
             .weak(),
         );
     }
+}
+
+/// A gradient as a small clickable bar over a checkerboard.
+fn gradient_swatch(
+    ui: &mut crate::egui::Ui,
+    ramp: &crate::psd_vector::Gradient,
+    name: &str,
+    own: bool,
+) -> crate::egui::Response {
+    use crate::egui;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(44.0, 18.0), egui::Sense::click());
+    let painter = ui.painter_at(rect);
+    for i in 0..(rect.width() / 6.0).ceil() as usize {
+        for j in 0..3 {
+            let shade = if (i + j) % 2 == 0 { 200 } else { 245 };
+            let cell = egui::Rect::from_min_size(
+                rect.min + egui::vec2(i as f32 * 6.0, j as f32 * 6.0),
+                egui::vec2(6.0, 6.0),
+            )
+            .intersect(rect);
+            painter.rect_filled(cell, 0.0, egui::Color32::from_gray(shade));
+        }
+    }
+    let slices = 22;
+    let width = rect.width() / slices as f32;
+    for i in 0..slices {
+        let [r, g, b, a] = ramp.sample((f64::from(i) + 0.5) / f64::from(slices));
+        let slice = egui::Rect::from_min_size(
+            rect.min + egui::vec2(i as f32 * width, 0.0),
+            egui::vec2(width + 0.5, rect.height()),
+        );
+        painter.rect_filled(
+            slice,
+            0.0,
+            egui::Color32::from_rgba_unmultiplied(r, g, b, a),
+        );
+    }
+    let stroke = if response.hovered() {
+        ui.visuals().widgets.hovered.fg_stroke
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    painter.rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
+    response.on_hover_text(if own {
+        format!("{name} · yours · right-click to delete")
+    } else {
+        name.to_owned()
+    })
 }

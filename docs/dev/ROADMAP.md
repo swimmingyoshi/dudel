@@ -359,6 +359,15 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       where it lands); right-click for Move earlier and Move later. A
       folder frame moves whole; one undo step; the frame stays selected.
 
+## Gradient library (2026-12-18)
+
+- [x] 14 built-in gradients and the artist's own as swatches in the
+      Gradient options; a click makes one the Custom gradient; Save as
+      preset keeps the gradient shown; right-click deletes one of yours.
+      Kept in the preset library (`GradientPreset`), so preset files carry
+      them; files with gradients or texture graphs say version 2.
+- [ ] Not yet: importing Photoshop `.grd` or GIMP `.ggr` gradients.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:

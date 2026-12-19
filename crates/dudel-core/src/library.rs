@@ -23,8 +23,8 @@ pub const MAX_LAYERS: usize = 16;
 pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 /// What a preset file says it is.
 const FORMAT: &str = "dudel-presets";
-/// Version 2 added texture graphs; a file without any is still written as
-/// version 1, so earlier versions read it.
+/// Version 2 added texture graphs and gradients; a file without either is
+/// still written as version 1, so earlier versions read it.
 const VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -47,6 +47,14 @@ pub struct MaterialPreset {
 pub struct TexturePreset {
     pub name: String,
     pub graph: TextureGraph,
+}
+
+/// A named gradient for the Fill tool's Gradient mode.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GradientPreset {
+    pub name: String,
+    pub ramp: crate::psd_vector::Gradient,
 }
 
 /// A layer a template starts with.
@@ -98,6 +106,8 @@ pub struct Library {
     pub templates: Vec<CanvasTemplate>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub textures: Vec<TexturePreset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gradients: Vec<GradientPreset>,
 }
 
 fn check_name(name: &str) -> Result<(), String> {
@@ -249,6 +259,7 @@ impl Library {
             && self.materials.is_empty()
             && self.templates.is_empty()
             && self.textures.is_empty()
+            && self.gradients.is_empty()
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -256,8 +267,16 @@ impl Library {
             || self.materials.len() > MAX_EACH
             || self.templates.len() > MAX_EACH
             || self.textures.len() > MAX_EACH
+            || self.gradients.len() > MAX_EACH
         {
             return Err(format!("At most {MAX_EACH} presets of each kind"));
+        }
+        for preset in &self.gradients {
+            check_name(&preset.name)?;
+            preset
+                .ramp
+                .validate()
+                .map_err(|e| format!("“{}”: {e}", preset.name))?;
         }
         for preset in &self.textures {
             check_name(&preset.name)?;
@@ -297,6 +316,9 @@ impl Library {
             .retain(|p| check_name(&p.name).is_ok() && p.graph.validate().is_ok());
         self.papers.truncate(MAX_EACH);
         self.textures.truncate(MAX_EACH);
+        self.gradients
+            .retain(|p| check_name(&p.name).is_ok() && p.ramp.validate().is_ok());
+        self.gradients.truncate(MAX_EACH);
         self.materials.truncate(MAX_EACH);
         self.templates.truncate(MAX_EACH);
         self
@@ -335,6 +357,19 @@ impl Library {
         })
     }
 
+    pub fn keep_gradient(
+        &mut self,
+        name: &str,
+        ramp: crate::psd_vector::Gradient,
+    ) -> Result<(), String> {
+        check_name(name)?;
+        ramp.validate()?;
+        let name = name.trim().to_owned();
+        keep(&mut self.gradients, GradientPreset { name, ramp }, |p| {
+            &p.name
+        })
+    }
+
     /// Add what another library holds; entries of the same name are
     /// replaced. How many were taken.
     pub fn merge(&mut self, other: Library) -> Result<usize, String> {
@@ -354,6 +389,10 @@ impl Library {
         }
         for preset in other.textures {
             self.keep_texture(&preset.name, preset.graph)?;
+            taken += 1;
+        }
+        for preset in other.gradients {
+            self.keep_gradient(&preset.name, preset.ramp)?;
             taken += 1;
         }
         Ok(taken)
@@ -378,7 +417,11 @@ impl Library {
         }
         serde_json::to_vec_pretty(&File {
             format: FORMAT,
-            version: if self.textures.is_empty() { 1 } else { VERSION },
+            version: if self.textures.is_empty() && self.gradients.is_empty() {
+                1
+            } else {
+                VERSION
+            },
             library: self,
         })
         .unwrap_or_default()
@@ -399,6 +442,8 @@ impl Library {
             templates: Vec<CanvasTemplate>,
             #[serde(default)]
             textures: Vec<TexturePreset>,
+            #[serde(default)]
+            gradients: Vec<GradientPreset>,
         }
         if bytes.len() > MAX_FILE_BYTES {
             return Err("The preset file is larger than 32 MiB".into());
@@ -416,10 +461,139 @@ impl Library {
             materials: file.materials,
             templates: file.templates,
             textures: file.textures,
+            gradients: file.gradients,
         };
         library.validate()?;
         Ok(library)
     }
+}
+
+/// Dudel's gradients, listed before the artist's.
+pub fn built_in_gradients() -> Vec<GradientPreset> {
+    fn ramp(stops: &[(f64, [u8; 3])]) -> crate::psd_vector::Gradient {
+        let mut ramp = crate::psd_vector::Gradient::between(stops[0].1, stops[0].1, 0.0);
+        ramp.set_color_stops(stops);
+        ramp
+    }
+    let mut fade = ramp(&[(0.0, [0, 0, 0]), (1.0, [0, 0, 0])]);
+    fade.set_opacity_stops(&[(0.0, 1.0), (1.0, 0.0)]);
+    [
+        (
+            "Sunset",
+            ramp(&[
+                (0.0, [52, 34, 94]),
+                (0.45, [214, 76, 96]),
+                (0.75, [246, 150, 82]),
+                (1.0, [255, 222, 140]),
+            ]),
+        ),
+        (
+            "Sky",
+            ramp(&[
+                (0.0, [38, 86, 170]),
+                (0.6, [120, 176, 230]),
+                (1.0, [232, 240, 250]),
+            ]),
+        ),
+        (
+            "Dawn",
+            ramp(&[
+                (0.0, [250, 206, 180]),
+                (0.5, [236, 168, 190]),
+                (1.0, [150, 160, 216]),
+            ]),
+        ),
+        (
+            "Night",
+            ramp(&[
+                (0.0, [6, 8, 26]),
+                (0.55, [30, 34, 86]),
+                (1.0, [92, 70, 140]),
+            ]),
+        ),
+        (
+            "Fire",
+            ramp(&[
+                (0.0, [40, 4, 0]),
+                (0.35, [190, 30, 8]),
+                (0.7, [250, 140, 20]),
+                (1.0, [255, 240, 170]),
+            ]),
+        ),
+        (
+            "Ocean",
+            ramp(&[
+                (0.0, [2, 26, 48]),
+                (0.5, [10, 96, 128]),
+                (1.0, [110, 210, 210]),
+            ]),
+        ),
+        (
+            "Forest",
+            ramp(&[
+                (0.0, [16, 34, 20]),
+                (0.5, [58, 104, 52]),
+                (1.0, [176, 196, 112]),
+            ]),
+        ),
+        (
+            "Skin",
+            ramp(&[
+                (0.0, [116, 66, 50]),
+                (0.5, [208, 146, 118]),
+                (1.0, [250, 222, 204]),
+            ]),
+        ),
+        (
+            "Metal",
+            ramp(&[
+                (0.0, [60, 64, 70]),
+                (0.35, [210, 214, 220]),
+                (0.5, [120, 124, 132]),
+                (0.8, [236, 238, 242]),
+                (1.0, [90, 94, 100]),
+            ]),
+        ),
+        (
+            "Gold",
+            ramp(&[
+                (0.0, [92, 58, 14]),
+                (0.4, [230, 186, 80]),
+                (0.6, [255, 238, 170]),
+                (1.0, [150, 100, 30]),
+            ]),
+        ),
+        (
+            "Rainbow",
+            ramp(&[
+                (0.0, [230, 40, 40]),
+                (0.2, [250, 160, 30]),
+                (0.4, [240, 230, 50]),
+                (0.6, [60, 190, 80]),
+                (0.8, [50, 110, 230]),
+                (1.0, [140, 60, 200]),
+            ]),
+        ),
+        (
+            "Neon",
+            ramp(&[
+                (0.0, [255, 40, 170]),
+                (0.5, [120, 60, 255]),
+                (1.0, [30, 230, 255]),
+            ]),
+        ),
+        (
+            "Grayscale",
+            ramp(&[(0.0, [0, 0, 0]), (1.0, [255, 255, 255])]),
+        ),
+        ("Shadow fade", fade),
+    ]
+    .into_iter()
+    .map(|(name, ramp)| GradientPreset {
+        name: name.into(),
+        ramp,
+    })
+    .collect()
 }
 
 /// Dudel's papers.
@@ -551,6 +725,7 @@ mod tests {
             materials: built_in_materials(),
             templates: built_in_templates(),
             textures: Vec::new(),
+            gradients: built_in_gradients(),
         };
         built_in.validate().unwrap();
         for template in &built_in.templates {
@@ -633,6 +808,29 @@ mod tests {
         damaged.materials[0].settings.edges = f32::NAN;
         let kept = damaged.sanitized();
         assert!(kept.materials.is_empty() && kept.papers.len() == 1);
+    }
+
+    #[test]
+    fn gradients_are_kept_round_trip_and_only_their_files_say_version_2() {
+        for preset in built_in_gradients() {
+            assert!(preset.ramp.validate().is_ok(), "{}", preset.name);
+            assert!(check_name(&preset.name).is_ok());
+        }
+        let mut library = Library::default();
+        let sky = built_in_gradients().remove(1).ramp;
+        library.keep_gradient(" Sky copy ", sky.clone()).unwrap();
+        library.keep_gradient("Sky copy", sky.clone()).unwrap();
+        assert_eq!(library.gradients.len(), 1, "same name replaces");
+        assert_eq!(library.gradients[0].name, "Sky copy");
+        let bytes = library.encode();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains("\"version\": 2"));
+        let back = Library::decode(&bytes).unwrap();
+        assert_eq!(back, library);
+        let mut other = Library::default();
+        assert_eq!(other.merge(back).unwrap(), 1);
+        assert_eq!(other.gradients[0].ramp, sky);
+        assert!(library.keep_gradient("", sky).is_err());
     }
 
     #[test]

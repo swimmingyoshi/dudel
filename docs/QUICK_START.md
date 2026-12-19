@@ -338,6 +338,12 @@ and each gradient is one undo step. On a mask, the colors' brightness becomes
 coverage, which makes soft fade-outs. Tap **G** once more to return to the
 bucket.
 
+Under **Gradients** the panel shows Dudel's gradients (sunset, sky, fire,
+metal, gold, rainbow and more) and yours. Click one to make it the Custom
+gradient, ready to edit. **Save as preset…** keeps the gradient shown in the bar
+beside them; right-click one of yours to delete it. Your gradients are saved
+in preset files (File > Export > Presets and templates), so you can share them.
+
 Use **Ctrl+Shift+N** to add a layer above the current layer: for example, separate
 sketch, ink and color. Select layers in the Layers panel; double-click a name to
 rename it. **Ctrl+J** duplicates the selected layer. Layer opacity and blend mode
