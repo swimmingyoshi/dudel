@@ -612,6 +612,15 @@ Press **M** for Selection or **V** for Move. The tool property panel exposes the
 options. **Ctrl+D** deselects and **Ctrl+Shift+I** inverts the selection. If you enter a transform preview, finish with its
 Apply action or cancel with Escape before continuing other editing operations.
 
+**Quick mask** (**Q**, also in the Select menu and the Selection panel) lets you
+paint a selection. The parts that are not selected turn red; any brush selects
+where it paints and the eraser deselects, so soft brushes make soft edges. Fill,
+gradients and the Lasso work on it too, and **Amount** in the panel makes a
+partial selection. Press **Q** again (or **Finish quick mask**) to turn it back
+into a selection. Entering with nothing selected makes the whole canvas red, so
+you paint in what you want. Quick mask is never saved or exported, and it isn't
+available in animations yet.
+
 For paired features such as eyes, select **one** feature on the active layer,
 then choose **Transform mirrored pair…** in Selection properties. You can also
 press **Ctrl+T** and enable **Mirror pair** in the transform properties or the

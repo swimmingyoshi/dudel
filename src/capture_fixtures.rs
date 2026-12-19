@@ -85,6 +85,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-rope",
     "--capture-settings",
     "--capture-settings-recovery",
+    "--capture-quick-mask",
     "--capture-shape-strokes",
     "--capture-shortcut-conflict",
     "--capture-shortcuts",
@@ -917,6 +918,19 @@ pub(crate) fn prepare(
     if mode == "--capture-shape-strokes" {
         app.select_tool(crate::tools::Tool::Brush);
         app.shapes.kind = dudel_core::shapes::StrokeShape::Rectangle;
+    }
+    if mode == "--capture-quick-mask" {
+        app.select_tool(crate::tools::Tool::Brush);
+        let [w, h] = [app.doc.width, app.doc.height];
+        app.set_selection(Some(crate::selection::Selection {
+            left: w / 4,
+            top: h / 4,
+            right: w * 3 / 4,
+            bottom: h * 3 / 4,
+        }));
+        app.flush_render_queue();
+        app.enter_quick_mask();
+        app.flush_render_queue();
     }
     if mode == "--capture-touch-settings" {
         app.settings_open = true;

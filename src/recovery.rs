@@ -123,6 +123,7 @@ impl Dudel {
             && let Some(path) = self.recovery_path.clone()
         {
             let mut document = self.doc.clone();
+            self.strip_quick_mask(&mut document);
             document.guides = Some(Box::new(self.guides_record(&document)));
             self.model_window_record(&mut document);
             self.reference_layers.saved_positions(&self.doc);

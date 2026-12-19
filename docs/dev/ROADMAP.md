@@ -335,6 +335,24 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       corners after it is drawn, snapping arcs, and a shape preview with
       the real brush instead of an outline.
 
+## Quick mask (2026-12-18)
+
+- [x] **Quick mask** (Q, Select menu, Selection panel): the selection
+      becomes a translucent red layer on top whose layer mask is the
+      selection turned inside out, so every brush, the eraser, fill,
+      gradient and lasso edit the selection through the layer mask
+      pipeline. Leaving turns the mask back into a selection (soft edges
+      kept exactly) and removes the layer. While it is open the brush
+      stays on it; undo and redo bring it back or finish it. Engine in
+      `crates/dudel-core/src/quick_mask.rs`, app side in
+      `src/quick_mask.rs`.
+- [x] Saves, exports, packages and recovery snapshots strip the layer,
+      and the document goes back to the plain format when no other layer
+      has a mask.
+- [ ] Not yet: animations (an extra top-level layer would be a frame),
+      a choice of tint color, and Photoshop's reversed convention
+      (black masks) as an option.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:

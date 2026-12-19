@@ -222,6 +222,9 @@ impl Dudel {
 
     /// What a stroke edits, as "Artwork · Layer 1".
     pub(crate) fn editing_target_title(&self) -> String {
+        if self.painting_quick_mask() {
+            return "Quick mask: the brush selects, the eraser deselects".into();
+        }
         let reference = self.reference_layers.active.is_some();
         let raster = self.input_stroke_target().is_raster();
         let target = if reference {
@@ -291,7 +294,19 @@ impl Dudel {
                 ui.add(egui::Label::new(&title).truncate())
                     .on_hover_text(&title);
             }
-            if (reference || !raster) && ui.small_button("Switch to artwork").clicked() {
+            if self.painting_quick_mask() {
+                let key = self.shortcuts.label(crate::commands::Action::QuickMask);
+                if ui
+                    .small_button(if key.is_empty() {
+                        "Finish quick mask".to_string()
+                    } else {
+                        format!("Finish quick mask ({key})")
+                    })
+                    .clicked()
+                {
+                    self.leave_quick_mask();
+                }
+            } else if (reference || !raster) && ui.small_button("Switch to artwork").clicked() {
                 self.deselect_reference();
                 self.focus_current_mask(false);
             }

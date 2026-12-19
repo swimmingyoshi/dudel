@@ -74,6 +74,7 @@ pub mod prefix_cache;
 pub mod psd_export;
 pub mod psd_import;
 pub mod psd_vector;
+pub mod quick_mask;
 pub mod reference_layers;
 pub mod reference_stack;
 pub mod render_queue;

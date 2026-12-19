@@ -72,7 +72,7 @@ fn shortcut_search_respects_text_focus_and_new_canvas_owns_its_frame() {
         .shortcuts
         .changed(
             Action::Search,
-            Some(vec![Chord::new(egui::Key::Q, Default::default())]),
+            Some(vec![Chord::new(egui::Key::J, Default::default())]),
         )
         .unwrap()
         .changed(
@@ -85,10 +85,10 @@ fn shortcut_search_respects_text_focus_and_new_canvas_owns_its_frame() {
     w.settle();
     w.click(w.text("Find a command or shortcut"));
     assert!(w.ctx.wants_keyboard_input());
-    w.key(egui::Key::Q, Default::default());
-    w.frame(vec![egui::Event::Text("q".into())]);
+    w.key(egui::Key::J, Default::default());
+    w.frame(vec![egui::Event::Text("j".into())]);
     assert!(!w.app.command_search.open);
-    assert_eq!(w.app.shortcut_editor.filter, "q");
+    assert_eq!(w.app.shortcut_editor.filter, "j");
     w.app.settings_open = false;
     w.ctx.memory_mut(|m| {
         if let Some(id) = m.focused() {
@@ -7356,4 +7356,91 @@ fn a_loop_held_still_snaps_to_a_circle_and_a_wave_stays_freehand() {
     w.pen_lift(*wave.last().unwrap());
     let peak = wave[5]; // near the first crest
     assert!(w.paint_near(peak, 3) > 0, "the wave is painted as drawn");
+}
+
+#[test]
+fn quick_mask_paints_the_selection_and_never_reaches_a_saved_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Quick.dudel");
+    let mut w = shape_workspace();
+    w.app.brush.size = 20.0;
+    let layers = w.app.doc.layers.len();
+    let artwork = w.app.doc.layers[w.app.doc.active].id;
+    w.app.set_selection(Some(crate::selection::Selection {
+        left: 100,
+        top: 100,
+        right: 200,
+        bottom: 200,
+    }));
+    w.finish_geometry();
+    w.key(egui::Key::Q, Default::default());
+    w.finish_geometry();
+    assert!(
+        w.app.quick_mask_on() && w.app.painting_quick_mask(),
+        "{}",
+        w.app.status
+    );
+    assert_eq!(w.app.doc.layers.len(), layers + 1);
+    assert!(w.app.doc.selection.is_none(), "strokes are not clipped");
+    // Red over what is not selected, none over the selection.
+    let red = |w: &Workspace, x: usize, y: usize| {
+        let doc = &w.app.doc;
+        doc.composite_rgba_pixel(y * doc.width + x)
+    };
+    let [r, g, ..] = red(&w, 400, 400).map(i32::from);
+    assert!(r > g + 60, "{r} {g}");
+    let [r, g, ..] = red(&w, 150, 150).map(i32::from);
+    assert!(r <= g + 5, "{r} {g}");
+
+    // The brush selects a stroke outside the rectangle.
+    let stroke: Vec<[f32; 2]> = (0..=10).map(|i| [300.0 + 10.0 * i as f32, 300.0]).collect();
+    w.pen_path(&stroke, true);
+    w.pen_lift([400.0, 300.0]);
+    w.finish_geometry();
+    assert_eq!(
+        w.app.doc.layers.len(),
+        layers + 1,
+        "the stroke stayed on the quick mask"
+    );
+    assert_eq!(
+        w.app.doc.layers[0].pixels.rgba(300 * w.app.doc.width + 350)[3],
+        0
+    );
+
+    // Saving now writes the artwork without the quick mask.
+    w.app.save_to(path.clone(), None);
+    finish_jobs(&mut w.app);
+    let saved = crate::storage::load_project(&path).unwrap();
+    assert_eq!(saved.layers.len(), layers);
+    assert!(
+        saved
+            .layers
+            .iter()
+            .all(|l| l.name != crate::quick_mask::NAME)
+    );
+    assert!(w.app.quick_mask_on(), "saving leaves quick mask open");
+
+    w.key(egui::Key::Q, Default::default());
+    w.finish_geometry();
+    assert!(!w.app.quick_mask_on());
+    assert_eq!(w.app.doc.layers.len(), layers);
+    assert_eq!(w.app.doc.layers[w.app.doc.active].id, artwork);
+    assert!(w.app.input_stroke_target().is_raster());
+    let mask = w
+        .app
+        .doc
+        .selection_mask
+        .clone()
+        .expect("a painted selection");
+    assert_eq!(mask.at(150, 150), 255);
+    assert_eq!(mask.at(350, 300), 255);
+    assert_eq!(mask.at(600, 500), 0);
+
+    // Undo reopens quick mask with the brush on it again; redo finishes it.
+    w.app.undo();
+    w.finish_geometry();
+    assert!(w.app.quick_mask_on() && w.app.painting_quick_mask());
+    w.app.redo();
+    w.finish_geometry();
+    assert!(!w.app.quick_mask_on() && w.app.doc.selection_mask.is_some());
 }

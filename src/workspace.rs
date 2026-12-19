@@ -729,6 +729,7 @@ impl Dudel {
             self.command_menu_item(ui, crate::commands::Action::SelectAll);
             self.command_menu_item(ui, crate::commands::Action::Deselect);
             self.command_menu_item(ui, crate::commands::Action::InvertSelection);
+            self.command_menu_item(ui, crate::commands::Action::QuickMask);
             if menu_item(
                 ui,
                 if masked { "Clear mask" } else { "Clear pixels" },

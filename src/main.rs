@@ -122,6 +122,7 @@ mod pressure_editor;
 mod preview;
 mod preview_window;
 mod project_package;
+mod quick_mask;
 mod quick_resize;
 mod recovery;
 mod recovery_probe;
@@ -279,6 +280,10 @@ struct Dudel {
     dirty_region: render_region::Damage,
     modified: bool,
     mask_focus: Option<(document::LayerId, document::LayerId)>,
+    /// Every quick mask layer this tab opened; one in the stack means quick
+    /// mask is open (also when undo brings it back).
+    quick_masks: Vec<document::LayerId>,
+    quick_mask_return: Option<quick_mask::Return>,
     /// Redraw/source invalidation uses `revision`; these tokens identify only
     /// committed content, so rolling back a contact can recognize a saved state.
     stroke_preview: Option<render_controller::StrokePreview>,
@@ -676,6 +681,8 @@ impl Default for Dudel {
             dirty_region: Default::default(),
             modified: false,
             mask_focus: None,
+            quick_masks: Vec::new(),
+            quick_mask_return: None,
             stroke_preview: None,
             geometry_preview: None,
             content_revision: 0,

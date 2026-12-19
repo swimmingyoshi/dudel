@@ -47,6 +47,10 @@ impl Dudel {
         }
     }
     pub(crate) fn mask_palette_ui(&mut self, ui: &mut crate::egui::Ui) {
+        if self.painting_quick_mask() {
+            self.quick_mask_palette_ui(ui);
+            return;
+        }
         ui.label("Mask coverage");
         if self
             .input_properties()

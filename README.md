@@ -196,6 +196,7 @@ Then:
 | Fill, Lasso, Selection, Move, Picker | **G**, **L**, **M**, **V**, **I** |
 | New layer / duplicate layer | **Ctrl+Shift+N** / **Ctrl+J** |
 | Free transform / deselect / invert selection | **Ctrl+T** / **Ctrl+D** / **Ctrl+Shift+I** |
+| Quick mask: paint the selection | **Q** |
 | Pointer (move references, guides and rulers) | **O** |
 | Save / Save as / Open | **Ctrl+S** / **Ctrl+Shift+S** / **Ctrl+O** |
 | Next / previous tab, close tab | **Ctrl+Tab** / **Ctrl+Shift+Tab**, **Ctrl+W** |

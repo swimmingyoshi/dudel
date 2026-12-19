@@ -92,6 +92,8 @@ pub enum Edit {
         settings: crate::material::Settings,
     },
     FeatherSelection(u8),
+    /// Enter or leave quick mask (`quick_mask`).
+    QuickMask(crate::quick_mask::Step),
     InvertSelection,
     Property {
         target: Target,
@@ -469,6 +471,7 @@ impl Edit {
             | Self::SelectionCoverage { .. }
             | Self::FeatherSelection(_)
             | Self::InvertSelection => Some("Selection"),
+            Self::QuickMask(_) => Some("Quick mask"),
             Self::Transform(_) | Self::TransformTarget { .. } if masked => Some("Transform"),
             // Drawing a model at canvas size takes a moment on a large
             // canvas: never on the frame that asked for it.
@@ -686,6 +689,9 @@ impl Edit {
                 layer.id = *id;
                 layer.name = format!("{} {}", settings.kind.name(), count + 1);
                 layer.material = Some(crate::material::Material::new(*settings));
+            }
+            Self::QuickMask(step) => {
+                outcome.changed = crate::quick_mask::apply(&mut doc, *step, cancel)?;
             }
             Self::InvertSelection => {
                 let mask = current_selection(&doc, cancel)?.inverted(cancel)?;

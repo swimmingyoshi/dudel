@@ -44,6 +44,7 @@ pub(crate) enum Action {
     SelectAll,
     Deselect,
     InvertSelection,
+    QuickMask,
     Transform,
     FlipView,
     FlipArtwork,
@@ -307,6 +308,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Ctrl+Shift+I",
         "selection reverse",
         Action::InvertSelection
+    ),
+    command!(
+        "selection.quick_mask",
+        "Quick mask",
+        "Q",
+        "selection paint brush red overlay mask edit",
+        Action::QuickMask
     ),
     command!(
         "edit.transform",
@@ -676,6 +684,7 @@ impl Dudel {
                     Action::Squint => self.value_view.squint,
                     Action::FocusMode => self.focus,
                     Action::FlipView => self.mirror,
+                    Action::QuickMask => self.quick_mask_on(),
                     _ => false,
                 }),
         );
@@ -758,6 +767,9 @@ impl Dudel {
                 Some("Layer limit reached")
             }
             Action::DryNow if self.doc.wet.is_empty() => Some("No paint is wet"),
+            Action::QuickMask if self.doc.animation.is_some() && !self.quick_mask_on() => {
+                Some(crate::quick_mask::ANIMATION_BLOCKER)
+            }
             Action::Effects | Action::Material | Action::Duplicate | Action::Group
                 if self.input_target().is_none() =>
             {
@@ -849,6 +861,7 @@ impl Dudel {
             Action::SelectAll => self.select_all(),
             Action::Deselect => self.set_selection(None),
             Action::InvertSelection => self.invert_selection(),
+            Action::QuickMask => self.toggle_quick_mask(),
             Action::Transform => self.toggle_free_transform(),
             Action::FlipView => self.toggle_flip(),
             Action::FlipArtwork => {

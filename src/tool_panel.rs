@@ -401,6 +401,18 @@ impl Dudel {
                             {
                                 self.invert_selection();
                             }
+                            let on = self.quick_mask_on();
+                            if ui
+                                .add_enabled(
+                                    on || self.doc.animation.is_none(),
+                                    egui::Button::new("Quick mask").selected(on),
+                                )
+                                .on_hover_text(self.command_hint(crate::commands::Action::QuickMask, "Paint the selection with any brush: red is not selected"))
+                                .on_disabled_hover_text(crate::quick_mask::ANIMATION_BLOCKER)
+                                .clicked()
+                            {
+                                self.toggle_quick_mask();
+                            }
                             if ui.button("Clear pixels").clicked() {
                                 self.clear_selection_pixels();
                             }

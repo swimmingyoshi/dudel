@@ -383,8 +383,9 @@ impl Dudel {
         &mut self,
         path: PathBuf,
         kind: ExportKind,
-        document: Document,
+        mut document: Document,
     ) {
+        self.strip_quick_mask(&mut document);
         match kind {
             ExportKind::Raster {
                 format,
@@ -455,11 +456,12 @@ impl Dudel {
     pub(crate) fn start_export_worker(
         &mut self,
         path: PathBuf,
-        document: Document,
+        mut document: Document,
         kind: ExportKind,
         note: String,
         write: impl FnOnce(&Document, &Path, &AtomicBool) -> Result<(), String> + Send + 'static,
     ) {
+        self.strip_quick_mask(&mut document);
         // A package also holds one PNG per layer while it encodes, and a PSD
         // its whole file beside the flattened image.
         let copies = if matches!(kind, ExportKind::Png { .. }) {

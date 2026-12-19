@@ -1358,6 +1358,7 @@ impl Dudel {
         }
         self.stabilizer_catch_up(ctx, allowed);
         self.shape_stroke_frame(ctx);
+        self.quick_mask_frame();
         self.apply_line_drag();
         if moved || self.move_drag.is_some() || self.pending_move.is_some() {
             self.apply_move();

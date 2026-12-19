@@ -130,6 +130,7 @@ impl Dudel {
         path: PathBuf,
         mut document: crate::document::Document,
     ) {
+        self.strip_quick_mask(&mut document);
         if self.save_job.is_some() {
             self.status = "A project save is already running".into();
             return;

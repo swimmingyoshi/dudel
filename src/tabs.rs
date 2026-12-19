@@ -134,6 +134,8 @@ project_session! {
     selection_contour: crate::selection_contour::Cache,
     affine_preview: Option<crate::affine_preview::Preview>,
     mask_focus: Option<(crate::document::LayerId, crate::document::LayerId)>,
+    quick_masks: Vec<crate::document::LayerId>,
+    quick_mask_return: Option<crate::quick_mask::Return>,
     stroke_preview: Option<crate::render_controller::StrokePreview>,
     geometry_preview: Option<crate::render_controller::GeometryPreview>,
     render_queue: crate::render_queue::Queue,
