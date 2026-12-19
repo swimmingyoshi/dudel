@@ -85,6 +85,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-rope",
     "--capture-settings",
     "--capture-settings-recovery",
+    "--capture-clone",
     "--capture-quick-mask",
     "--capture-shape-strokes",
     "--capture-shortcut-conflict",
@@ -918,6 +919,12 @@ pub(crate) fn prepare(
     if mode == "--capture-shape-strokes" {
         app.select_tool(crate::tools::Tool::Brush);
         app.shapes.kind = dudel_core::shapes::StrokeShape::Rectangle;
+    }
+    if mode == "--capture-clone" {
+        app.select_tool(crate::tools::Tool::Brush);
+        app.brush.blend = crate::brush::Blend::Clone;
+        let [w, h] = [app.doc.width as f32, app.doc.height as f32];
+        app.set_clone_source([w * 0.62, h * 0.45]);
     }
     if mode == "--capture-quick-mask" {
         app.select_tool(crate::tools::Tool::Brush);

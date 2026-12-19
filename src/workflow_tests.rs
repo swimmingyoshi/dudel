@@ -7526,3 +7526,59 @@ fn a_gradient_swatch_becomes_the_custom_gradient_and_can_be_saved() {
     let file = crate::library::Library::decode(&w.app.presets.encode()).unwrap();
     assert_eq!(file.gradients, w.app.presets.gradients);
 }
+
+#[test]
+fn the_clone_brush_copies_from_an_alt_clicked_source_and_stays_aligned() {
+    let mut w = shape_workspace();
+    w.app.brush.blend = crate::brush::Blend::Clone;
+    w.app.brush.size = 30.0;
+    w.app.brush.opacity = 1.0;
+    w.app.brush.hardness = 1.0;
+    w.app.brush.pressure_size = false;
+    w.app.brush.pressure_opacity = false;
+    w.app.select_tool(crate::tools::Tool::Brush);
+    let width = w.app.doc.width;
+    let active = w.app.doc.active;
+    {
+        let mut writer = w.app.doc.layers[active].pixels.writer();
+        for y in 180..240 {
+            for x in 180..240 {
+                writer
+                    .rgba_mut(y * width + x)
+                    .copy_from_slice(&[30, 160, 60, 255]);
+            }
+        }
+    }
+    w.app.changed();
+    w.settle();
+    // Without a source the brush says what to do and paints nothing.
+    let before = w.app.doc.layers[active].pixels.clone();
+    w.pen_path(&[[500.0, 400.0], [520.0, 400.0]], true);
+    w.pen_lift([520.0, 400.0]);
+    assert_eq!(w.app.status, crate::clone_source::NO_SOURCE);
+    assert!(w.app.doc.layers[active].pixels == before);
+    // Alt+click the green square's middle, then paint 300 px to its right.
+    w.modifiers = egui::Modifiers::ALT;
+    w.pen_path(&[[210.0, 210.0]], true);
+    w.pen_lift([210.0, 210.0]);
+    w.modifiers = egui::Modifiers::NONE;
+    let green = [30, 160, 60, 255];
+    let at =
+        |w: &Workspace, x: usize, y: usize| w.app.doc.layers[active].pixels.rgba(y * width + x);
+    assert_ne!(at(&w, 510, 210), green, "Alt+click does not paint");
+    w.pen_path(&[[510.0, 210.0], [515.0, 210.0]], true);
+    w.pen_lift([515.0, 210.0]);
+    assert_eq!(at(&w, 510, 210), green);
+    assert_eq!(at(&w, 515, 212), green);
+    // Aligned: a second stroke lower down copies the square's lower part
+    // from the same distance, not from the source point again.
+    w.pen_path(&[[505.0, 232.0], [512.0, 232.0]], true);
+    w.pen_lift([512.0, 232.0]);
+    assert_eq!(at(&w, 508, 232), green);
+    // Each stroke is one undo step and copied nothing outside its reach.
+    assert_ne!(at(&w, 520, 300), green);
+    w.app.undo();
+    w.finish_geometry();
+    assert_ne!(at(&w, 508, 232), green);
+    assert_eq!(at(&w, 510, 210), green);
+}

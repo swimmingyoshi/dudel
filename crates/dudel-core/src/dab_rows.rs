@@ -778,6 +778,7 @@ fn blend_rows(
     }
     let layer_id = layer.id;
     let liquify = brush.blend == crate::brush::Blend::Liquify;
+    let cloning = brush.blend == crate::brush::Blend::Clone;
     // Dry media stays dry.
     let watering = wet && target.is_raster() && kind != Some(crate::material::Kind::Dry);
     let span = (right - left + 1) as usize;
@@ -850,6 +851,19 @@ fn blend_rows(
                     crate::blend_brush::mix(pixel, source, 1.0, alpha_locked, false);
                     return 0.0;
                 }
+                if cloning {
+                    if scratch.clone_reaches(raster.smear, pass.size, px, py) {
+                        let source = scratch.source(brush.blend, raster.smear, px, py);
+                        crate::blend_brush::mix(
+                            pixel,
+                            source,
+                            clone_amount(a, ceiling, brush.opacity),
+                            alpha_locked,
+                            false,
+                        );
+                    }
+                    return 0.0;
+                }
                 let source = scratch.source(brush.blend, raster.smear, px, py);
                 if !wet {
                     crate::blend_brush::mix(pixel, source, a, alpha_locked, pigment);
@@ -906,9 +920,17 @@ fn blend_rows(
             };
             let column = (px - left) as usize;
             let (px, py) = (px as usize, py as usize);
+            if cloning && !scratch.clone_reaches(raster.smear, pass.size, px, py) {
+                continue;
+            }
             let (source, amount) = if liquify {
                 let warped = scratch.warped(brush.warp, raster.position, raster.smear, a, px, py);
                 (warped, 1.0)
+            } else if cloning {
+                (
+                    scratch.source(brush.blend, raster.smear, px, py),
+                    clone_amount(a, ceiling, brush.opacity),
+                )
             } else {
                 (scratch.source(brush.blend, raster.smear, px, py), a)
             };
@@ -1139,6 +1161,12 @@ fn paint_rows(
             }
         }
     }
+}
+
+/// How far a Clone dab moves a pixel toward its source: the tip's coverage
+/// at full opacity, so a solid tip at 100% copies exactly.
+fn clone_amount(a: f32, ceiling: f32, opacity: f32) -> f32 {
+    (a / ceiling.max(f32::MIN_POSITIVE)).min(1.0) * opacity.clamp(0.0, 1.0)
 }
 
 #[cfg(test)]

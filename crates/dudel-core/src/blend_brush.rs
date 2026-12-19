@@ -127,14 +127,22 @@ pub fn capture(
         Blend::Smudge => smear[0].abs().max(smear[1].abs()).ceil() as i32 + 2,
         Blend::Blur | Blend::Wet => blur_radius(radius) as i32,
         Blend::Liquify => liquify_reach(smear, radius),
-        Blend::Paint => 0,
+        Blend::Paint | Blend::Clone => 0,
     };
     let clamp = |v: i32, limit: usize| v.clamp(0, limit as i32) as usize;
+    // Clone reads only where its source lies: the dab's bounds moved back
+    // by the offset, a pixel wider for reading between pixels.
+    let shift = if blend == Blend::Clone {
+        [-smear[0].floor() as i32, -smear[1].floor() as i32]
+    } else {
+        [0, 0]
+    };
+    let grow = i32::from(blend == Blend::Clone);
     let rect = [
-        clamp(bounds[0] - reach, width),
-        clamp(bounds[1] - reach, height),
-        clamp(bounds[2] + 1 + reach, width),
-        clamp(bounds[3] + 1 + reach, height),
+        clamp(bounds[0] - reach + shift[0] - grow, width),
+        clamp(bounds[1] - reach + shift[1] - grow, height),
+        clamp(bounds[2] + 1 + reach + shift[0] + grow, width),
+        clamp(bounds[3] + 1 + reach + shift[1] + grow, height),
     ];
     let blurs = matches!(blend, Blend::Blur | Blend::Wet);
     let r = blur_radius(radius);
@@ -378,9 +386,26 @@ impl Scratch {
         }
         out
     }
+    /// Whether a Clone dab has a source for pixel (`x`, `y`): one inside
+    /// the canvas. Where it has none the pixel is left as it is.
+    pub fn clone_reaches(
+        &self,
+        smear: [f32; 2],
+        [width, height]: [usize; 2],
+        x: usize,
+        y: usize,
+    ) -> bool {
+        let (fx, fy) = (x as f32 - smear[0], y as f32 - smear[1]);
+        self.rect[0] < self.rect[2]
+            && self.rect[1] < self.rect[3]
+            && fx >= -0.5
+            && fy >= -0.5
+            && fx <= width as f32 - 0.5
+            && fy <= height as f32 - 0.5
+    }
     /// What pixel (`x`, `y`) moves toward.
     pub fn source(&self, blend: Blend, smear: [f32; 2], x: usize, y: usize) -> [f32; 4] {
-        if blend != Blend::Smudge {
+        if blend != Blend::Smudge && blend != Blend::Clone {
             return if self.cell > 1 {
                 self.between_cells(x, y)
             } else {
@@ -869,6 +894,47 @@ mod tests {
             half * 3 < changed,
             "{half} half-covered of {changed} changed"
         );
+    }
+
+    #[test]
+    fn clone_copies_the_source_and_leaves_pixels_without_one() {
+        // A layer with a 10 x 10 red square at (5, 25); the stroke runs
+        // along y = 30 from x 15 to 105, its source 50 px to the left.
+        let mut doc = Document::new(120, 60);
+        {
+            let mut writer = doc.layers[0].pixels.writer();
+            for y in 25..35 {
+                for x in 5..15 {
+                    writer
+                        .rgba_mut(y * 120 + x)
+                        .copy_from_slice(&[220, 20, 20, 255]);
+                }
+            }
+        }
+        let original = doc.clone();
+        let mut settings = settings(Blend::Clone);
+        settings.brush.opacity = 1.0;
+        settings.brush.hardness = 1.0;
+        settings.brush.clone_offset = [-50.0, 0.0];
+        paint(&mut doc, &settings);
+        let at = |doc: &Document, x: usize, y: usize| doc.layers[0].pixels.rgba(y * 120 + x);
+        // The square shows up again 50 px to its right, solid in the middle.
+        assert_eq!(at(&doc, 60, 30), [220, 20, 20, 255]);
+        // Where the source is clear, the copy is clear too.
+        assert_eq!(at(&doc, 90, 30)[3], 0);
+        // Near the left edge the source is off the canvas: untouched.
+        assert_eq!(at(&doc, 20, 30), at(&original, 20, 30));
+        // Nothing is painted in the current color.
+        assert!((0..120 * 60).all(|i| doc.layers[0].pixels.rgba(i)[2] < 30));
+        // Live slices give the same result.
+        let mut sliced = original.clone();
+        let mut buffer = StrokeBuffer::default();
+        let shared = std::sync::Arc::new(settings.clone());
+        for dab in dabs(&settings) {
+            let mut cursor = buffer.begin_dab(&sliced, dab, shared.clone()).unwrap();
+            while !cursor.step(&mut buffer, &mut sliced, 1).unwrap().complete {}
+        }
+        assert!(sliced.layers[0].pixels == doc.layers[0].pixels);
     }
 
     #[test]

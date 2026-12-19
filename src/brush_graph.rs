@@ -41,6 +41,10 @@ mod tests {
         let start = doc.layers[0].pixels.region(320, [0, 0, 320, 200]).to_vec();
         let mut stroke = Stroke::default();
         let mut buffer = crate::stroke_buffer::StrokeBuffer::default();
+        let mut brush = brush.clone();
+        // Clone copies from beside the stroke: half a stripe over.
+        brush.clone_offset = [5.0, 0.0];
+        let brush = &brush;
         let settings = crate::stroke_buffer::Settings {
             target: crate::paint_target::Target::Raster,
             brush: brush.clone(),

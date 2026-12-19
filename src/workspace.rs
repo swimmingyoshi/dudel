@@ -2778,6 +2778,20 @@ pub fn default_brushes() -> Vec<Brush> {
             ..Brush::default()
         },
         Brush {
+            name: "Clone".into(),
+            group: Some(BrushGroup::Brush),
+            tags: "clone, stamp, copy, retouch, repair".into(),
+            size: 60.0,
+            opacity: 1.0,
+            hardness: 0.6,
+            spacing: 0.08,
+            pressure_size: false,
+            pressure_opacity: true,
+            softness_profile: crate::brush::SoftnessProfile::Eased,
+            blend: crate::brush::Blend::Clone,
+            ..Brush::default()
+        },
+        Brush {
             name: "Blending wash".into(),
             group: Some(BrushGroup::Brush),
             tags: "paint, blending, soft".into(),

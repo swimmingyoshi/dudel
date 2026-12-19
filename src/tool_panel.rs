@@ -909,6 +909,9 @@ impl Dudel {
                     .on_hover_text(self.brush.warp.hint());
             }
         });
+        if self.brush.blend == crate::brush::Blend::Clone {
+            self.clone_options_ui(ui);
+        }
     }
 
     /// Water and pigment for Wet brushes.

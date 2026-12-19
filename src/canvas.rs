@@ -244,6 +244,7 @@ impl Dudel {
     }
     pub(crate) fn finish_painted_stroke(&mut self) {
         let ended = self.stroking;
+        self.clone_pen_at(None);
         self.stroke_snap = None;
         self.shape_stroke = None;
         if let Some(id) = self.queued_stroke.take() {
@@ -294,6 +295,7 @@ impl Dudel {
         }
     }
     pub(crate) fn cancel_painted_stroke(&mut self) {
+        self.clone_pen_at(None);
         self.stroke_snap = None;
         self.shape_stroke = None;
         if self.queued_stroke.take().is_some() {
@@ -1054,6 +1056,11 @@ impl Dudel {
             {
                 continue;
             }
+            if start && on_canvas && navigation_allowed && picking && self.cloning() {
+                self.cancel_gestures();
+                self.set_clone_source([at.x, at.y]);
+                continue;
+            }
             if start && on_canvas && navigation_allowed && picking {
                 self.cancel_gestures();
                 if let crate::paint_target::Target::Mask(id) = self.input_stroke_target() {
@@ -1210,6 +1217,13 @@ impl Dudel {
                     && let Some(blocker) = self.vector_stroke_blocker()
                 {
                     self.status = blocker.into();
+                } else if allowed
+                    && on_workspace
+                    && self.cloning()
+                    && !sample.eraser
+                    && let Some(blocker) = self.clone_blocker()
+                {
+                    self.status = blocker.into();
                 } else if allowed && on_workspace && matches!(self.tool, Tool::Brush | Tool::Eraser)
                 {
                     let layer = self.input_layer().unwrap_or(self.doc.active);
@@ -1223,6 +1237,9 @@ impl Dudel {
                     if self.shapes.kind != dudel_core::shapes::StrokeShape::Freehand {
                         // A shape's corners stay sharp.
                         brush.stabilization = 0.0;
+                    }
+                    if brush.blend == crate::brush::Blend::Clone && !sample.eraser {
+                        brush.clone_offset = self.begin_clone_stroke([at.x, at.y]);
                     }
                     let settings = crate::stroke_buffer::Settings {
                         target: self.input_stroke_target(),
@@ -1317,6 +1334,9 @@ impl Dudel {
                     continue;
                 }
                 let local = [at.x, at.y];
+                if settings.brush.blend == crate::brush::Blend::Clone {
+                    self.clone_pen_at((!end).then_some(local));
+                }
                 if self.shape_packet(
                     local,
                     stroke::Sample {
@@ -1966,6 +1986,7 @@ impl Dudel {
             self.stroke_snap.as_ref().and_then(|snap| snap.chosen()),
         );
         self.paint_shape_preview(&painter, view);
+        self.paint_clone_source(&painter, view, ctx.input(|i| i.pointer.hover_pos()));
         if self.show_rulers {
             crate::guides::paint_rulers(&painter, area, view, self.rotation.abs() > 1e-4);
         }

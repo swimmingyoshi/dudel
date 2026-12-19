@@ -730,7 +730,9 @@ impl StrokeBuffer {
                 doc.width,
                 doc.height,
             );
-            raster.smear = moves.get(copy).copied().unwrap_or_default();
+            if settings.brush.blend != crate::brush::Blend::Clone {
+                raster.smear = moves.get(copy).copied().unwrap_or_default();
+            }
             raster.secondary = Some(settings.secondary);
             raster.covered = self.covered_by(copy, &raster, settings, doc);
             let (top, bottom) = (raster.top, raster.bottom);

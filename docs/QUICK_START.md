@@ -708,6 +708,17 @@ under it (choose how in the list beside Mode); Opacity sets how strongly. The bu
 transparency, and ignore Taper out; the pen's eraser end still erases. Expand **Paint & pressure** for Flow, Hardness and pressure controls;
 use **Tip**, **Texture** and **Advanced** for detailed tuning.
 
+**Clone** (a Mode, and a built-in **Clone** brush) copies paint from one part of
+the layer to another, for retouching and repairs. **Alt+click** where it should
+copy from (a cross marks the spot), then paint where the copy should go; the
+cross follows beside the brush. With **Aligned** on, every later stroke copies
+from the same distance, so strokes join into one copy; turn it off to start
+each stroke from the source again. At 100% opacity a solid tip copies exactly;
+lower opacity blends the copy in. Clone copies the current layer (or mask),
+leaves pixels alone where its source would be off the canvas, and works on
+plain layers for now (not vector or watercolor, dry media and thick paint
+layers).
+
 **Brush graphs** (Brush Studio > **Brush graph**) let nodes decide each dab's
 size, opacity, flow and spacing. **Make graph from current settings** turns the
 brush's pressure and dynamics settings into a graph that paints exactly the

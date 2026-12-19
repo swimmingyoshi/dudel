@@ -368,6 +368,19 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       them; files with gradients or texture graphs say version 2.
 - [ ] Not yet: importing Photoshop `.grd` or GIMP `.ggr` gradients.
 
+## Clone brush (2026-12-18)
+
+- [x] **Clone** brush mode and built-in brush: Alt+click sets the source,
+      a cross marks it and follows beside the brush; Aligned (default)
+      keeps one offset for every stroke. Built on the Smudge path: a
+      fixed `Brush::clone_offset`, set on the stroke's copy of the brush,
+      reads a scratch moved back by the offset (`blend_brush::capture`);
+      a solid tip at 100% copies exactly; pixels whose source is off the
+      canvas are left alone.
+- [ ] Not yet: **Healing** (clone, then match the surrounding color and
+      light), **Sample all layers** (clone onto an empty layer), clone on
+      material and vector layers, and mirroring the offset with symmetry.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:

@@ -69,7 +69,9 @@ impl Copies {
                 doc.height,
             ));
             drop(timed);
-            raster.smear = self.moves.get(self.at).copied().unwrap_or_default();
+            if settings.brush.blend != crate::brush::Blend::Clone {
+                raster.smear = self.moves.get(self.at).copied().unwrap_or_default();
+            }
             raster.secondary = Some(settings.secondary);
             buffer.prefix_pass = prefix;
             raster.covered = buffer.covered_by(self.at, &raster, settings, doc);

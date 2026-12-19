@@ -237,6 +237,11 @@ pub struct Brush {
     /// doubled pixel at each corner (`stroke::PixelPath`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pixel: bool,
+    /// Clone: how far the source lies from where the stroke paints, in
+    /// canvas pixels. Set on a stroke's own copy of the brush when it
+    /// starts, never kept with a brush.
+    #[serde(skip)]
+    pub clone_offset: [f32; 2],
 }
 
 /// What a dab does to the layer.
@@ -254,18 +259,24 @@ pub enum Blend {
     Wet,
     /// Push, twirl, pinch or swell the pixels under the tip (`Warp`).
     Liquify,
+    /// Copy the layer's paint from a source point (Alt+click sets it).
+    Clone,
 }
 impl Blend {
-    pub const ALL: [Blend; 5] = [
+    pub const ALL: [Blend; 6] = [
         Self::Paint,
         Self::Wet,
         Self::Smudge,
         Self::Blur,
         Self::Liquify,
+        Self::Clone,
     ];
-    /// Smudge, blur and liquify move paint that is already there.
+    /// Smudge, blur, liquify and clone move paint that is already there.
     pub fn moves_paint(&self) -> bool {
-        matches!(self, Self::Smudge | Self::Blur | Self::Liquify)
+        matches!(
+            self,
+            Self::Smudge | Self::Blur | Self::Liquify | Self::Clone
+        )
     }
     pub fn is_paint(&self) -> bool {
         *self == Self::Paint
@@ -277,6 +288,7 @@ impl Blend {
             Self::Blur => "Blur",
             Self::Wet => "Wet",
             Self::Liquify => "Liquify",
+            Self::Clone => "Clone",
         }
     }
     pub fn hint(self) -> &'static str {
@@ -293,6 +305,9 @@ impl Blend {
             }
             Self::Liquify => {
                 "Push, twirl, pinch or swell the pixels under the brush · opacity sets the strength · taper out does not apply"
+            }
+            Self::Clone => {
+                "Copy paint from another part of the layer · Alt+click sets where it copies from · opacity sets the strength"
             }
         }
     }
@@ -457,6 +472,7 @@ impl Default for Brush {
             blend: Blend::Paint,
             warp: Warp::Push,
             pixel: false,
+            clone_offset: [0.0; 2],
         }
     }
 }

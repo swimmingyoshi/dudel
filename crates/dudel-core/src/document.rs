@@ -224,7 +224,12 @@ impl DabRaster {
             right: ((x + extent_x).ceil() as i32).min(width as i32 - 1),
             top: ((y - extent_y).floor() as i32).max(0),
             bottom: ((y + extent_y).ceil() as i32).min(height as i32 - 1),
-            smear: [0.0; 2],
+            // Clone reads its source this far back; Smudge sets its own.
+            smear: if brush.blend == crate::brush::Blend::Clone {
+                brush.clone_offset.map(|v| -v)
+            } else {
+                [0.0; 2]
+            },
             color_shift: factors.color,
             secondary: None,
             heading: sample.heading,

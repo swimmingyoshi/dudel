@@ -97,6 +97,7 @@ mod psd_export;
 mod quick_menu;
 #[cfg(target_os = "linux")]
 use wayland_pen as native_pen;
+mod clone_source;
 mod command_search;
 mod commands;
 mod crash_report;
@@ -284,6 +285,8 @@ struct Dudel {
     /// mask is open (also when undo brings it back).
     quick_masks: Vec<document::LayerId>,
     quick_mask_return: Option<quick_mask::Return>,
+    /// Where the Clone brush copies from in this project.
+    clone_source: clone_source::CloneSource,
     /// Redraw/source invalidation uses `revision`; these tokens identify only
     /// committed content, so rolling back a contact can recognize a saved state.
     stroke_preview: Option<render_controller::StrokePreview>,
@@ -683,6 +686,7 @@ impl Default for Dudel {
             mask_focus: None,
             quick_masks: Vec::new(),
             quick_mask_return: None,
+            clone_source: Default::default(),
             stroke_preview: None,
             geometry_preview: None,
             content_revision: 0,
