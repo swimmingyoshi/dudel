@@ -268,6 +268,33 @@ impl Dudel {
         self.duplicate_layer();
     }
 
+    /// Move frame `from` to play in `slot` (0 before the first frame,
+    /// `frames.len()` after the last), keeping it selected.
+    pub(crate) fn move_frame(&mut self, frames: &[Frame], from: usize, slot: usize) {
+        let Some(gap) = animation::move_gap(frames, from, slot) else {
+            return;
+        };
+        self.animation_play = None;
+        self.finish_layer_rename(true);
+        let id = self.doc.layers[frames[from].entry].id;
+        let before = self.doc.layers.get(gap).map(|layer| layer.id);
+        if self.dispatch_document_edit(
+            Edit::ReorderTarget {
+                from: id,
+                before,
+                depth: 0,
+            },
+            "Frame moved",
+            "Frame not moved",
+        ) {
+            self.dispatch_document_edit(
+                Edit::SelectTarget(Target::Identity(id)),
+                "Frame moved",
+                "Frame moved",
+            );
+        }
+    }
+
     fn set_hold(&mut self, entry: usize, hold: u16) {
         let Some(id) = self.doc.layers.get(entry).map(|layer| layer.id) else {
             return;
@@ -489,15 +516,72 @@ impl Dudel {
                         self.fixed_cell(ui, entry, "BG");
                     }
                     let mut chosen = None;
+                    let mut moved = None;
+                    let mut dragging = None;
+                    let mut cells = Vec::with_capacity(frames.len());
                     for (index, frame) in frames.iter().enumerate() {
-                        if self.frame_cell(ui, index, frame, current == Some(index)) {
+                        let response = self.frame_cell(ui, index, frame, current == Some(index));
+                        if response.clicked() {
                             chosen = Some(index);
                         }
+                        if response.dragged() || response.drag_stopped() {
+                            dragging = Some((index, response.drag_stopped()));
+                        }
+                        response.context_menu(|ui| {
+                            if ui
+                                .add_enabled(index > 0, egui::Button::new("Move earlier"))
+                                .clicked()
+                            {
+                                moved = Some((index, index - 1));
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(
+                                    index + 1 < frames.len(),
+                                    egui::Button::new("Move later"),
+                                )
+                                .clicked()
+                            {
+                                moved = Some((index, index + 2));
+                                ui.close();
+                            }
+                        });
+                        cells.push(response.rect);
                     }
                     if let Some(entry) = foreground {
                         self.fixed_cell(ui, entry, "FG");
                     }
-                    if let Some(index) = chosen {
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new("timeline cells"), cells.clone())
+                    });
+                    // Dragging a cell shows where it would go; letting go
+                    // moves it there.
+                    if let Some((from, dropped)) = dragging {
+                        let pointer = ui.ctx().pointer_interact_pos();
+                        let slot = pointer
+                            .map(|p| cells.iter().filter(|rect| rect.center().x < p.x).count());
+                        if let Some(slot) = slot
+                            && animation::move_gap(&frames, from, slot).is_some()
+                        {
+                            let x = match cells.get(slot) {
+                                Some(rect) => rect.left() - 1.5,
+                                None => cells[slot - 1].right() + 1.5,
+                            };
+                            let top = cells[0].top();
+                            let bottom = cells[0].bottom();
+                            ui.painter().line_segment(
+                                [egui::pos2(x, top), egui::pos2(x, bottom)],
+                                egui::Stroke::new(3.0_f32, ui.visuals().selection.stroke.color),
+                            );
+                        }
+                        if dropped && let Some(slot) = slot {
+                            moved = Some((from, slot));
+                        }
+                    }
+                    if let Some((from, slot)) = moved {
+                        self.move_frame(&frames, from, slot);
+                    } else if let Some(index) = chosen {
                         self.animation_play = None;
                         self.select_frame(&frames, index);
                     }
@@ -506,11 +590,20 @@ impl Dudel {
         ui.add_space(2.0);
     }
 
-    /// A frame's cell: its thumbnail, number and hold. True when clicked.
-    fn frame_cell(&self, ui: &mut egui::Ui, index: usize, frame: &Frame, current: bool) -> bool {
+    /// A frame's cell: its thumbnail, number and hold. Click to select,
+    /// drag to move, right-click for Move earlier and later.
+    fn frame_cell(
+        &self,
+        ui: &mut egui::Ui,
+        index: usize,
+        frame: &Frame,
+        current: bool,
+    ) -> egui::Response {
         let width = PERIOD_WIDTH * f32::from(frame.hold).min(12.0) + 18.0;
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(width, CELL_HEIGHT), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(width, CELL_HEIGHT),
+            egui::Sense::click_and_drag(),
+        );
         let visuals = ui.visuals();
         let painter = ui.painter_at(rect);
         let fill = if current {
@@ -541,15 +634,13 @@ impl Dudel {
             egui::FontId::proportional(11.0),
             visuals.text_color(),
         );
-        response
-            .on_hover_text(format!(
-                "{} · frame {}, shows for {} frame period{}",
-                self.doc.layers[frame.entry].name,
-                index + 1,
-                frame.hold,
-                if frame.hold == 1 { "" } else { "s" }
-            ))
-            .clicked()
+        response.on_hover_text(format!(
+            "{} · frame {}, shows for {} frame period{}\nDrag to move it; right-click to move it one step",
+            self.doc.layers[frame.entry].name,
+            index + 1,
+            frame.hold,
+            if frame.hold == 1 { "" } else { "s" }
+        ))
     }
 
     /// The background or foreground's cell.
@@ -632,5 +723,46 @@ mod tests {
         app.toggle_animation();
         app.flush_render_queue();
         assert!(app.doc.animation.is_none());
+    }
+
+    #[test]
+    fn a_frame_moves_whole_with_its_folder_and_undo_puts_it_back() {
+        let mut app = Dudel::default();
+        app.toggle_animation();
+        app.flush_render_queue();
+        app.group_into_folder();
+        app.flush_render_queue();
+        app.new_frame();
+        app.flush_render_queue();
+        app.new_frame();
+        app.flush_render_queue();
+        let names = |app: &Dudel| -> Vec<String> {
+            let (_, frames) = app.animation_frames().unwrap();
+            frames
+                .iter()
+                .map(|f| app.doc.layers[f.entry].name.clone())
+                .collect()
+        };
+        let before = names(&app);
+        let layers = app.doc.layers.len();
+        // The folder frame (first) goes last, with what is inside it.
+        let (_, frames) = app.animation_frames().unwrap();
+        app.move_frame(&frames, 0, 3);
+        app.flush_render_queue();
+        assert_eq!(
+            names(&app),
+            [before[1].clone(), before[2].clone(), before[0].clone()]
+        );
+        assert_eq!(app.doc.layers.len(), layers);
+        let (_, frames) = app.animation_frames().unwrap();
+        assert_eq!(frames[2].block.len(), 2, "the folder kept its layer");
+        assert_eq!(animation::frame_of(&frames, app.doc.active), Some(2));
+        // Next to itself is no move and no history.
+        let steps = app.history.steps();
+        app.move_frame(&frames, 1, 2);
+        app.flush_render_queue();
+        assert_eq!(app.history.steps(), steps);
+        assert!(app.history.undo(&mut app.doc));
+        assert_eq!(names(&app), before);
     }
 }

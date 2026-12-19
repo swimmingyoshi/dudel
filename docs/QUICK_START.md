@@ -369,6 +369,10 @@ top-level layer is a frame, so Merge visible, Merge visible to new layer and
 Flatten wait until it is turned off. Apart from Ctrl+E these have no
 shortcut until you give them one in Settings > Shortcuts.
 
+In the timeline, drag a frame's cell left or right to move that frame; a line
+shows where it will land. Right-click a cell for **Move earlier** and **Move
+later**. A folder frame moves with everything inside it, and Undo puts it back.
+
 The blend list has 26 modes in the usual groups (darken, lighten, contrast,
 comparative and color component modes). Hover it and scroll, or press Up/Down,
 to step through modes and judge each one on the canvas.

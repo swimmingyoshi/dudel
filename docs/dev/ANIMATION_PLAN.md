@@ -46,6 +46,7 @@ format and its own save, undo and recovery paths.
 
 ## Left to do
 
-- Reordering frames by dragging in the timeline (the layers panel does it
-  today) and larger frame thumbnails.
+- Larger frame thumbnails. (Reordering frames by dragging a timeline
+  cell, or Move earlier / later on its right-click menu, landed
+  2026-12-18: `animation::move_gap` and `move_frame`.)
 - Later, if asked: linked frames, audio, tweening, camera moves.

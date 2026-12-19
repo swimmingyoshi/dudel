@@ -145,6 +145,19 @@ pub fn frame_of(frames: &[Frame], index: usize) -> Option<usize> {
     frames.iter().position(|frame| frame.block.contains(&index))
 }
 
+/// Where frame `from` goes in the stack to play in `slot`: 0 is before the
+/// first frame, `frames.len()` after the last. The answer is the stack gap
+/// its block moves to (`Edit::Reorder`); None when it would not move.
+pub fn move_gap(frames: &[Frame], from: usize, slot: usize) -> Option<usize> {
+    if from >= frames.len() || slot > frames.len() || slot == from || slot == from + 1 {
+        return None;
+    }
+    Some(match frames.get(slot) {
+        Some(frame) => frame.block.start,
+        None => frames[slot - 1].block.end,
+    })
+}
+
 /// Frame periods in one pass through the frames.
 pub fn length(frames: &[Frame]) -> u32 {
     frames.iter().map(|frame| u32::from(frame.hold)).sum()
@@ -260,6 +273,26 @@ pub fn frame_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_moves_to_any_slot_and_stays_put_next_to_itself() {
+        let frame = |start, end| Frame {
+            entry: end - 1,
+            block: start..end,
+            hold: 1,
+        };
+        // A layer, a folder of two, a layer.
+        let frames = [frame(0, 1), frame(1, 4), frame(4, 5)];
+        assert_eq!(move_gap(&frames, 0, 0), None);
+        assert_eq!(move_gap(&frames, 0, 1), None);
+        assert_eq!(move_gap(&frames, 0, 2), Some(4));
+        assert_eq!(move_gap(&frames, 0, 3), Some(5));
+        assert_eq!(move_gap(&frames, 2, 0), Some(0));
+        assert_eq!(move_gap(&frames, 2, 1), Some(1));
+        assert_eq!(move_gap(&frames, 1, 3), Some(5));
+        assert_eq!(move_gap(&frames, 3, 0), None);
+        assert_eq!(move_gap(&frames, 0, 4), None);
+    }
 
     /// Five entries bottom to top: three layers, a folder with two layers,
     /// and a top layer.

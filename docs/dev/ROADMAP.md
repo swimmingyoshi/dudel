@@ -353,6 +353,12 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       a choice of tint color, and Photoshop's reversed convention
       (black masks) as an option.
 
+## Timeline frame order (2026-12-18)
+
+- [x] Drag a frame's cell in the timeline to move the frame (a line marks
+      where it lands); right-click for Move earlier and Move later. A
+      folder frame moves whole; one undo step; the frame stays selected.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:

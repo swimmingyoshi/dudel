@@ -7444,3 +7444,57 @@ fn quick_mask_paints_the_selection_and_never_reaches_a_saved_file() {
     w.finish_geometry();
     assert!(!w.app.quick_mask_on() && w.app.doc.selection_mask.is_some());
 }
+
+#[test]
+fn dragging_a_timeline_cell_moves_that_frame() {
+    let mut w = Workspace::sized([1600.0, 1000.0]);
+    w.settle();
+    w.app
+        .execute_command(crate::commands::Action::AnimationTimeline);
+    finish_jobs(&mut w.app);
+    w.app.new_frame();
+    finish_jobs(&mut w.app);
+    w.app.new_frame();
+    finish_jobs(&mut w.app);
+    w.settle();
+    let names = |w: &Workspace| -> Vec<String> {
+        let (_, frames) = w.app.animation_frames().unwrap();
+        frames
+            .iter()
+            .map(|f| w.app.doc.layers[f.entry].name.clone())
+            .collect()
+    };
+    let before = names(&w);
+    assert_eq!(before.len(), 3);
+    let cells: Vec<egui::Rect> = w
+        .ctx
+        .data(|d| d.get_temp(egui::Id::new("timeline cells")))
+        .expect("the timeline drew its cells");
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    // The first frame, dropped past the last one.
+    let from = cells[0].center();
+    let to = cells[2].right_center() + egui::vec2(4.0, 0.0);
+    w.frame(vec![egui::Event::PointerMoved(from), button(from, true)]);
+    for i in 1..=8 {
+        let at = from.lerp(to, i as f32 / 8.0);
+        w.frame(vec![egui::Event::PointerMoved(at)]);
+    }
+    w.frame(vec![button(to, false)]);
+    finish_jobs(&mut w.app);
+    w.settle();
+    assert_eq!(
+        names(&w),
+        [before[1].clone(), before[2].clone(), before[0].clone()]
+    );
+    let (_, frames) = w.app.animation_frames().unwrap();
+    assert_eq!(
+        crate::animation::frame_of(&frames, w.app.doc.active),
+        Some(2),
+        "the moved frame stays selected"
+    );
+}
