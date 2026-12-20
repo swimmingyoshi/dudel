@@ -489,6 +489,7 @@ impl Dudel {
                 self.command_menu_item(ui, crate::commands::Action::ExportAgain);
                 self.command_menu_item(ui, crate::commands::Action::ExportPsd);
                 self.command_menu_item(ui, crate::commands::Action::ExportLive2d);
+                self.command_menu_item(ui, crate::commands::Action::ExportAseprite);
                 self.command_menu_item(ui, crate::commands::Action::ExportSvg);
                 ui.separator();
                 if menu_item(ui, "Export project package (.zip)…", "", true) {

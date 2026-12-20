@@ -99,6 +99,8 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
     let mut frames: Vec<Vec<Option<Cel>>> = Vec::with_capacity(frame_count);
     let mut durations = Vec::with_capacity(frame_count);
     let mut tags = Vec::new();
+    // Tags as frame spans: from, to, direction and repeat count.
+    let mut spans: Vec<(u16, u16, u8, u16)> = Vec::new();
     let mut skipped_tilemap_cels = false;
     // Cels drawn out of their layer's order (Aseprite's z-index).
     let mut reordered = false;
@@ -281,8 +283,11 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
                     for _ in 0..count {
                         let from = c.u16()?;
                         let to = c.u16()?;
-                        c.skip(1 + 2 + 6 + 3 + 1)?;
+                        let direction = c.u8()?;
+                        let repeat = c.u16()?;
+                        c.skip(6 + 3 + 1)?;
                         let name = c.string()?;
+                        spans.push((from, to, direction, repeat));
                         tags.push(format!("“{name}”: frames {}–{}", from + 1, to + 1));
                     }
                 }
@@ -374,8 +379,16 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
         }
     }
     if animated {
+        // One tag over every frame says how the whole animation plays.
+        let last = (frames.len() - 1) as u16;
+        let playback = match spans.as_slice() {
+            [(0, to, 2 | 3, _)] if *to == last => crate::animation::Playback::PingPong,
+            [(0, to, 0, 1)] if *to == last => crate::animation::Playback::Once,
+            _ => crate::animation::Playback::Loop,
+        };
         doc.animation = Some(crate::animation::Animation {
             fps,
+            playback,
             ..Default::default()
         });
         let exact = durations

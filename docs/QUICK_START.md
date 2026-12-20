@@ -388,6 +388,19 @@ come along; linked cels share their pixels. Indexed and grayscale sprites become
 RGB. Tags, slices and tilemap layers are not brought over; the Import details
 window lists what was left out. Save the result as a Dudel project.
 
+**File > Export > Export Aseprite sprite…** writes the picture or animation
+back out as an `.aseprite` file. Layers, folders, names, visibility, locks,
+opacity and blend modes go along, and each frame keeps its timing. Aseprite has
+one layer list for every frame, so layers with the same name in the same place
+become one Aseprite layer; the animation's background and foreground layers,
+and any layer that stays the same between frames, become linked cels.
+Ping-pong and play-once animations get a tag that says so. Aseprite has no
+masks, layer effects, clipping or adjustment layers: those are drawn into the
+layer's pixels (an adjustment layer is merged with what lies below it in its
+folder), and blend modes Aseprite lacks get the nearest one. Vector, text and
+3D layers are written as pixels. Hidden frames are left out. A note at the end
+of the export says which layers were changed.
+
 The blend list has 26 modes in the usual groups (darken, lighten, contrast,
 comparative and color component modes). Hover it and scroll, or press Up/Down,
 to step through modes and judge each one on the canvas.

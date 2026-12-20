@@ -1221,6 +1221,28 @@ impl Dudel {
         );
         self.ask_save_file(dialog, move |app, path| app.export_psd_to(path, effects));
     }
+    fn export_aseprite(&mut self) {
+        if self.adjustment.is_some() {
+            self.status = "Apply or cancel the adjustment before exporting".into();
+            return;
+        }
+        if self.export_job.is_some() || self.queued_export.is_some() {
+            self.status = "An export is already running".into();
+            return;
+        }
+        let name = self
+            .path
+            .as_deref()
+            .and_then(|p| p.file_stem())
+            .map_or("Painting".into(), |s| s.to_string_lossy().into_owned());
+        let dialog = self.dialog_in(
+            locations::Kind::Exports,
+            rfd::AsyncFileDialog::new()
+                .add_filter("Aseprite sprite", &["aseprite", "ase"])
+                .set_file_name(format!("{name}.aseprite")),
+        );
+        self.ask_save_file(dialog, |app, path| app.export_aseprite_to(path));
+    }
     fn import_png(&mut self) {
         let dialog = rfd::AsyncFileDialog::new().add_filter("PNG image", &["png"]);
         self.ask_open_file(dialog, |app, path| {

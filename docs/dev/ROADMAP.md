@@ -418,9 +418,22 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       Background layers ignore the transparent index, as Aseprite does.
       All 20 sprites in `aseprite/tests/sprites` read; the ignored test
       `reads_real_aseprite_files` reads every file in `DUDEL_ASE_DIR`.
-- [ ] Not yet: Aseprite export, tags as named ranges, tilemaps, slices,
-      cel z-index, and keeping a layer shared across frames as one
-      background layer instead of a copy per frame.
+- [x] Export (2026-12-20, `dudel_core::aseprite_export`): File > Export >
+      Export Aseprite sprite… as a background export job. Layers are matched
+      across frames by name and place into one layer list; background,
+      foreground and unchanged layers become linked cels; cel opacity holds
+      per-frame opacity. Masks, effects, clipping and adjustments are drawn
+      into pixels (an adjustment merges with what is below it in its
+      folder), pass-through folders that would look different drawn on
+      their own are flattened, and missing blend modes get the nearest one,
+      each listed in the finish note. Ping-pong and play-once become a tag
+      over all frames, which import reads back as the playback. The ignored
+      test `real_sprites_survive_a_round_trip` imports, exports and
+      re-imports every sprite in `DUDEL_ASE_DIR`; all 20 of Aseprite's test
+      sprites match frame for frame. Not opened in Aseprite itself.
+- [ ] Not yet: tags as named ranges, tilemaps, slices, cel z-index, and
+      keeping a layer shared across frames as one background layer instead
+      of a copy per frame on import.
 
 ## Later
 

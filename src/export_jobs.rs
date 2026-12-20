@@ -30,6 +30,8 @@ pub(crate) enum ExportKind {
     Psd {
         effects: crate::psd_export::Effects,
     },
+    /// An .aseprite file (`aseprite_export`).
+    Aseprite,
     /// A .zip project package.
     Package,
     /// The frames of an animation (`animation_export`).
@@ -46,6 +48,7 @@ impl ExportKind {
                 _ => "GIF",
             },
             Self::Psd { .. } => "PSD",
+            Self::Aseprite => "Aseprite sprite",
             Self::Package => "Project package",
             Self::Animation(_) => "Animation",
         }
@@ -82,6 +85,33 @@ pub(crate) fn destination(path: &Path) -> Result<(), String> {
 }
 fn psd_destination(path: &Path) -> Result<(), String> {
     destination_of(path, "psd", b"8BPS", "PSD")
+}
+/// An .aseprite or .ase name, and a file there that is empty or an Aseprite
+/// file (its magic number follows the file size).
+fn aseprite_destination(path: &Path) -> Result<(), String> {
+    if !path
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("aseprite") || s.eq_ignore_ascii_case("ase"))
+    {
+        return Err("Choose a .aseprite filename for Aseprite export".into());
+    }
+    match std::fs::File::open(path) {
+        Ok(mut file) => {
+            if file.metadata().map_err(|e| e.to_string())?.len() != 0 {
+                let mut header = [0; 6];
+                if file.read_exact(&mut header).is_err() || header[4..] != [0xE0, 0xA5] {
+                    return Err(
+                        "Export destination is not an Aseprite sprite; choose a new filename"
+                            .into(),
+                    );
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    Ok(())
 }
 fn destination_of(path: &Path, extension: &str, magic: &[u8], kind: &str) -> Result<(), String> {
     if !path
@@ -349,6 +379,13 @@ impl Dudel {
         }
         self.export_snapshot_or_queue(path, ExportKind::Psd { effects });
     }
+    pub(crate) fn export_aseprite_to(&mut self, path: PathBuf) {
+        if let Err(error) = aseprite_destination(&path) {
+            self.status = format!("Export failed: {error}");
+            return;
+        }
+        self.export_snapshot_or_queue(path, ExportKind::Aseprite);
+    }
     /// Export now, or after the strokes ahead of it finish rendering.
     pub(crate) fn export_snapshot_or_queue(&mut self, path: PathBuf, kind: ExportKind) {
         if self.adjustment.is_some() {
@@ -435,6 +472,19 @@ impl Dudel {
                     move |document, path, cancel| {
                         psd_destination(path)?;
                         crate::psd_export::write(document, effects, path, cancel)
+                    },
+                );
+            }
+            ExportKind::Aseprite => {
+                let note = crate::aseprite_export::notes(&document).join(" ");
+                self.start_export_worker(
+                    path,
+                    document,
+                    kind,
+                    note,
+                    move |document, path, cancel| {
+                        aseprite_destination(path)?;
+                        crate::aseprite_export::write(document, path, cancel)
                     },
                 );
             }
@@ -837,6 +887,32 @@ mod tests {
         assert!(app.status.starts_with("PSD exported"), "{}", app.status);
         let back = crate::psd_import::import(&psd, &|| false).unwrap().document;
         assert_eq!(back.composite(), expected.composite());
+
+        // So does Aseprite export.
+        let sprite = dir.path().join("painting.aseprite");
+        let (mut app, expected) = queued_taper();
+        std::fs::write(&sprite, b"not a sprite").unwrap();
+        app.export_aseprite_to(sprite.clone());
+        assert!(app.status.contains("not an Aseprite"), "{}", app.status);
+        std::fs::remove_file(&sprite).unwrap();
+        app.export_aseprite_to(dir.path().join("painting.png"));
+        assert!(app.status.contains(".aseprite"), "{}", app.status);
+        app.export_aseprite_to(sprite.clone());
+        assert!(app.queued_export.is_some());
+        finish_export(&mut app);
+        assert!(
+            app.status.starts_with("Aseprite sprite exported"),
+            "{}",
+            app.status
+        );
+        let back = crate::aseprite::import(&sprite, &|| false)
+            .unwrap()
+            .document;
+        assert_eq!(back.composite(), expected.composite());
+        // Writing over an earlier export is fine.
+        app.export_aseprite_to(sprite.clone());
+        assert!(!app.status.starts_with("Export failed"), "{}", app.status);
+        finish_export(&mut app);
 
         // A controlled live worker establishes that close waits rather than
         // detaching an in-flight export at application shutdown.

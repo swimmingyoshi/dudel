@@ -28,6 +28,7 @@ pub(crate) enum Action {
     ExportAgain,
     ExportPsd,
     ExportLive2d,
+    ExportAseprite,
     ExportSvg,
     Undo,
     Redo,
@@ -202,6 +203,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         "",
         "file photoshop effects as layers",
         Action::ExportLive2d
+    ),
+    command!(
+        "export.aseprite",
+        "Export Aseprite sprite…",
+        "",
+        "file ase pixel art animation frames layers",
+        Action::ExportAseprite
     ),
     command!(
         "export.svg",
@@ -842,6 +850,7 @@ impl Dudel {
             Action::ExportAgain => self.export_again(),
             Action::ExportPsd => self.export_psd(crate::psd_export::Effects::Editable),
             Action::ExportLive2d => self.export_psd(crate::psd_export::Effects::AsLayers),
+            Action::ExportAseprite => self.export_aseprite(),
             Action::ExportSvg => self.export_svg(),
             Action::Undo => self.undo(),
             Action::Redo => self.redo(),

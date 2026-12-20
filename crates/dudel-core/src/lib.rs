@@ -8,6 +8,7 @@ pub mod adjustment;
 pub mod affine;
 pub mod animation;
 pub mod aseprite;
+pub mod aseprite_export;
 pub mod background;
 pub mod binary_project;
 pub mod blend;
