@@ -151,6 +151,14 @@ impl Document {
         top
     }
 
+    /// Every visible layer as one picture, for Clone and Heal to sample.
+    pub fn clone_sample(&self) -> crate::brush::CloneSample {
+        crate::brush::CloneSample {
+            width: self.width,
+            pixels: std::sync::Arc::new(self.lifted(&self.roots()).composite_transparent()),
+        }
+    }
+
     /// A document of only `roots` (bottom first, each with its contents),
     /// lifted to the top level, to composite them on their own. A root keeps
     /// its clipping only when what it clips to comes along.

@@ -1240,6 +1240,7 @@ impl Dudel {
                     }
                     if brush.blend.copies() && !sample.eraser {
                         brush.clone_offset = self.begin_clone_stroke([at.x, at.y]);
+                        brush.clone_sample = self.clone_sample();
                     }
                     let settings = crate::stroke_buffer::Settings {
                         target: self.input_stroke_target(),

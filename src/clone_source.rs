@@ -11,6 +11,9 @@ pub(crate) struct CloneSource {
     /// From the stroke to its source, once a stroke has started.
     offset: Option<[f32; 2]>,
     pub(crate) aligned: bool,
+    /// Copy from every visible layer rather than the one painted, so a
+    /// copy or repair can go on an empty layer of its own.
+    pub(crate) all_layers: bool,
     /// Where the pen is while a stroke clones, to draw the source beside it.
     painting_at: Option<[f32; 2]>,
 }
@@ -21,6 +24,7 @@ impl Default for CloneSource {
             source: None,
             offset: None,
             aligned: true,
+            all_layers: false,
             painting_at: None,
         }
     }
@@ -62,6 +66,13 @@ impl Dudel {
         self.clone_source.offset = Some(offset);
         self.clone_source.painting_at = Some(start);
         offset
+    }
+    /// What a Clone or Heal stroke copies from when it samples every
+    /// visible layer: the picture as it stands when the stroke starts.
+    pub(crate) fn clone_sample(&self) -> Option<dudel_core::brush::CloneSample> {
+        self.clone_source
+            .all_layers
+            .then(|| self.doc.clone_sample())
     }
     /// Follow the pen while it clones; None once the stroke ends.
     pub(crate) fn clone_pen_at(&mut self, at: Option<[f32; 2]>) {
@@ -120,6 +131,11 @@ impl Dudel {
             .on_hover_text(
                 "On: every stroke copies from the same distance, so strokes join into one copy. \
                  Off: each stroke starts again from the source.",
+            );
+        ui.checkbox(&mut self.clone_source.all_layers, "All layers")
+            .on_hover_text(
+                "On: copy from everything you see, so the copy or repair can go on an \
+                 empty layer of its own. Off: copy from the layer you paint on.",
             );
         ui.label(
             egui::RichText::new(if self.clone_source.source.is_some() {

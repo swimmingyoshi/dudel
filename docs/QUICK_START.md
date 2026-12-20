@@ -725,6 +725,11 @@ from the source and matches the paint under the brush, so a patch of clean
 skin or paper blends over a blemish or a stain. It sets its source the same way
 (Alt+click) and shares Aligned.
 
+Clone and Heal copy from the layer you paint on unless **All layers** is on
+(beside Aligned). Then they copy from everything you see, as it stands when
+each stroke starts, so a copy or repair can go on an empty layer of its own
+and be redone or hidden without touching the artwork.
+
 **Brush graphs** (Brush Studio > **Brush graph**) let nodes decide each dab's
 size, opacity, flow and spacing. **Make graph from current settings** turns the
 brush's pressure and dynamics settings into a graph that paints exactly the

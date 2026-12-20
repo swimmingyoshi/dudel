@@ -242,6 +242,34 @@ pub struct Brush {
     /// starts, never kept with a brush.
     #[serde(skip)]
     pub clone_offset: [f32; 2],
+    /// Clone and Heal: the picture they copy from when they sample every
+    /// visible layer instead of the one painted. Set on a stroke's own
+    /// copy of the brush, like `clone_offset`.
+    #[serde(skip)]
+    pub clone_sample: Option<CloneSample>,
+}
+
+/// What every visible layer shows, made when a Clone or Heal stroke
+/// starts, in the same RGBA as layer pixels.
+#[derive(Clone)]
+pub struct CloneSample {
+    pub width: usize,
+    pub pixels: std::sync::Arc<Vec<u8>>,
+}
+
+impl CloneSample {
+    pub fn at(&self, x: usize, y: usize) -> [u8; 4] {
+        self.pixels[(y * self.width + x) * 4..][..4]
+            .try_into()
+            .unwrap()
+    }
+}
+
+/// Two samples are the same only when they are the same picture.
+impl PartialEq for CloneSample {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.pixels, &other.pixels)
+    }
 }
 
 /// What a dab does to the layer.
@@ -484,6 +512,7 @@ impl Default for Brush {
             warp: Warp::Push,
             pixel: false,
             clone_offset: [0.0; 2],
+            clone_sample: None,
         }
     }
 }

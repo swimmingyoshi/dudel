@@ -772,9 +772,18 @@ fn blend_rows(
         .unwrap_or_default();
     // Rows of one dab may arrive in slices; the copy is made once.
     if first_row <= raster.top {
+        // Clone and Heal may copy from every visible layer instead.
+        let sample = brush
+            .clone_sample
+            .as_ref()
+            .filter(|_| brush.blend.copies() && target.is_raster());
+        let read = |px: usize, py: usize| match sample {
+            Some(sample) => sample.at(px, py),
+            None => target.read(layer, width, px, py),
+        };
         crate::blend_brush::capture(
             &mut scratch,
-            |px, py| target.read(layer, width, px, py),
+            read,
             pass.size,
             [raster.left, raster.top, raster.right, raster.bottom],
             brush.blend,
@@ -786,7 +795,7 @@ fn blend_rows(
                 raster.smear,
                 pass.size,
                 [raster.left, raster.top, raster.right, raster.bottom],
-                |px, py| target.read(layer, width, px, py),
+                read,
                 whole_coverage,
             );
         }

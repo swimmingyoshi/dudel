@@ -382,9 +382,14 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       under the dab and under its source (`Scratch::measure_heal`, once a
       dab before it paints), so the texture comes from the source and the
       color and light from where it lands.
+- [x] **All layers** (beside Aligned): Clone and Heal copy from every
+      visible layer, composited once when each stroke starts
+      (`Document::clone_sample`, carried on the stroke's brush as
+      `Brush::clone_sample`), so a copy or repair can go on an empty layer.
+      The snapshot costs one full composite at stroke start.
 - [ ] Not yet: a healing that also matches gradients inside the dab
-      (Poisson-style), **Sample all layers** (clone onto an empty layer), clone on
-      material and vector layers, and mirroring the offset with symmetry.
+      (Poisson-style), clone on material and vector layers, and mirroring
+      the offset with symmetry.
 
 ## Later
 

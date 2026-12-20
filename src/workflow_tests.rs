@@ -7528,6 +7528,69 @@ fn a_gradient_swatch_becomes_the_custom_gradient_and_can_be_saved() {
 }
 
 #[test]
+fn clone_and_heal_sampling_all_layers_paint_onto_an_empty_layer() {
+    let mut w = shape_workspace();
+    w.app.brush.blend = crate::brush::Blend::Clone;
+    w.app.brush.size = 30.0;
+    w.app.brush.opacity = 1.0;
+    w.app.brush.hardness = 1.0;
+    w.app.brush.pressure_size = false;
+    w.app.brush.pressure_opacity = false;
+    w.app.select_tool(crate::tools::Tool::Brush);
+    let width = w.app.doc.width;
+    let below = w.app.doc.active;
+    let green = [30, 160, 60, 255];
+    {
+        let mut writer = w.app.doc.layers[below].pixels.writer();
+        for y in 180..240 {
+            for x in 180..240 {
+                writer.rgba_mut(y * width + x).copy_from_slice(&green);
+            }
+        }
+    }
+    w.app.changed();
+    w.app.new_layer();
+    w.settle();
+    let above = w.app.doc.active;
+    assert_ne!(above, below);
+    let at = |w: &Workspace, layer: usize, x: usize, y: usize| {
+        w.app.doc.layers[layer].pixels.rgba(y * width + x)
+    };
+    w.modifiers = egui::Modifiers::ALT;
+    w.pen_path(&[[210.0, 210.0]], true);
+    w.pen_lift([210.0, 210.0]);
+    w.modifiers = egui::Modifiers::NONE;
+    // Copying from the empty layer itself copies nothing.
+    w.pen_path(&[[510.0, 210.0], [515.0, 210.0]], true);
+    w.pen_lift([515.0, 210.0]);
+    assert_eq!(at(&w, above, 510, 210)[3], 0);
+    // With All layers on, the square below lands on the empty layer and
+    // the layer below is left alone.
+    w.app.clone_source.all_layers = true;
+    w.app.clone_source.aligned = false;
+    let below_before = w.app.doc.layers[below].pixels.clone();
+    w.pen_path(&[[510.0, 210.0], [515.0, 210.0]], true);
+    w.pen_lift([515.0, 210.0]);
+    assert_eq!(at(&w, above, 510, 210), green);
+    assert!(w.app.doc.layers[below].pixels == below_before);
+    // Heal brings the same texture, measured against what shows below the
+    // dab: over the square itself it repaints the square's own color.
+    w.app.brush.blend = crate::brush::Blend::Heal;
+    w.pen_path(&[[220.0, 220.0], [222.0, 220.0]], true);
+    w.pen_lift([222.0, 220.0]);
+    let healed = at(&w, above, 221, 220);
+    for c in 0..3 {
+        assert!(
+            (i32::from(healed[c]) - i32::from(green[c])).abs() <= 2,
+            "{healed:?}"
+        );
+    }
+    w.app.undo();
+    w.finish_geometry();
+    assert_eq!(at(&w, above, 221, 220)[3], 0);
+}
+
+#[test]
 fn the_clone_brush_copies_from_an_alt_clicked_source_and_stays_aligned() {
     let mut w = shape_workspace();
     w.app.brush.blend = crate::brush::Blend::Clone;
