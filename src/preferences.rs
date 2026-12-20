@@ -71,6 +71,9 @@ pub struct Preferences {
     /// Show transparent canvas areas as a checkerboard instead of white paper.
     #[serde(default)]
     pub show_transparency: bool,
+    /// The composition guide over the canvas.
+    #[serde(default)]
+    pub composition: crate::composition::Guide,
     #[serde(default)]
     pub tools: ToolPrefs,
     #[serde(default)]
@@ -295,6 +298,12 @@ mod tests {
             },
             welcome: false,
             show_transparency: true,
+            composition: crate::composition::Guide {
+                shown: true,
+                kind: crate::composition::Kind::GoldenSpiral,
+                turn: 3,
+                opacity: 0.5,
+            },
             tools: ToolPrefs {
                 brush_group: crate::brush::BrushGroup::Airbrush,
                 ..Default::default()

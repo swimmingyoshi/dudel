@@ -32,6 +32,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-canvas-size",
     "--capture-color-brush",
     "--capture-color-picker",
+    "--capture-composition",
     "--capture-command-search",
     "--capture-eraser",
     "--capture-export",
@@ -938,6 +939,13 @@ pub(crate) fn prepare(
         app.flush_render_queue();
         app.enter_quick_mask();
         app.flush_render_queue();
+    }
+    if mode == "--capture-composition" {
+        app.composition = crate::composition::Guide {
+            shown: true,
+            kind: crate::composition::Kind::GoldenSpiral,
+            ..Default::default()
+        };
     }
     if matches!(mode, "--capture-color-picker" | "--capture-color-brush") {
         app.recent_colors = vec![

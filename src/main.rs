@@ -100,6 +100,7 @@ use wayland_pen as native_pen;
 mod clone_source;
 mod command_search;
 mod commands;
+mod composition;
 mod crash_report;
 mod editing_feedback;
 mod layer_batch;
@@ -594,6 +595,8 @@ struct Dudel {
     reference_layers: reference_layers::State,
     /// View > Show transparency: checkerboard instead of white paper.
     show_transparency: bool,
+    /// The composition guide over the canvas.
+    composition: composition::Guide,
     /// Height of the color area under the tool settings; None uses a default.
     color_height: Option<f32>,
     recovery_timer: std::time::Instant,
@@ -910,6 +913,7 @@ impl Default for Dudel {
             model_turn: None,
             reference_layers: Default::default(),
             show_transparency: false,
+            composition: Default::default(),
             color_height: None,
             recovery_timer: std::time::Instant::now(),
             recovery_saved: None,
@@ -1103,6 +1107,7 @@ impl Dudel {
         self.show_welcome = p.welcome;
         self.whats_new.seen = p.seen_version;
         self.set_show_transparency(p.show_transparency);
+        self.composition = p.composition;
         self.lasso = p.tools.lasso;
         self.gradient = p.tools.gradient.clone();
         // The current brush decides the group, so the two never disagree.
@@ -1177,6 +1182,7 @@ impl Dudel {
             welcome: self.show_welcome,
             seen_version: self.whats_new.seen.clone(),
             show_transparency: self.show_transparency,
+            composition: self.composition,
             tools: preferences::ToolPrefs {
                 lasso: self.lasso,
                 gradient: self.gradient.clone(),

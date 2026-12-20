@@ -868,6 +868,7 @@ impl Dudel {
             self.command_menu_item(ui, crate::commands::Action::Transparency);
             // Beside Flip view: other ways of looking at the artwork afresh.
             self.value_view_menu(ui);
+            self.composition_menu(ui);
             if self.extras.focus_mode {
                 self.command_menu_item(ui, crate::commands::Action::FocusMode);
             }

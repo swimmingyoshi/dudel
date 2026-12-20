@@ -1,4 +1,4 @@
-use crate::{Dudel, storage};
+use crate::Dudel;
 use eframe::egui;
 use std::{path::Path, sync::Arc};
 
@@ -59,19 +59,17 @@ impl References {
 }
 
 fn decode(path: &Path) -> Result<egui::ColorImage, String> {
-    // Reuse bounded PNG decoding, then retain only a display-sized reference.
-    let mut doc = storage::import_png(path)?;
-    let rgba = image::RgbaImage::from_raw(
-        doc.width as u32,
-        doc.height as u32,
-        std::mem::take(&mut doc.layers[0].pixels).into_vec(),
-    )
-    .ok_or("Invalid reference pixels")?;
-    let factor = (1536.0 / doc.width.max(doc.height) as f32).min(1.0);
+    // Any image format Dudel opens, with its size limits; only a
+    // display-sized copy is kept.
+    let raster = crate::image_paste::decode(path)?;
+    let (width, height) = (raster.width, raster.height);
+    let rgba = image::RgbaImage::from_raw(width as u32, height as u32, raster.rgba)
+        .ok_or("Invalid reference pixels")?;
+    let factor = (1536.0 / width.max(height) as f32).min(1.0);
     let resized = image::imageops::resize(
         &rgba,
-        (doc.width as f32 * factor).round().max(1.0) as u32,
-        (doc.height as f32 * factor).round().max(1.0) as u32,
+        (width as f32 * factor).round().max(1.0) as u32,
+        (height as f32 * factor).round().max(1.0) as u32,
         image::imageops::FilterType::Triangle,
     );
     Ok(egui::ColorImage::from_rgba_unmultiplied(
@@ -115,13 +113,14 @@ impl Dudel {
                 if ui
                     .add_enabled(
                         self.references.images.len() < 4,
-                        egui::Button::new("+ Add PNG…"),
+                        egui::Button::new("+ Add image…"),
                     )
                     .clicked()
                 {
                     let ctx = ctx.clone();
                     self.ask_open_file(
-                        rfd::AsyncFileDialog::new().add_filter("PNG reference", &["png"]),
+                        rfd::AsyncFileDialog::new()
+                            .add_filter("Images", &crate::image_paste::EXTENSIONS),
                         move |app, path| match decode(&path) {
                             Ok(image) => {
                                 let name = path
@@ -158,7 +157,7 @@ impl Dudel {
                 self.model_view.open = true;
             }
             if self.references.images.is_empty() {
-                ui.label("Add a visual reference to keep beside your painting; click it to pick a color. Up to four PNGs per session; references are separate from the project.");
+                ui.label("Add a visual reference to keep beside your painting; click it to pick a color. Up to four images (PNG, JPEG, WebP, BMP or GIF) per session; references are separate from the project.");
                 return;
             }
             egui::ComboBox::from_id_salt("reference chooser")
@@ -252,5 +251,25 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), before);
         std::fs::write(&path, b"not a PNG").unwrap();
         assert!(decode(&path).is_err());
+    }
+
+    #[test]
+    fn references_open_every_image_format_dudel_reads() {
+        let directory = tempfile::tempdir().unwrap();
+        let pixels: Vec<u8> = [200u8, 40, 10].repeat(6 * 4);
+        for (extension, format) in [
+            ("jpg", image::ImageFormat::Jpeg),
+            ("webp", image::ImageFormat::WebP),
+            ("bmp", image::ImageFormat::Bmp),
+            ("gif", image::ImageFormat::Gif),
+        ] {
+            let path = directory.path().join(format!("reference.{extension}"));
+            image::save_buffer_with_format(&path, &pixels, 6, 4, image::ColorType::Rgb8, format)
+                .unwrap();
+            let decoded = decode(&path).unwrap_or_else(|e| panic!("{extension}: {e}"));
+            assert_eq!(decoded.size, [6, 4], "{extension}");
+            let p = decoded.pixels[0];
+            assert!(p.r() > 150 && p.g() < 90, "{extension}: {p:?}");
+        }
     }
 }

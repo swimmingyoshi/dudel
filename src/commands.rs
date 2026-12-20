@@ -54,6 +54,7 @@ pub(crate) enum Action {
     Transparency,
     Panels,
     ValueCheck,
+    CompositionGuide,
     Squint,
     FocusMode,
     HistoryScrubber,
@@ -374,6 +375,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         Action::ValueCheck
     ),
     command!(
+        "view.composition",
+        "Show composition guide",
+        "",
+        "rule of thirds golden ratio spiral diagonals center overlay",
+        Action::CompositionGuide
+    ),
+    command!(
         "view.squint",
         "Squint (blur)",
         "Shift+Y",
@@ -689,6 +697,7 @@ impl Dudel {
                     Action::Panels => self.show_panels,
                     Action::Transparency => self.show_transparency,
                     Action::ValueCheck => self.value_view.gray,
+                    Action::CompositionGuide => self.composition.shown,
                     Action::Squint => self.value_view.squint,
                     Action::FocusMode => self.focus,
                     Action::FlipView => self.mirror,
@@ -881,6 +890,14 @@ impl Dudel {
             Action::Transparency => self.set_show_transparency(!self.show_transparency),
             Action::Panels => self.show_panels = !self.show_panels,
             Action::ValueCheck => self.value_view.gray = !self.value_view.gray,
+            Action::CompositionGuide => {
+                self.composition.shown = !self.composition.shown;
+                self.status = if self.composition.shown {
+                    format!("{} guide shown", self.composition.kind.name())
+                } else {
+                    "Composition guide hidden".into()
+                };
+            }
             Action::Squint => self.value_view.squint = !self.value_view.squint,
             Action::FocusMode => self.toggle_focus(),
             Action::HistoryScrubber => self.history_scrubber_open = true,

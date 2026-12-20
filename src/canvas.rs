@@ -1875,6 +1875,7 @@ impl Dudel {
         }
         let dimensions = [self.doc.width, self.doc.height];
         crate::guides::paint_grid(&painter, view, dimensions, self.grid);
+        crate::composition::paint(&painter, view, dimensions, &self.composition);
         self.paint_affine_handles(&painter, *view);
         self.paint_reference_handles(&painter, *view);
         self.paint_vector_pick(&painter, *view);

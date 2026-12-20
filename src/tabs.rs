@@ -1461,7 +1461,7 @@ mod tests {
     const SHARED: &str = "\
         shortcuts shortcut_editor command_search theme theme_editor interface ui_layout timelapse \
         performance capture brush color mask_colors palette palette_assist tool lasso \
-        gradient brush_group group_presets eraser_own picker_skips_references picker_current_layer timeline_thumbs shapes shape_stroke eraser_brush eraser_swap \
+        gradient brush_group group_presets eraser_own picker_skips_references picker_current_layer timeline_thumbs composition shapes shape_stroke eraser_brush eraser_swap \
         group_live fill_tolerance fill_options fill_source selection_shape \
         selection_combine selection_feather selection_wand affine_settings \
         transform_mode brush_live_preview brush_studio preference_recovery \

@@ -463,6 +463,18 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       other layers keep 40 px.
 - [ ] Not yet: a resizable timeline panel that picks the size itself.
 
+## Composition guides and reference formats (2026-12-20)
+
+- [x] **View > Composition guide**: rule of thirds, golden ratio, golden
+      spiral (four turns; laid along the canvas's long side and stretched
+      to it), diagonals with their square-on lines, and center lines, at
+      their own opacity (`src/composition.rs`). View only, a preference,
+      and a command (`view.composition`) without a default key.
+- [x] The References window's **+ Add image…** opens PNG, JPEG, WebP, BMP
+      and GIF through `image_paste::decode`, like Layer > Add reference
+      image…; it was PNG only.
+- [ ] Not yet: custom guide ratios and a guide that follows a crop.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:

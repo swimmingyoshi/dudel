@@ -1060,6 +1060,12 @@ These helpers wait until you use them. Turn off any you do not want in
   to judge light and dark apart from color; **Squint** (**Shift+Y**) blurs
   it to judge the big shapes. Both are in **View** and change only what you
   see; while the pen is down the colors show.
+- **Composition guide** (**View > Composition guide**): Rule of thirds,
+  Golden ratio, Golden spiral (**Turn the spiral** winds it into another
+  corner), Diagonals or Center lines over the canvas, with their own
+  opacity. **Show composition guide** in command search turns it on and off;
+  give it a shortcut in the shortcut editor. Only the view shows it; exports
+  never do.
 - **History scrubber** (**Edit**, **Ctrl+Shift+H**): drag the slider back
   through your undo steps and forward again. Painting after going back
   replaces the steps ahead.
