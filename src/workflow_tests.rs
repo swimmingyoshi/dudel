@@ -7645,3 +7645,26 @@ fn the_clone_brush_copies_from_an_alt_clicked_source_and_stays_aligned() {
     assert_ne!(at(&w, 508, 232), green);
     assert_eq!(at(&w, 510, 210), green);
 }
+
+#[test]
+fn recent_colors_show_under_the_current_color_and_the_picker_can_read_one_layer() {
+    let mut w = Workspace::sized([1600.0, 1000.0]);
+    w.app.recent_colors = vec![[200, 30, 30], [30, 200, 30], [30, 30, 200]];
+    w.settle();
+    let second: egui::Rect = w
+        .ctx
+        .data(|d| d.get_temp(egui::Id::new(("recent color", 1))))
+        .expect("the Color palette shows recent colors");
+    w.click(second.center());
+    assert_eq!(w.app.color, [30, 200, 30]);
+    w.side_button(second.center());
+    w.click(w.text("Clear recent colors"));
+    assert!(w.app.recent_colors.is_empty());
+
+    w.app.select_tool(crate::tools::Tool::Picker);
+    w.settle();
+    w.click(w.text("Current layer"));
+    assert!(w.app.picker_current_layer);
+    w.click(w.text("All layers"));
+    assert!(!w.app.picker_current_layer);
+}

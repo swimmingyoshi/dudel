@@ -205,6 +205,9 @@ impl Dudel {
     /// image beside it. References are left out if the Picker says so, and an
     /// animation gives the frame on screen without its onion skin.
     pub(crate) fn pick_visible_color(&mut self, at: egui::Pos2) -> Option<[u8; 3]> {
+        if self.picker_current_layer {
+            return self.pick_layer_color(at);
+        }
         let references = !self.picker_skips_references;
         let size = egui::vec2(self.doc.width as f32, self.doc.height as f32);
         if at.x < 0.0 || at.y < 0.0 || at.x >= size.x || at.y >= size.y {
@@ -221,6 +224,48 @@ impl Dudel {
             .as_ref()
             .unwrap_or(base)
             .pick_color(at.x as usize, at.y as usize)
+    }
+    /// The current layer's own color at a document point, ignoring every
+    /// other layer and its opacity: None where it is see-through. A folder
+    /// gives its contents drawn together.
+    pub(crate) fn pick_layer_color(&self, at: egui::Pos2) -> Option<[u8; 3]> {
+        let doc = &self.doc;
+        if at.x < 0.0 || at.y < 0.0 || at.x >= doc.width as f32 || at.y >= doc.height as f32 {
+            return None;
+        }
+        let (x, y) = (at.x as usize, at.y as usize);
+        let layer = doc.layers.get(doc.active)?;
+        if layer.adjustment.is_some() || layer.display_reference.is_some() {
+            return None;
+        }
+        if !layer.folder {
+            let [r, g, b, a] = layer.pixels.rgba_at(doc.width, x, y);
+            return (a > 0).then_some([r, g, b]);
+        }
+        let block = doc.block(doc.active);
+        let depth = layer.depth;
+        let mut part = doc.clone();
+        part.layers = doc.layers[block.start..block.end - 1]
+            .iter()
+            .filter(|l| l.display_reference.is_none())
+            .cloned()
+            .map(|mut l| {
+                l.depth -= depth + 1;
+                l
+            })
+            .collect();
+        if part.layers.is_empty() {
+            return None;
+        }
+        part.active = 0;
+        part.selection = None;
+        part.animation = None;
+        let [r, g, b, a] = part
+            .composite_bounds_checked([x, y, x + 1, y + 1], true, || Ok(()))
+            .ok()?
+            .try_into()
+            .ok()?;
+        (a > 0).then_some([r, g, b])
     }
     pub(crate) fn reference_margin_shapes(&self, view: crate::view::View) -> Vec<egui::Shape> {
         self.reference_margin_shapes_with(view, |_| false)

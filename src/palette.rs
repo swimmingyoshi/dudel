@@ -141,6 +141,7 @@ impl Dudel {
             }
         });
         self.palette_current_color_ui(ui);
+        self.recent_colors_row(ui, 20.0);
         eframe::egui::CollapsingHeader::new("Color sphere")
             .id_salt("color sphere")
             .show(ui, |ui| {
@@ -179,7 +180,13 @@ impl Dudel {
     fn compact_palette_rows(&mut self, ui: &mut eframe::egui::Ui) {
         use crate::color_wheel::{self, color32};
         use eframe::egui;
-        let size = (ui.available_height() - 78.0)
+        // The recent colors' row takes room from the wheel.
+        let recent = if self.recent_colors.is_empty() {
+            0.0
+        } else {
+            22.0
+        };
+        let size = (ui.available_height() - 78.0 - recent)
             .clamp(80.0, 168.0)
             .min(ui.available_width());
         ui.vertical_centered(|ui| {
@@ -188,6 +195,7 @@ impl Dudel {
             }
         });
         self.palette_current_color_ui(ui);
+        self.recent_colors_row(ui, 18.0);
         ui.horizontal(|ui| {
             ui.menu_button("Swatches", |ui| {
                 ui.set_width(240.0);
@@ -206,6 +214,56 @@ impl Dudel {
                 {
                     self.color = color;
                 }
+            }
+        });
+    }
+
+    /// The colors painted with most recently, newest first, in one row of
+    /// `swatch`-sized squares: as many as fit. Right-click clears them.
+    pub(crate) fn recent_colors_row(&mut self, ui: &mut eframe::egui::Ui, swatch: f32) {
+        use crate::color_wheel::{self, color32};
+        use eframe::egui;
+        if self.recent_colors.is_empty() {
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+            let fit = ((ui.available_width() + 3.0) / (swatch + 3.0))
+                .floor()
+                .max(1.0) as usize;
+            let mut clear = false;
+            for (index, color) in self.recent_colors.clone().into_iter().take(fit).enumerate() {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(swatch, swatch), egui::Sense::click());
+                // Where each swatch is, for tests to click.
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(egui::Id::new(("recent color", index)), rect));
+                ui.painter().rect_filled(rect, 3.0, color32(color));
+                if color == self.color {
+                    ui.painter().rect_stroke(
+                        rect,
+                        3.0,
+                        egui::Stroke::new(1.5_f32, ui.visuals().strong_text_color()),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let response = response.on_hover_text(format!(
+                    "Recent: #{} (right-click to clear)",
+                    color_wheel::hex(color)
+                ));
+                if response.clicked() {
+                    self.color = color;
+                }
+                response.context_menu(|ui| {
+                    if ui.button("Clear recent colors").clicked() {
+                        clear = true;
+                        ui.close();
+                    }
+                });
+            }
+            if clear {
+                self.recent_colors.clear();
+                self.status = "Recent colors cleared".into();
             }
         });
     }
@@ -237,25 +295,7 @@ impl Dudel {
     }
 
     fn palette_swatches_ui(&mut self, ui: &mut eframe::egui::Ui) {
-        use crate::color_wheel::{self, color32};
         use eframe::egui;
-        if !self.recent_colors.is_empty() {
-            ui.label(egui::RichText::new("Recent").small().weak());
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-                for color in self.recent_colors.clone() {
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
-                    ui.painter().rect_filled(rect, 3.0, color32(color));
-                    if response
-                        .on_hover_text(format!("#{}", color_wheel::hex(color)))
-                        .clicked()
-                    {
-                        self.color = color;
-                    }
-                }
-            });
-        }
         ui.label(egui::RichText::new("Swatches").small().weak());
         let mut remove = None;
         ui.horizontal_wrapped(|ui| {

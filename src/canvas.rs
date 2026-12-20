@@ -1082,7 +1082,13 @@ impl Dudel {
                     }
                 } else if let Some(color) = self.pick_visible_color(at) {
                     self.color = color;
-                    self.status = "Color sampled from the canvas".into();
+                    self.status = if self.picker_current_layer {
+                        "Color sampled from the current layer".into()
+                    } else {
+                        "Color sampled from the canvas".into()
+                    };
+                } else if self.picker_current_layer {
+                    self.status = "The current layer is see-through here".into();
                 }
                 self.finish_painted_stroke();
                 continue;

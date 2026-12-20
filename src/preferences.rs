@@ -156,6 +156,9 @@ pub struct ToolPrefs {
     /// Pick colors from the artwork only, not from reference images.
     #[serde(default)]
     pub picker_skips_references: bool,
+    /// Pick from the current layer alone.
+    #[serde(default)]
+    pub picker_current_layer: bool,
     /// Shapes for the Brush and Eraser, and hold to snap.
     #[serde(default)]
     pub shapes: crate::shape_stroke::Options,

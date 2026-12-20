@@ -672,7 +672,15 @@ sides as one undo step, and Escape restores both. The driving selection remains
 selected afterward. Turn **Mirror pair** off for an ordinary one-sided edit.
 
 **G** selects Fill (tap again for gradients) and **I** selects Picker. **Alt+click** temporarily samples a
-visible color. **Help > Keyboard shortcuts** lists the full bindings.
+visible color. The Picker's options choose what it samples: **All layers** takes
+the color you see, and **Current layer** takes the current layer's own color at
+full strength, ignoring the layers above and below it and its opacity (nothing
+is picked where that layer is see-through). **Help > Keyboard shortcuts** lists
+the full bindings.
+
+The colors you painted with most recently sit in a row under the current color
+in the Color palette, in every interface style; click one to use it again, or
+right-click for **Clear recent colors**.
 
 To draw from a picture, use **Layer > Add reference image…** (or the layer
 toolbar's **⋯** menu). References are listed with the layers but are never

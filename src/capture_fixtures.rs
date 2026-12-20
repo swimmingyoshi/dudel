@@ -939,6 +939,16 @@ pub(crate) fn prepare(
         app.enter_quick_mask();
         app.flush_render_queue();
     }
+    if matches!(mode, "--capture-color-picker" | "--capture-color-brush") {
+        app.recent_colors = vec![
+            [230, 80, 70],
+            [240, 180, 60],
+            [90, 170, 140],
+            [70, 110, 200],
+            [160, 100, 190],
+            [40, 40, 48],
+        ];
+    }
     if mode == "--capture-touch-settings" {
         app.settings_open = true;
         app.settings_section = crate::settings_ui::page::PEN;

@@ -329,10 +329,19 @@ impl Dudel {
                     },
                 );
                 if raster {
-                    let mut references = !self.picker_skips_references;
-                    ui.checkbox(&mut references, "Pick from reference images")
-                        .on_hover_text("Takes the image's own color, however faint the reference is. Turn off to pick the artwork under a reference you trace.");
-                    self.picker_skips_references = !references;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Sample");
+                        ui.selectable_value(&mut self.picker_current_layer, false, "All layers")
+                            .on_hover_text("The color you see, every visible layer together");
+                        ui.selectable_value(&mut self.picker_current_layer, true, "Current layer")
+                            .on_hover_text("The current layer's own color, at full strength, ignoring the layers above and below. Picks nothing where the layer is see-through.");
+                    });
+                    ui.add_enabled_ui(!self.picker_current_layer, |ui| {
+                        let mut references = !self.picker_skips_references;
+                        ui.checkbox(&mut references, "Pick from reference images")
+                            .on_hover_text("Takes the image's own color, however faint the reference is. Turn off to pick the artwork under a reference you trace.");
+                        self.picker_skips_references = !references;
+                    });
                 }
             }
             Tool::Lasso => {

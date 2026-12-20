@@ -1941,6 +1941,43 @@ mod tests {
     }
 
     #[test]
+    fn the_picker_can_read_the_current_layer_alone() {
+        let mut app = Dudel {
+            doc: crate::document::Document::new(8, 8),
+            ..Default::default()
+        };
+        app.doc.layers[0].pixels = [200, 0, 0, 255].repeat(64).into();
+        let mut ink = crate::document::Layer::raster("Ink".into(), 8, 8);
+        ink.pixels
+            .writer()
+            .rgba_mut(2 * 8 + 2)
+            .copy_from_slice(&[0, 0, 255, 128]);
+        ink.opacity = 0.5;
+        app.doc.layers.push(ink);
+        app.doc.active = 1;
+        let at = pos2(2.5, 2.5);
+        let seen = app.pick_visible_color(at).unwrap();
+        assert!(seen[0] > 100 && seen[2] > 20, "blended: {seen:?}");
+        app.picker_current_layer = true;
+        assert_eq!(app.pick_visible_color(at), Some([0, 0, 255]));
+        // See-through on the layer, and beside the canvas: nothing.
+        assert_eq!(app.pick_visible_color(pos2(5.5, 5.5)), None);
+        assert_eq!(app.pick_visible_color(pos2(-3.0, 2.0)), None);
+        // A folder gives its contents drawn together.
+        let mut folder = crate::document::Layer::new_folder("Folder".into());
+        app.doc.layers[1].depth = 1;
+        folder.opacity = 0.2;
+        app.doc.layers.push(folder);
+        app.doc.active = 2;
+        app.doc.validate().unwrap();
+        let [r, g, b] = app.pick_visible_color(at).unwrap();
+        assert_eq!((r, g), (0, 0));
+        assert!(b > 200, "{b}");
+        app.doc.active = 0;
+        assert_eq!(app.pick_visible_color(at), Some([200, 0, 0]));
+    }
+
+    #[test]
     fn deleted_references_and_images_come_back_with_undo() {
         let (mut app, _) = app_with_reference();
         let id = app.reference_layers.layers[0].id;

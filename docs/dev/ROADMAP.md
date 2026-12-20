@@ -435,6 +435,18 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       keeping a layer shared across frames as one background layer instead
       of a copy per frame on import.
 
+## Recent colors and current-layer picking (2026-12-20)
+
+- [x] A row of recent colors under the current color in the Color palette,
+      the compact palette and Float's color popover (as many as fit,
+      newest first); right-click clears them. They no longer sit only
+      below the swatches.
+- [x] Picker option **Sample: All layers / Current layer**. Current layer
+      reads the layer's own straight color, ignoring opacity and the other
+      layers; a folder gives its contents drawn together. Applies to the
+      Picker, Alt+click and the pen's side button.
+- [ ] Not yet: a sampling size (3×3, 5×5 average).
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:

@@ -234,6 +234,8 @@ struct Dudel {
     eraser_own: bool,
     /// The Picker takes the artwork's colors only, not reference images'.
     picker_skips_references: bool,
+    /// The Picker reads the current layer alone.
+    picker_current_layer: bool,
     /// Line, Rectangle or Ellipse for the Brush and Eraser, and hold to snap.
     shapes: shape_stroke::Options,
     /// The shape the open Brush or Eraser contact is dragging or snapping.
@@ -646,6 +648,7 @@ impl Default for Dudel {
             group_live: Default::default(),
             eraser_own: false,
             picker_skips_references: false,
+            picker_current_layer: false,
             shapes: Default::default(),
             shape_stroke: None,
             eraser_brush: tools::default_eraser(),
@@ -1102,6 +1105,7 @@ impl Dudel {
         self.locations = p.storage;
         self.eraser_own = p.tools.eraser_own;
         self.picker_skips_references = p.tools.picker_skips_references;
+        self.picker_current_layer = p.tools.picker_current_layer;
         self.shapes = p.tools.shapes;
         if let Some(eraser) = p.tools.eraser.filter(|e| e.validate().is_ok()) {
             self.eraser_brush = eraser;
@@ -1173,6 +1177,7 @@ impl Dudel {
                 group_presets: self.group_presets.clone(),
                 eraser_own: self.eraser_own,
                 picker_skips_references: self.picker_skips_references,
+                picker_current_layer: self.picker_current_layer,
                 shapes: self.shapes,
                 eraser: eraser.validate().is_ok().then(|| eraser.clone()),
             },
