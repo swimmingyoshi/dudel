@@ -7,6 +7,7 @@ pub mod abr;
 pub mod adjustment;
 pub mod affine;
 pub mod animation;
+pub mod aseprite;
 pub mod background;
 pub mod binary_project;
 pub mod blend;

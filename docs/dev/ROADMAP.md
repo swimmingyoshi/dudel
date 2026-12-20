@@ -406,6 +406,22 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       pressure controls), dual brushes and textures; tips larger than
       128 px; Clip Studio `.sut` and Procreate `.brushset`.
 
+## Aseprite import (2026-12-20)
+
+- [x] `.aseprite` / `.ase` open through File > Open, File > Import and
+      drag and drop, as a background load with an import report
+      (`dudel_core::aseprite`). One frame gives a layered picture; several
+      give an animation with a top-level folder per frame (empty layers and
+      groups skipped, an empty frame kept as an empty layer). Frame rate is
+      1000 / shortest duration, holds round to it, and a note says when
+      that changed timings. Linked cels share their pixel storage.
+      Background layers ignore the transparent index, as Aseprite does.
+      All 20 sprites in `aseprite/tests/sprites` read; the ignored test
+      `reads_real_aseprite_files` reads every file in `DUDEL_ASE_DIR`.
+- [ ] Not yet: Aseprite export, tags as named ranges, tilemaps, slices,
+      cel z-index, and keeping a layer shared across frames as one
+      background layer instead of a copy per frame.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:

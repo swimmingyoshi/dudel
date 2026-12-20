@@ -109,7 +109,9 @@ pub(crate) enum Dropped {
 pub(crate) fn classify(path: PathBuf) -> Dropped {
     match extension(&path).as_deref() {
         _ if is_image(&path) => Dropped::Image(path),
-        Some("dudel" | "clip" | "psd" | "psb" | "didx") => Dropped::Project(path),
+        Some("dudel" | "clip" | "psd" | "psb" | "didx" | "aseprite" | "ase") => {
+            Dropped::Project(path)
+        }
         Some("zip") => Dropped::Package(path),
         Some("dudelbrushes" | "dudelbrush" | "abr") => Dropped::Brushes(path),
         Some("dudelpalette") => Dropped::Palette(path),

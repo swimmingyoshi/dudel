@@ -470,6 +470,9 @@ impl Dudel {
                 if menu_item(ui, "Photoshop document (.psd, .psb)…", "", true) {
                     self.import_psd();
                 }
+                if menu_item(ui, "Aseprite sprite (.aseprite, .ase)…", "", true) {
+                    self.import_aseprite();
+                }
                 if menu_item(ui, "Images as layers…", "", self.doc.has_room(1, 1)) {
                     self.import_png_layer();
                 }

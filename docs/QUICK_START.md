@@ -379,6 +379,15 @@ In the timeline, drag a frame's cell left or right to move that frame; a line
 shows where it will land. Right-click a cell for **Move earlier** and **Move
 later**. A folder frame moves with everything inside it, and Undo puts it back.
 
+**Aseprite sprites** (`.aseprite`, `.ase`) open with **File > Open**, **File >
+Import > Aseprite sprite…** or by dropping them on the window. A sprite with
+several frames opens as an animation: each frame becomes a folder holding that
+frame's layers, and each frame's duration becomes its hold at one frame rate
+for the whole sprite. Layer names, groups, visibility, opacity and blend modes
+come along; linked cels share their pixels. Indexed and grayscale sprites become
+RGB. Tags, slices and tilemap layers are not brought over; the Import details
+window lists what was left out. Save the result as a Dudel project.
+
 The blend list has 26 modes in the usual groups (darken, lighten, contrast,
 comparative and color component modes). Hover it and scroll, or press Up/Down,
 to step through modes and judge each one on the canvas.

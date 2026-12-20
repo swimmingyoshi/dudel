@@ -15,6 +15,7 @@ enum LoadKind {
     Clip,
     ClipPreview,
     Psd,
+    Aseprite,
     Recovery,
 }
 pub struct LoadJob {
@@ -37,25 +38,30 @@ impl Dudel {
             self.status = "Opening .didx files requires --experimental-indexed-storage".into();
             return;
         }
-        let kind = if indexed {
-            LoadKind::Indexed
-        } else if png {
-            LoadKind::Png
-        } else if path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("clip"))
-        {
-            LoadKind::Clip
-        } else if path
-            .extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case("psd") || s.eq_ignore_ascii_case("psb"))
-        {
-            LoadKind::Psd
-        } else {
-            LoadKind::Project
-        };
+        let kind =
+            if indexed {
+                LoadKind::Indexed
+            } else if png {
+                LoadKind::Png
+            } else if path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("clip"))
+            {
+                LoadKind::Clip
+            } else if path
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case("psd") || s.eq_ignore_ascii_case("psb"))
+            {
+                LoadKind::Psd
+            } else if path.extension().and_then(|s| s.to_str()).is_some_and(|s| {
+                s.eq_ignore_ascii_case("aseprite") || s.eq_ignore_ascii_case("ase")
+            }) {
+                LoadKind::Aseprite
+            } else {
+                LoadKind::Project
+            };
         if indexed {
             self.indexed_session = None;
         }
@@ -82,7 +88,7 @@ impl Dudel {
             }
             match kind {
                 LoadKind::Png => storage::import_png(&worker_path),
-                LoadKind::Clip | LoadKind::ClipPreview | LoadKind::Psd => {
+                LoadKind::Clip | LoadKind::ClipPreview | LoadKind::Psd | LoadKind::Aseprite => {
                     let canceled = || worker_cancel.load(Ordering::Relaxed);
                     let imported = match kind {
                         LoadKind::Clip => {
@@ -91,6 +97,7 @@ impl Dudel {
                         LoadKind::ClipPreview => {
                             crate::clip_metadata::import_preview(&worker_path, &canceled)
                         }
+                        LoadKind::Aseprite => crate::aseprite::import(&worker_path, &canceled),
                         _ => crate::psd_import::import(&worker_path, &canceled),
                     }?;
                     *worker_notes
@@ -161,6 +168,9 @@ impl Dudel {
                         }
                         LoadKind::Psd => {
                             "PSD imported — see Import details and save as a Dudel project"
+                        }
+                        LoadKind::Aseprite => {
+                            "Aseprite sprite imported — see Import details and save as a Dudel project"
                         }
                         LoadKind::Project => "Project opened",
                         LoadKind::Indexed => "Experimental indexed project opened",
@@ -451,5 +461,92 @@ mod tests {
         assert_eq!(app.zoom, 4.0);
         assert_eq!(app.pan, crate::egui::vec2(12.0, 7.0));
         assert!(app.mirror && !app.auto_fit);
+    }
+
+    /// A two-frame RGBA Aseprite file: a 2 x 2 canvas with one layer whose
+    /// pixel moves, the second frame held twice as long.
+    fn aseprite_file() -> Vec<u8> {
+        let chunk = |kind: u16, body: &[u8]| {
+            let mut out = Vec::new();
+            out.extend((body.len() as u32 + 6).to_le_bytes());
+            out.extend(kind.to_le_bytes());
+            out.extend(body);
+            out
+        };
+        let mut layer = vec![1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0];
+        layer.extend(4u16.to_le_bytes());
+        layer.extend(b"Ship");
+        let cel = |x: i16| {
+            let mut b = Vec::new();
+            b.extend(0u16.to_le_bytes());
+            b.extend(x.to_le_bytes());
+            b.extend(0i16.to_le_bytes());
+            b.push(255);
+            b.extend(0u16.to_le_bytes());
+            b.extend([0; 7]);
+            b.extend(1u16.to_le_bytes());
+            b.extend(1u16.to_le_bytes());
+            b.extend([255, 0, 0, 255]);
+            chunk(0x2005, &b)
+        };
+        let mut out = vec![0; 128];
+        out[4..6].copy_from_slice(&0xA5E0u16.to_le_bytes());
+        out[6..8].copy_from_slice(&2u16.to_le_bytes());
+        out[8..10].copy_from_slice(&2u16.to_le_bytes());
+        out[10..12].copy_from_slice(&2u16.to_le_bytes());
+        out[12..14].copy_from_slice(&32u16.to_le_bytes());
+        out[14] = 1;
+        for (duration, chunks) in [
+            (100u16, vec![chunk(0x2004, &layer), cel(0)]),
+            (200, vec![cel(1)]),
+        ] {
+            let body = chunks.concat();
+            out.extend((16 + body.len() as u32).to_le_bytes());
+            out.extend(0xF1FAu16.to_le_bytes());
+            out.extend((chunks.len() as u16).to_le_bytes());
+            out.extend(duration.to_le_bytes());
+            out.extend([0; 2]);
+            out.extend((chunks.len() as u32).to_le_bytes());
+            out.extend(body);
+        }
+        let size = out.len() as u32;
+        out[..4].copy_from_slice(&size.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn aseprite_sprites_open_as_animations_in_the_background() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ship.ASEPRITE");
+        std::fs::write(&path, aseprite_file()).unwrap();
+        let mut app = Dudel::default();
+        app.load_document(path, false);
+        crate::workflow_tests::finish_jobs(&mut app);
+        assert!(
+            app.status.starts_with("Aseprite sprite imported"),
+            "{}",
+            app.status
+        );
+        // Not tied to the .aseprite file: saving asks for a Dudel project.
+        assert_eq!(app.path, None);
+        assert_eq!([app.doc.width, app.doc.height], [2, 2]);
+        let animation = app.doc.animation.as_ref().expect("an animation");
+        assert_eq!(animation.fps, 10);
+        let holds: Vec<_> = app
+            .doc
+            .layers
+            .iter()
+            .filter(|l| l.depth == 0)
+            .map(|l| (l.name.as_str(), l.hold))
+            .collect();
+        assert_eq!(holds, [("Frame 1", 1), ("Frame 2", 2)]);
+        assert_eq!(app.doc.layers[2].pixels.rgba(1), [255, 0, 0, 255]);
+        assert!(app.import_report.notes.is_empty());
+        assert!(!app.import_report.details.is_empty());
+        // Dropped on the window, it opens the same way.
+        assert!(matches!(
+            crate::image_paste::classify("walk.ase".into()),
+            crate::image_paste::Dropped::Project(_)
+        ));
     }
 }

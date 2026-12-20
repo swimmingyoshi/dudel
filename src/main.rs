@@ -1035,7 +1035,8 @@ impl Dudel {
             rfd::AsyncFileDialog::new()
                 .add_filter("Dudel project", &["dudel"])
                 .add_filter("CSP raster canvas", &["clip"])
-                .add_filter("Photoshop document", &["psd", "psb"]),
+                .add_filter("Photoshop document", &["psd", "psb"])
+                .add_filter("Aseprite sprite", &["aseprite", "ase"]),
         );
         if self.experimental_indexed_storage {
             dialog = dialog.add_filter("Experimental indexed project", &["didx"]);
@@ -1231,6 +1232,13 @@ impl Dudel {
             locations::Kind::Projects,
             rfd::AsyncFileDialog::new().add_filter("CSP raster canvas", &["clip"]),
         );
+        self.ask_open_file(dialog, |app, path| {
+            app.open_in_tab(move |app| app.load_document(path, false));
+        });
+    }
+    fn import_aseprite(&mut self) {
+        let dialog =
+            rfd::AsyncFileDialog::new().add_filter("Aseprite sprite", &["aseprite", "ase"]);
         self.ask_open_file(dialog, |app, path| {
             app.open_in_tab(move |app| app.load_document(path, false));
         });
