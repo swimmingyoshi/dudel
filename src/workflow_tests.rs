@@ -7708,3 +7708,72 @@ fn the_timeline_draws_frames_at_the_chosen_size_and_the_canvas_shape() {
     w.click(w.text("Small"));
     assert_eq!(w.app.timeline_thumbs, crate::animation_ui::ThumbSize::Small);
 }
+
+#[test]
+fn polylines_are_tapped_point_by_point_then_finished_closed_or_canceled() {
+    let mut w = shape_workspace();
+    w.app.shapes.kind = dudel_core::shapes::StrokeShape::Polyline;
+    let tap = |w: &mut Workspace, p: [f32; 2]| {
+        w.pen_path(&[p], true);
+        w.pen_lift(p);
+        w.app.flush_render_queue();
+    };
+    let (a, b, c) = ([300.0f32, 250.0], [600.0, 250.0], [600.0, 450.0]);
+    for p in [a, b, c] {
+        tap(&mut w, p);
+    }
+    let near = |w: &Workspace, want: &[[f32; 2]]| {
+        let got = w.app.polyline.as_ref().unwrap().points();
+        got.len() == want.len()
+            && got
+                .iter()
+                .zip(want)
+                .all(|(g, p)| (g[0] - p[0]).abs() < 0.01 && (g[1] - p[1]).abs() < 0.01)
+    };
+    assert!(near(&w, &[a, b, c]));
+    assert_eq!(w.painted_pixels(), 0, "nothing is painted while tapping");
+    // Tapping the last point again finishes it open.
+    tap(&mut w, c);
+    assert!(w.app.polyline.is_none());
+    assert!(w.paint_near([450.0, 250.0], 2) > 0, "a to b");
+    assert!(w.paint_near([600.0, 350.0], 2) > 0, "b to c");
+    assert_eq!(w.paint_near([450.0, 350.0], 3), 0, "open: no c to a");
+    w.app.undo();
+    w.app.flush_render_queue();
+    assert_eq!(w.painted_pixels(), 0, "one undo takes it all");
+
+    // Tapping the first point closes it.
+    for p in [a, b, c, [a[0] + 3.0, a[1] + 2.0]] {
+        tap(&mut w, p);
+    }
+    assert!(w.app.polyline.is_none());
+    assert!(w.paint_near([450.0, 350.0], 2) > 0, "closed: c back to a");
+    w.app.undo();
+    w.app.flush_render_queue();
+
+    // Backspace takes a point back, Enter finishes, Esc cancels.
+    for p in [a, b, c] {
+        tap(&mut w, p);
+    }
+    w.key(egui::Key::Backspace, egui::Modifiers::NONE);
+    assert!(near(&w, &[a, b]));
+    w.key(egui::Key::Enter, egui::Modifiers::NONE);
+    w.app.flush_render_queue();
+    assert!(w.app.polyline.is_none());
+    assert!(w.paint_near([450.0, 250.0], 2) > 0);
+    assert_eq!(w.paint_near([600.0, 350.0], 3), 0, "the taken-back point");
+    w.app.undo();
+    w.app.flush_render_queue();
+    for p in [a, b] {
+        tap(&mut w, p);
+    }
+    w.key(egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(w.app.polyline.is_none());
+    w.app.flush_render_queue();
+    assert_eq!(w.painted_pixels(), 0);
+    // Changing tools drops an unfinished polyline.
+    tap(&mut w, a);
+    w.app.select_tool(crate::tools::Tool::Fill);
+    w.settle();
+    assert!(w.app.polyline.is_none());
+}

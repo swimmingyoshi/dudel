@@ -35,6 +35,25 @@ pub(crate) const HOLD_RANGE: std::ops::RangeInclusive<f32> = 0.3..=1.5;
 
 /// A pen moving less than this many screen pixels is holding still.
 const STILL: f32 = 6.0;
+/// A polyline tap this close to its first point, in screen pixels, closes it.
+const CLOSE: f32 = 10.0;
+
+/// A polyline being tapped out: its points so far and what paints it.
+#[derive(Clone)]
+pub(crate) struct Polyline {
+    points: Vec<[f32; 2]>,
+    /// The stroke settings of its first tap, for finishing it with Enter.
+    settings: crate::stroke_buffer::Settings,
+    template: Sample,
+    pressure: f32,
+    taps: u32,
+}
+impl Polyline {
+    #[cfg(test)]
+    pub(crate) fn points(&self) -> &[[f32; 2]] {
+        &self.points
+    }
+}
 
 /// One Brush or Eraser contact that may paint a shape.
 #[derive(Clone, Debug)]
@@ -57,6 +76,8 @@ enum Stage {
         constrain: bool,
         centered: bool,
     },
+    /// A polyline tap: nothing is painted; the pen's lift is a point.
+    Vertex { from: [f32; 2], constrain: bool },
     /// Painting freehand, watching for the pen to hold still.
     Watch {
         points: Vec<[f32; 2]>,
@@ -112,14 +133,20 @@ impl ShapeStroke {
         }
     }
     pub(crate) fn is_drag(&self) -> bool {
-        matches!(self.stage, Stage::Drag { .. })
+        matches!(self.stage, Stage::Drag { .. } | Stage::Vertex { .. })
+    }
+    fn mean_pressure(&self) -> f32 {
+        self.pressure / self.samples.max(1) as f32
     }
     fn feed(&mut self, at: [f32; 2], sample: Sample) {
         self.pen = at;
         self.template = sample;
         // Shapes take the pen's mean pressure: a dragged box should not get
         // thinner where the pen happened to press less.
-        if matches!(self.stage, Stage::Drag { .. } | Stage::Watch { .. }) {
+        if matches!(
+            self.stage,
+            Stage::Drag { .. } | Stage::Watch { .. } | Stage::Vertex { .. }
+        ) {
             self.pressure += sample.pressure;
             self.samples += 1;
         }
@@ -145,7 +172,7 @@ impl ShapeStroke {
                 grab,
                 ..
             } => Some(follow(shape, *center, *grab, self.pen)),
-            Stage::Watch { .. } => None,
+            Stage::Watch { .. } | Stage::Vertex { .. } => None,
         }
     }
     /// The shape's points as stroke samples, every `step` document pixels.
@@ -206,6 +233,15 @@ impl Dudel {
     pub(crate) fn begin_shape_stroke(&mut self, at: [f32; 2], sample: Sample, now: f64) {
         self.shape_stroke = if self.script_stroke.is_some() {
             None
+        } else if self.shapes.kind == StrokeShape::Polyline {
+            Some(ShapeStroke::new(
+                Stage::Vertex {
+                    from: at,
+                    constrain: false,
+                },
+                at,
+                sample,
+            ))
         } else if self.shapes.kind != StrokeShape::Freehand {
             Some(ShapeStroke::drag(&self.shapes, at, sample))
         } else if self.shapes.hold_to_snap {
@@ -231,6 +267,15 @@ impl Dudel {
         };
         shape.feed(at, sample);
         match &mut shape.stage {
+            Stage::Vertex { from, constrain } => {
+                *constrain = shift;
+                if end {
+                    let (from, constrain) = (*from, *constrain);
+                    let (pressure, template) = (shape.mean_pressure(), shape.template);
+                    self.polyline_tap(from, at, constrain, pressure, template);
+                }
+                true
+            }
             Stage::Drag { constrain, .. } => {
                 *constrain = shift;
                 if end {
@@ -321,7 +366,147 @@ impl Dudel {
                     self.repaint_snapped_shape();
                 }
             }
-            Stage::Drag { .. } => {}
+            Stage::Drag { .. } | Stage::Vertex { .. } => {}
+        }
+    }
+    /// A polyline tap lifted at `at` (pressed at `from`): a new point, or
+    /// the end of the polyline. Ends the tap's own stroke, painting the
+    /// polyline into it when it finishes.
+    fn polyline_tap(
+        &mut self,
+        from: [f32; 2],
+        at: [f32; 2],
+        constrain: bool,
+        pressure: f32,
+        template: Sample,
+    ) {
+        let zoom = self.zoom;
+        let apart = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) * zoom;
+        let Some(line) = &mut self.polyline else {
+            let Some(settings) = self.stroke_settings.clone() else {
+                self.finish_painted_stroke();
+                return;
+            };
+            // A first tap dragged out is the first line already.
+            let mut points = vec![from];
+            if apart(from, at) > STILL {
+                points.push(at);
+            }
+            self.polyline = Some(Polyline {
+                points,
+                settings,
+                template,
+                pressure,
+                taps: 1,
+            });
+            self.finish_painted_stroke();
+            self.status = "Polyline: tap the next point · tap the last point again or press \
+                           Enter to finish, tap the first point to close · Esc cancels"
+                .into();
+            return;
+        };
+        let last = *line.points.last().unwrap();
+        let first = line.points[0];
+        let at = match Shape::drag(StrokeShape::Line, last, at, constrain, false) {
+            Some(Shape::Line(_, end)) if constrain => end,
+            _ => at,
+        };
+        line.pressure += pressure;
+        line.taps += 1;
+        line.template = template;
+        let count = line.points.len();
+        if count >= 2 && apart(at, first) <= CLOSE {
+            self.paint_polyline(true);
+        } else if apart(at, last) <= STILL {
+            if count >= 2 {
+                self.paint_polyline(false);
+            } else {
+                self.finish_painted_stroke();
+                self.status = "Polyline: tap a second point".into();
+            }
+        } else {
+            line.points.push(at);
+            self.finish_painted_stroke();
+            self.status = format!(
+                "Polyline: {} points · tap the last one again or press Enter to finish",
+                count + 1
+            );
+        }
+    }
+    /// Paint the polyline into the open stroke and end it.
+    fn paint_polyline(&mut self, closed: bool) {
+        let step = self.shape_step();
+        let Some(line) = self.polyline.take() else {
+            return;
+        };
+        let shape = Shape::Polygon {
+            points: line.points.clone(),
+            closed,
+        };
+        let pressure = line.pressure / line.taps.max(1) as f32;
+        let points = shape
+            .outline(step)
+            .into_iter()
+            .map(|[x, y]| Sample {
+                x,
+                y,
+                pressure,
+                time: None,
+                speed: None,
+                ..line.template
+            })
+            .collect();
+        self.paint_shape(points);
+        self.finish_painted_stroke();
+        self.status = format!(
+            "{} polyline of {} points painted",
+            if closed { "Closed" } else { "Open" },
+            line.points.len()
+        );
+    }
+    /// Finish the polyline without a pen contact (Enter).
+    pub(crate) fn finish_polyline(&mut self, closed: bool) {
+        let Some(line) = &self.polyline else {
+            return;
+        };
+        if line.points.len() < 2 {
+            self.status = "Polyline: tap a second point first".into();
+            return;
+        }
+        let settings = line.settings.clone();
+        if self.stroking || !self.begin_canvas_stroke(settings) {
+            return;
+        }
+        self.begin_vector_record();
+        self.paint_polyline(closed);
+    }
+    /// Backspace: the last point goes; with none left, the polyline does.
+    pub(crate) fn take_back_polyline_point(&mut self) {
+        let Some(line) = &mut self.polyline else {
+            return;
+        };
+        line.points.pop();
+        if line.points.is_empty() {
+            self.polyline = None;
+            self.status = "Polyline canceled".into();
+        } else {
+            self.status = format!("Polyline: {} points", line.points.len());
+        }
+    }
+    /// Once a frame: a polyline ends unpainted when its tool, shape or
+    /// layer changes.
+    pub(crate) fn polyline_frame(&mut self) {
+        let Some(line) = &self.polyline else {
+            return;
+        };
+        let kept = matches!(
+            self.tool,
+            crate::tools::Tool::Brush | crate::tools::Tool::Eraser
+        ) && self.shapes.kind == StrokeShape::Polyline
+            && self.doc.layers.get(line.settings.layer).is_some()
+            && self.input_layer().unwrap_or(self.doc.active) == line.settings.layer;
+        if !kept {
+            self.polyline = None;
         }
     }
     /// Paint the snapped shape where the pen has it now, in place of what
@@ -387,6 +572,9 @@ impl Dudel {
     }
     /// The shape being dragged out, drawn over the canvas until the pen lifts.
     pub(crate) fn paint_shape_preview(&self, painter: &egui::Painter, view: &crate::view::View) {
+        if let Some(line) = &self.polyline {
+            self.paint_polyline_preview(painter, view, line);
+        }
         let Some(shape) = self.shape_stroke.as_ref().and_then(ShapeStroke::dragged) else {
             return;
         };
@@ -412,6 +600,47 @@ impl Dudel {
 }
 
 impl Dudel {
+    /// The polyline's points and lines so far, a line on to the pointer, and
+    /// a ring on the first point once tapping it would close the shape.
+    fn paint_polyline_preview(
+        &self,
+        painter: &egui::Painter,
+        view: &crate::view::View,
+        line: &Polyline,
+    ) {
+        let mut points: Vec<egui::Pos2> = line
+            .points
+            .iter()
+            .map(|p| view.to_screen(egui::pos2(p[0], p[1])))
+            .collect();
+        let corners = points.clone();
+        if let Some(hover) = painter.ctx().input(|i| i.pointer.hover_pos()) {
+            points.push(hover);
+        }
+        let accent = painter.ctx().style().visuals.selection.bg_fill;
+        if points.len() >= 2 {
+            for (width, color) in [
+                (3.0_f32, egui::Color32::from_black_alpha(140)),
+                (1.5, accent),
+            ] {
+                painter.add(egui::Shape::line(
+                    points.clone(),
+                    egui::Stroke::new(width, color),
+                ));
+            }
+        }
+        for corner in &corners {
+            painter.circle(
+                *corner,
+                3.0,
+                accent,
+                egui::Stroke::new(1.0_f32, egui::Color32::BLACK),
+            );
+        }
+        if corners.len() >= 2 {
+            painter.circle_stroke(corners[0], CLOSE, egui::Stroke::new(1.5_f32, accent));
+        }
+    }
     /// The Brush and Eraser's shape choice, with the box options.
     pub(crate) fn stroke_shape_ui(&mut self, ui: &mut egui::Ui) {
         let row = |ui: &mut egui::Ui, shapes: &mut Options| {

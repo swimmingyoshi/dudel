@@ -242,6 +242,8 @@ struct Dudel {
     shapes: shape_stroke::Options,
     /// The shape the open Brush or Eraser contact is dragging or snapping.
     shape_stroke: Option<shape_stroke::ShapeStroke>,
+    /// The points of a polyline being tapped out, across pen contacts.
+    polyline: Option<shape_stroke::Polyline>,
     /// The eraser tip, or the paint brush while the tip is in `brush`.
     eraser_brush: Brush,
     /// The eraser (tip, or just its size) is in `brush` so every brush
@@ -654,6 +656,7 @@ impl Default for Dudel {
             timeline_thumbs: Default::default(),
             shapes: Default::default(),
             shape_stroke: None,
+            polyline: None,
             eraser_brush: tools::default_eraser(),
             eraser_swap: None,
             fill_tolerance: 12,

@@ -331,9 +331,16 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       a shape is one undo step and works on vector layers.
 - [ ] The owner's pen pass: does 0.6 s and the 6 px stillness suit the
       hand; are any everyday strokes snapping by surprise.
-- [ ] Not yet: polylines clicked point by point, editing a shape's
-      corners after it is drawn, snapping arcs, and a shape preview with
-      the real brush instead of an outline.
+- [x] **Polyline** (2026-12-20): points tapped one by one (a first tap
+      dragged out is the first line); tap the last point again or Enter to
+      finish, tap the first point to close, Backspace takes a point back,
+      Esc cancels, Shift keeps lines to 15° steps. The points live per
+      project (`project_session`); the taps paint nothing, and the finish
+      paints the whole polyline as one stroke at the taps' mean pressure.
+      Changing tool, shape or layer drops an unfinished one.
+- [ ] Not yet: editing a shape's corners after it is drawn, snapping
+      arcs, curved polylines, and a shape preview with the real brush
+      instead of an outline.
 
 ## Quick mask (2026-12-18)
 

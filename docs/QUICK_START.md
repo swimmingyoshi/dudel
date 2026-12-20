@@ -266,8 +266,12 @@ state, not part of the saved artwork or undo history.
    **Stroke options** when the bar is narrow): the outline
    shows while you drag and is painted with the brush when you lift. **Shift**
    makes squares and circles and keeps lines to 15° steps; **From the center**
-   grows the box from where you pressed. Both work with the Eraser too, and
-   each shape is one undo step.
+   grows the box from where you pressed. **Polyline** draws straight lines
+   through points you tap one by one: tap the last point again or press
+   **Enter** to finish, or tap the first point (it shows a ring) to close the
+   shape. **Backspace** takes the last point back and **Esc** cancels; **Shift**
+   keeps each line to 15° steps. Nothing is painted until it is finished. All
+   of these work with the Eraser too, and each shape is one undo step.
 4. Hold **Space** and drag to pan; scroll to zoom. **Ctrl+0** fits the canvas and
    **Ctrl+1** shows actual pixels. **H** flips the view without changing artwork.
    The checkerboard button at the right end of the status bar (**Ctrl+Shift+T**, or

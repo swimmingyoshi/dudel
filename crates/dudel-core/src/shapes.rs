@@ -14,16 +14,25 @@ pub enum StrokeShape {
     Line,
     Rectangle,
     Ellipse,
+    /// Straight lines through points tapped one by one.
+    Polyline,
 }
 
 impl StrokeShape {
-    pub const ALL: [Self; 4] = [Self::Freehand, Self::Line, Self::Rectangle, Self::Ellipse];
+    pub const ALL: [Self; 5] = [
+        Self::Freehand,
+        Self::Line,
+        Self::Rectangle,
+        Self::Ellipse,
+        Self::Polyline,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Freehand => "Freehand",
             Self::Line => "Line",
             Self::Rectangle => "Rectangle",
             Self::Ellipse => "Ellipse",
+            Self::Polyline => "Polyline",
         }
     }
     pub fn describe(self) -> &'static str {
@@ -32,6 +41,11 @@ impl StrokeShape {
             Self::Line => "Drag a straight line · Shift keeps it to 15° steps",
             Self::Rectangle => "Drag a rectangle corner to corner · Shift makes a square",
             Self::Ellipse => "Drag an ellipse inside its box · Shift makes a circle",
+            Self::Polyline => {
+                "Tap point by point · tap the last point again or press Enter to finish, \
+                 tap the first point to close · Backspace takes a point back, Esc cancels · \
+                 Shift keeps lines to 15° steps"
+            }
         }
     }
 }
@@ -70,7 +84,7 @@ impl Shape {
     ) -> Option<Self> {
         let mut delta = sub(to, from);
         match kind {
-            StrokeShape::Freehand => None,
+            StrokeShape::Freehand | StrokeShape::Polyline => None,
             StrokeShape::Line => {
                 if constrain {
                     let length = len(delta);

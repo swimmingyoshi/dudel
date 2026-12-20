@@ -107,6 +107,7 @@ macro_rules! project_session {
 
 project_session! {
     doc: crate::document::Document,
+    polyline: Option<crate::shape_stroke::Polyline>,
     drying: crate::wet::DryingState,
     history: crate::document::History,
     path: Option<PathBuf>,

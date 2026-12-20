@@ -555,6 +555,15 @@ impl Dudel {
                 }
             }
         }
+        if self.polyline.is_some() && !self.stroking {
+            if key(Modifiers::NONE, Key::Enter) {
+                self.finish_polyline(false);
+            }
+            if key(Modifiers::NONE, Key::Backspace) || key(Modifiers::NONE, Key::Delete) {
+                self.take_back_polyline_point();
+                return;
+            }
+        }
         if self.polygon_selection_points().is_some() {
             if key(Modifiers::NONE, Key::Enter) {
                 self.finish_polygon_selection();
@@ -579,6 +588,8 @@ impl Dudel {
                 self.cancel_move_drag();
             } else if self.stroking {
                 self.cancel_painted_stroke();
+            } else if self.polyline.take().is_some() {
+                self.status = "Polyline canceled".into();
             } else if self.selection_drag.is_some() {
                 self.selection_drag = None;
             } else if self.tool == Tool::Move && self.deferred_move_ticket.is_some() {
@@ -1385,6 +1396,7 @@ impl Dudel {
         }
         self.stabilizer_catch_up(ctx, allowed);
         self.shape_stroke_frame(ctx);
+        self.polyline_frame();
         self.quick_mask_frame();
         self.apply_line_drag();
         if moved || self.move_drag.is_some() || self.pending_move.is_some() {
