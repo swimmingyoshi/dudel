@@ -719,6 +719,12 @@ leaves pixels alone where its source would be off the canvas, and works on
 plain layers for now (not vector or watercolor, dry media and thick paint
 layers).
 
+**Heal** (a Mode, and a built-in **Healing** brush) works like Clone, but the
+copy takes on the color and light of where you paint: it brings the texture
+from the source and matches the paint under the brush, so a patch of clean
+skin or paper blends over a blemish or a stain. It sets its source the same way
+(Alt+click) and shares Aligned.
+
 **Brush graphs** (Brush Studio > **Brush graph**) let nodes decide each dab's
 size, opacity, flow and spacing. **Make graph from current settings** turns the
 brush's pressure and dynamics settings into a graph that paints exactly the

@@ -535,6 +535,9 @@ impl Document {
             selection_mask: self.selection_mask.as_ref(),
         };
         let coverage_at = |px: i32, py: i32| coverage.at(px, py);
+        // Over the whole dab, for Heal's color match: the bands below hold
+        // only the rows painted now.
+        let whole_coverage = |px: i32, py: i32| coverage.at(px, py).map(|(a, _)| a);
         // Smudge, blur, wet and thick paint dabs go pixel by pixel on this
         // thread, and thick paint asks for each pixel's coverage twice (the
         // relief, then the paint). For a large dab the coverage, the costly
@@ -626,6 +629,7 @@ impl Document {
                 layer,
                 &pass,
                 &coverage_at,
+                &whole_coverage,
                 drawn.as_ref(),
                 buffer,
                 standing.as_deref(),
@@ -735,11 +739,13 @@ fn glaze_dry_paint(
 
 /// Smudge, blur and wet dabs: each pixel is mixed with what the dab read
 /// from the layer, and a wet dab leaves water in `field`.
+#[allow(clippy::too_many_arguments)]
 fn blend_rows(
     field: &mut crate::wet::Field,
     layer: &mut Layer,
     pass: &Pass,
     coverage_at: &(impl Fn(i32, i32) -> Option<(f32, f32)> + Sync),
+    whole_coverage: &impl Fn(i32, i32) -> Option<f32>,
     drawn: Option<&Drawn>,
     mut buffer: Option<&mut StrokeBuffer>,
     standing: Option<&[u8]>,
@@ -775,10 +781,20 @@ fn blend_rows(
             raster.smear,
             radius,
         );
+        if brush.blend == crate::brush::Blend::Heal {
+            scratch.measure_heal(
+                raster.smear,
+                pass.size,
+                [raster.left, raster.top, raster.right, raster.bottom],
+                |px, py| target.read(layer, width, px, py),
+                whole_coverage,
+            );
+        }
     }
+    let healing = brush.blend == crate::brush::Blend::Heal;
     let layer_id = layer.id;
     let liquify = brush.blend == crate::brush::Blend::Liquify;
-    let cloning = brush.blend == crate::brush::Blend::Clone;
+    let cloning = brush.blend.copies();
     // Dry media stays dry.
     let watering = wet && target.is_raster() && kind != Some(crate::material::Kind::Dry);
     let span = (right - left + 1) as usize;
@@ -853,7 +869,10 @@ fn blend_rows(
                 }
                 if cloning {
                     if scratch.clone_reaches(raster.smear, pass.size, px, py) {
-                        let source = scratch.source(brush.blend, raster.smear, px, py);
+                        let mut source = scratch.source(brush.blend, raster.smear, px, py);
+                        if healing {
+                            source = scratch.healed(source);
+                        }
                         crate::blend_brush::mix(
                             pixel,
                             source,
@@ -927,8 +946,13 @@ fn blend_rows(
                 let warped = scratch.warped(brush.warp, raster.position, raster.smear, a, px, py);
                 (warped, 1.0)
             } else if cloning {
+                let source = scratch.source(brush.blend, raster.smear, px, py);
                 (
-                    scratch.source(brush.blend, raster.smear, px, py),
+                    if healing {
+                        scratch.healed(source)
+                    } else {
+                        source
+                    },
                     clone_amount(a, ceiling, brush.opacity),
                 )
             } else {

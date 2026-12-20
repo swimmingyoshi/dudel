@@ -261,22 +261,29 @@ pub enum Blend {
     Liquify,
     /// Copy the layer's paint from a source point (Alt+click sets it).
     Clone,
+    /// Clone, with the copy taking the color and light of where it lands.
+    Heal,
 }
 impl Blend {
-    pub const ALL: [Blend; 6] = [
+    pub const ALL: [Blend; 7] = [
         Self::Paint,
         Self::Wet,
         Self::Smudge,
         Self::Blur,
         Self::Liquify,
         Self::Clone,
+        Self::Heal,
     ];
     /// Smudge, blur, liquify and clone move paint that is already there.
     pub fn moves_paint(&self) -> bool {
         matches!(
             self,
-            Self::Smudge | Self::Blur | Self::Liquify | Self::Clone
+            Self::Smudge | Self::Blur | Self::Liquify | Self::Clone | Self::Heal
         )
+    }
+    /// Clone and Heal copy from a source a fixed distance away.
+    pub fn copies(&self) -> bool {
+        matches!(self, Self::Clone | Self::Heal)
     }
     pub fn is_paint(&self) -> bool {
         *self == Self::Paint
@@ -289,6 +296,7 @@ impl Blend {
             Self::Wet => "Wet",
             Self::Liquify => "Liquify",
             Self::Clone => "Clone",
+            Self::Heal => "Heal",
         }
     }
     pub fn hint(self) -> &'static str {
@@ -308,6 +316,9 @@ impl Blend {
             }
             Self::Clone => {
                 "Copy paint from another part of the layer · Alt+click sets where it copies from · opacity sets the strength"
+            }
+            Self::Heal => {
+                "Clone that blends in: copies the texture from the source and takes the color and light of where it paints · Alt+click sets the source"
             }
         }
     }

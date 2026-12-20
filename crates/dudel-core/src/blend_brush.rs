@@ -33,6 +33,9 @@ pub struct Scratch {
     values: Vec<[f32; 4]>,
     /// The area blurred along its rows, on the way to blurring its columns.
     line: Vec<[f32; 4]>,
+    /// Heal: what to add to the copy's straight color, measured once per
+    /// dab before it paints (`measure_heal`).
+    heal: [f32; 3],
 }
 
 impl Scratch {
@@ -127,17 +130,17 @@ pub fn capture(
         Blend::Smudge => smear[0].abs().max(smear[1].abs()).ceil() as i32 + 2,
         Blend::Blur | Blend::Wet => blur_radius(radius) as i32,
         Blend::Liquify => liquify_reach(smear, radius),
-        Blend::Paint | Blend::Clone => 0,
+        Blend::Paint | Blend::Clone | Blend::Heal => 0,
     };
     let clamp = |v: i32, limit: usize| v.clamp(0, limit as i32) as usize;
     // Clone reads only where its source lies: the dab's bounds moved back
     // by the offset, a pixel wider for reading between pixels.
-    let shift = if blend == Blend::Clone {
+    let shift = if blend.copies() {
         [-smear[0].floor() as i32, -smear[1].floor() as i32]
     } else {
         [0, 0]
     };
-    let grow = i32::from(blend == Blend::Clone);
+    let grow = i32::from(blend.copies());
     let rect = [
         clamp(bounds[0] - reach + shift[0] - grow, width),
         clamp(bounds[1] - reach + shift[1] - grow, height),
@@ -386,6 +389,52 @@ impl Scratch {
         }
         out
     }
+    /// Heal: measure how the paint under the dab differs in color from
+    /// the paint it copies, weighted by the tip's coverage, so the copy can
+    /// take the color and light of where it lands (`healed`). Call once a
+    /// dab, after `capture` and before any pixel changes.
+    pub fn measure_heal(
+        &mut self,
+        smear: [f32; 2],
+        size: [usize; 2],
+        [left, top, right, bottom]: [i32; 4],
+        read: impl Fn(usize, usize) -> [u8; 4],
+        coverage: impl Fn(i32, i32) -> Option<f32>,
+    ) {
+        let (mut under, mut copied) = ([0.0f32; 4], [0.0f32; 4]);
+        for py in top..=bottom {
+            for px in left..=right {
+                let Some(a) = coverage(px, py).filter(|a| *a > 0.0) else {
+                    continue;
+                };
+                let (x, y) = (px as usize, py as usize);
+                if !self.clone_reaches(smear, size, x, y) {
+                    continue;
+                }
+                let here = premultiply(read(x, y));
+                let there = self.source(Blend::Heal, smear, x, y);
+                for c in 0..4 {
+                    under[c] += here[c] * a;
+                    copied[c] += there[c] * a;
+                }
+            }
+        }
+        // Clear paint on either side has no color to match.
+        self.heal = if under[3] < 1e-4 || copied[3] < 1e-4 {
+            [0.0; 3]
+        } else {
+            std::array::from_fn(|c| under[c] / under[3] - copied[c] / copied[3])
+        };
+    }
+    /// A Heal dab's copy of `source`, shifted to the color under the dab.
+    pub fn healed(&self, source: [f32; 4]) -> [f32; 4] {
+        let a = source[3];
+        let mut out = source;
+        for c in 0..3 {
+            out[c] = (source[c] + self.heal[c] * a).clamp(0.0, a);
+        }
+        out
+    }
     /// Whether a Clone dab has a source for pixel (`x`, `y`): one inside
     /// the canvas. Where it has none the pixel is left as it is.
     pub fn clone_reaches(
@@ -405,7 +454,7 @@ impl Scratch {
     }
     /// What pixel (`x`, `y`) moves toward.
     pub fn source(&self, blend: Blend, smear: [f32; 2], x: usize, y: usize) -> [f32; 4] {
-        if blend != Blend::Smudge && blend != Blend::Clone {
+        if blend != Blend::Smudge && !blend.copies() {
             return if self.cell > 1 {
                 self.between_cells(x, y)
             } else {
@@ -935,6 +984,80 @@ mod tests {
             while !cursor.step(&mut buffer, &mut sliced, 1).unwrap().complete {}
         }
         assert!(sliced.layers[0].pixels == doc.layers[0].pixels);
+    }
+
+    #[test]
+    fn heal_keeps_the_source_texture_in_the_color_where_it_paints() {
+        // Left: a blue checker (the texture); right: flat red (the place
+        // to repair). The stroke runs through the red, copying from 60 px
+        // to its left.
+        let mut doc = Document::new(120, 60);
+        {
+            let mut writer = doc.layers[0].pixels.writer();
+            for y in 0..60 {
+                for x in 0..120 {
+                    let color = if x < 60 {
+                        if (x / 2 + y / 2) % 2 == 0 {
+                            [40, 40, 200, 255]
+                        } else {
+                            [80, 80, 240, 255]
+                        }
+                    } else {
+                        [200, 60, 60, 255]
+                    };
+                    writer.rgba_mut(y * 120 + x).copy_from_slice(&color);
+                }
+            }
+        }
+        let original = doc.clone();
+        let run = |blend: Blend| {
+            let mut doc = original.clone();
+            let mut settings = settings(blend);
+            settings.brush.opacity = 1.0;
+            settings.brush.hardness = 1.0;
+            settings.brush.clone_offset = [-60.0, 0.0];
+            // Along y = 30 from x 75 to 105, inside the red.
+            let mut stroke = crate::stroke::Stroke::default();
+            let mut buffer = StrokeBuffer::default();
+            for i in 0..=6 {
+                let sample = crate::stroke::Sample {
+                    x: 75.0 + i as f32 * 5.0,
+                    y: 30.0,
+                    pressure: 1.0,
+                    pressure_known: true,
+                    ..Default::default()
+                };
+                let dabs = if i == 6 {
+                    stroke.finish(sample, &settings.brush)
+                } else {
+                    stroke.sample(sample, &settings.brush)
+                };
+                for dab in dabs {
+                    buffer.paint(&mut doc, dab, &settings);
+                }
+            }
+            buffer.finish_tail(&mut doc, &settings);
+            doc
+        };
+        let at = |doc: &Document, x: usize, y: usize| doc.layers[0].pixels.rgba(y * 120 + x);
+        let cloned = run(Blend::Clone);
+        let healed = run(Blend::Heal);
+        // Clone brings the blue in; Heal stays red...
+        let c = at(&cloned, 90, 30);
+        assert!(c[2] > c[0] + 80, "{c:?}");
+        let (a, b) = (at(&healed, 90, 30), at(&healed, 92, 30));
+        for p in [a, b] {
+            assert!(p[0] > p[2] + 80 && p[3] == 255, "{p:?}");
+        }
+        // ...but keeps the checker's light and dark squares.
+        let light = |p: [u8; 4]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
+        assert!(light(a).abs_diff(light(b)) > 60, "{a:?} {b:?}");
+        // The texture's average lands on the red.
+        let mean: u32 = (88..92)
+            .map(|x| u32::from(at(&healed, x, 30)[0]))
+            .sum::<u32>()
+            / 4;
+        assert!(mean.abs_diff(200) < 25, "{mean}");
     }
 
     #[test]

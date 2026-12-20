@@ -730,7 +730,7 @@ impl StrokeBuffer {
                 doc.width,
                 doc.height,
             );
-            if settings.brush.blend != crate::brush::Blend::Clone {
+            if !settings.brush.blend.copies() {
                 raster.smear = moves.get(copy).copied().unwrap_or_default();
             }
             raster.secondary = Some(settings.secondary);

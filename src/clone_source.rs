@@ -31,7 +31,7 @@ pub(crate) const NO_SOURCE: &str = "Alt+click where the Clone brush should copy 
 impl Dudel {
     /// Whether the brush in hand is the Clone brush.
     pub(crate) fn cloning(&self) -> bool {
-        self.tool == Tool::Brush && self.brush.blend == crate::brush::Blend::Clone
+        self.tool == Tool::Brush && self.brush.blend.copies()
     }
     pub(crate) fn set_clone_source(&mut self, at: [f32; 2]) {
         self.clone_source.source = Some(at);

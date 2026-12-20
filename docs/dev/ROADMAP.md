@@ -377,8 +377,13 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       reads a scratch moved back by the offset (`blend_brush::capture`);
       a solid tip at 100% copies exactly; pixels whose source is off the
       canvas are left alone.
-- [ ] Not yet: **Healing** (clone, then match the surrounding color and
-      light), **Sample all layers** (clone onto an empty layer), clone on
+- [x] **Heal** mode and built-in Healing brush: Clone whose copy is
+      shifted, each dab, by the difference between the average color
+      under the dab and under its source (`Scratch::measure_heal`, once a
+      dab before it paints), so the texture comes from the source and the
+      color and light from where it lands.
+- [ ] Not yet: a healing that also matches gradients inside the dab
+      (Poisson-style), **Sample all layers** (clone onto an empty layer), clone on
       material and vector layers, and mirroring the offset with symmetry.
 
 ## Later

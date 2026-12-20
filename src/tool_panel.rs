@@ -909,7 +909,7 @@ impl Dudel {
                     .on_hover_text(self.brush.warp.hint());
             }
         });
-        if self.brush.blend == crate::brush::Blend::Clone {
+        if self.brush.blend.copies() {
             self.clone_options_ui(ui);
         }
     }

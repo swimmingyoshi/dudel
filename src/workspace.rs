@@ -2792,6 +2792,20 @@ pub fn default_brushes() -> Vec<Brush> {
             ..Brush::default()
         },
         Brush {
+            name: "Healing".into(),
+            group: Some(BrushGroup::Brush),
+            tags: "heal, healing, clone, retouch, repair, blemish".into(),
+            size: 50.0,
+            opacity: 1.0,
+            hardness: 0.5,
+            spacing: 0.08,
+            pressure_size: false,
+            pressure_opacity: true,
+            softness_profile: crate::brush::SoftnessProfile::Eased,
+            blend: crate::brush::Blend::Heal,
+            ..Brush::default()
+        },
+        Brush {
             name: "Blending wash".into(),
             group: Some(BrushGroup::Brush),
             tags: "paint, blending, soft".into(),

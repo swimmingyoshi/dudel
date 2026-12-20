@@ -1238,7 +1238,7 @@ impl Dudel {
                         // A shape's corners stay sharp.
                         brush.stabilization = 0.0;
                     }
-                    if brush.blend == crate::brush::Blend::Clone && !sample.eraser {
+                    if brush.blend.copies() && !sample.eraser {
                         brush.clone_offset = self.begin_clone_stroke([at.x, at.y]);
                     }
                     let settings = crate::stroke_buffer::Settings {
@@ -1334,7 +1334,7 @@ impl Dudel {
                     continue;
                 }
                 let local = [at.x, at.y];
-                if settings.brush.blend == crate::brush::Blend::Clone {
+                if settings.brush.blend.copies() {
                     self.clone_pen_at((!end).then_some(local));
                 }
                 if self.shape_packet(

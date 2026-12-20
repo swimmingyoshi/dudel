@@ -69,7 +69,7 @@ impl Copies {
                 doc.height,
             ));
             drop(timed);
-            if settings.brush.blend != crate::brush::Blend::Clone {
+            if !settings.brush.blend.copies() {
                 raster.smear = self.moves.get(self.at).copied().unwrap_or_default();
             }
             raster.secondary = Some(settings.secondary);
