@@ -814,6 +814,13 @@ then saves a `.dudelbrush` file with the brush's tip, grain and graph inside.
 brush drawing a sample stroke with its author, license and description before
 **Add to library** adds it. Brush files from older Dudel (`.json`) and packs
 (`.dudelbrushes`, from **Library > Export library…**) open the same way.
+
+**Photoshop brushes** (`.abr`) open the same way too: **Library > Import
+brush…** or drop the file on the window. Each brush comes in with its tip
+shape, name, size, spacing, angle and roundness, ready to review before it is
+added. Tips are scaled to Dudel's 128 px tip size, so very detailed tips lose
+fine detail. Photoshop's dynamics (pressure, scattering, color jitter),
+textures and dual brushes are not brought over; set those in Brush settings.
 **Library > Add built-in brushes** adds any built-in preset your library is
 missing, such as the Smudge and Blur presets.
 

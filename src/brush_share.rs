@@ -17,6 +17,32 @@ const LICENSES: [&str; 4] = [
 ];
 /// Largest brush file read: tips and grain are at most 128 × 128 each.
 const FILE_LIMIT: u64 = 16 * 1024 * 1024;
+/// Photoshop brush sets with many large tips run to tens of megabytes.
+const ABR_LIMIT: u64 = 256 * 1024 * 1024;
+
+/// A Photoshop `.abr` file's brushes as a pack to review: tips, names and
+/// basic shape settings; Photoshop's dynamics are left behind.
+fn photoshop_pack(path: &std::path::Path) -> Result<BrushPack, String> {
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > ABR_LIMIT {
+        return Err("The brush file is too large (over 256 MB)".into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let stem = path
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    let brushes = dudel_core::abr::brushes(&bytes, &stem)?;
+    let mut pack = BrushPack::new(brushes);
+    pack.info = Some(PackInfo {
+        description: "Imported from a Photoshop brush file: tip shapes, size, spacing, \
+                      angle and roundness. Photoshop's dynamics, textures and dual \
+                      brushes are not brought over."
+            .into(),
+        ..Default::default()
+    });
+    pack.validate()?;
+    Ok(pack)
+}
 
 /// The Export brush form.
 pub(crate) struct ExportForm {
@@ -94,14 +120,23 @@ impl Dudel {
         let dialog = self.dialog_in(
             crate::locations::Kind::Brushes,
             rfd::AsyncFileDialog::new()
-                .add_filter("Dudel brushes", &["dudelbrush", "dudelbrushes", "json"]),
+                .add_filter("Brushes", &["dudelbrush", "dudelbrushes", "abr", "json"])
+                .add_filter("Dudel brushes", &["dudelbrush", "dudelbrushes", "json"])
+                .add_filter("Photoshop brushes", &["abr"]),
         );
         self.ask_open_file(dialog, Self::import_brush_pack);
     }
 
     /// Read a brush file and show what it holds before adding it.
     pub(crate) fn import_brush_pack(&mut self, path: std::path::PathBuf) {
-        let result = crate::read_bounded(&path, FILE_LIMIT).and_then(|s| BrushPack::read(&s));
+        let photoshop = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("abr"));
+        let result = if photoshop {
+            photoshop_pack(&path)
+        } else {
+            crate::read_bounded(&path, FILE_LIMIT).and_then(|s| BrushPack::read(&s))
+        };
         match result {
             Ok(pack) => {
                 self.brush_import = Some(PendingImport {
@@ -355,6 +390,64 @@ mod tests {
         brush.graph = Some(crate::brush_graph::BrushGraph::from_brush(&brush));
         brush.graph_layout = crate::brush_graph::auto_layout(brush.graph.as_ref().unwrap());
         brush
+    }
+
+    #[test]
+    fn photoshop_brush_files_are_reviewed_then_added() {
+        // A version 2 .abr: one named 16 px sampled tip, a filled square.
+        let mut body = Vec::new();
+        body.extend(0u32.to_be_bytes());
+        body.extend(50u16.to_be_bytes());
+        let name: Vec<u16> = "Square stamp".encode_utf16().chain([0]).collect();
+        body.extend((name.len() as u32).to_be_bytes());
+        body.extend(name.iter().flat_map(|u| u.to_be_bytes()));
+        body.extend([1u8; 9]);
+        for v in [0i32, 0, 16, 16] {
+            body.extend(v.to_be_bytes());
+        }
+        body.extend(8u16.to_be_bytes());
+        body.push(0);
+        body.extend([255u8; 256]);
+        let mut file = Vec::new();
+        file.extend(2u16.to_be_bytes());
+        file.extend(1u16.to_be_bytes());
+        file.extend(2u16.to_be_bytes());
+        file.extend((body.len() as u32).to_be_bytes());
+        file.extend(body);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Stamps.ABR");
+        std::fs::write(&path, &file).unwrap();
+        let mut app = Dudel::default();
+        let before = app.brushes.len();
+        app.import_brush_pack(path.clone());
+        let pending = app.brush_import.as_ref().expect("shown for review");
+        assert_eq!(pending.pack.brushes.len(), 1);
+        assert!(
+            pending
+                .pack
+                .info
+                .as_ref()
+                .unwrap()
+                .description
+                .contains("Photoshop"),
+            "says where it came from"
+        );
+        app.accept_brush_import();
+        assert_eq!(app.brushes.len(), before + 1);
+        assert_eq!(app.brush.name, "Square stamp");
+        assert_eq!(app.brush.tip, crate::brush::Tip::Image);
+        assert_eq!(app.brush.spacing, 0.5);
+        // A damaged file says so and adds nothing.
+        std::fs::write(&path, &file[..20]).unwrap();
+        app.import_brush_pack(path);
+        assert!(app.brush_import.is_none());
+        assert!(app.status.contains("damaged"), "{}", app.status);
+        assert_eq!(app.brushes.len(), before + 1);
+        // Dropped on the window, it goes the same way.
+        assert!(matches!(
+            crate::image_paste::classify("a.abr".into()),
+            crate::image_paste::Dropped::Brushes(_)
+        ));
     }
 
     #[test]

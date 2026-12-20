@@ -1675,7 +1675,11 @@ impl Dudel {
                 self.brush_favorites_only = !self.brush_favorites_only;
             }
             ui.menu_button("Library", |ui| {
-                if ui.button("Import brush…").clicked() {
+                if ui
+                    .button("Import brush…")
+                    .on_hover_text("Dudel brushes and packs, or Photoshop .abr brushes")
+                    .clicked()
+                {
                     self.brush_import_file();
                     ui.close();
                 }

@@ -3,6 +3,7 @@
 //! toolkit; the app crate draws the interface around it.
 #![allow(clippy::new_without_default, clippy::len_without_is_empty)]
 
+pub mod abr;
 pub mod adjustment;
 pub mod affine;
 pub mod animation;

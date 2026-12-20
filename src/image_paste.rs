@@ -111,7 +111,7 @@ pub(crate) fn classify(path: PathBuf) -> Dropped {
         _ if is_image(&path) => Dropped::Image(path),
         Some("dudel" | "clip" | "psd" | "psb" | "didx") => Dropped::Project(path),
         Some("zip") => Dropped::Package(path),
-        Some("dudelbrushes" | "dudelbrush") => Dropped::Brushes(path),
+        Some("dudelbrushes" | "dudelbrush" | "abr") => Dropped::Brushes(path),
         Some("dudelpalette") => Dropped::Palette(path),
         Some("dudeltheme") => Dropped::Theme(path),
         // The last two open the window, which says what to use instead.

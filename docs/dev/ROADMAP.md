@@ -391,6 +391,21 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       (Poisson-style), clone on material and vector layers, and mirroring
       the offset with symmetry.
 
+## Photoshop brush import (2026-12-20)
+
+- [x] `.abr` files through **Import brush…** and drag and drop, reviewed
+      before adding (`dudel_core::abr`). Versions 1 and 2 read brush by
+      brush; versions 6–10 read tips from `8BIM samp` and names and
+      settings from the `8BIM desc` descriptor, matched by tip id; tips no
+      brush lists come in unnamed. Tips are scaled to 128 px, centered in a
+      square. Checked against Krita's test file
+      (`libs/brush/tests/data/brushes_by_mar_ka_d338ela.abr`: 36 brushes
+      plus one unlisted tip, all decoded cleanly); the ignored test
+      `reads_a_real_photoshop_brush_file` reads any file in `DUDEL_ABR`.
+- [ ] Not yet: Photoshop's dynamics (size and angle jitter, scattering,
+      pressure controls), dual brushes and textures; tips larger than
+      128 px; Clip Studio `.sut` and Procreate `.brushset`.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:
