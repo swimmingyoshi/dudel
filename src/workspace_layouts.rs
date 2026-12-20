@@ -72,6 +72,7 @@ impl Dudel {
                 navigator_height: self.navigator_height,
                 layers_height: self.layers_height,
                 navigator_tab: self.inspector_navigator,
+                timeline_thumbs: self.timeline_thumbs,
             },
             palettes: self
                 .docked()
@@ -119,6 +120,7 @@ impl Dudel {
         self.navigator_height = w.layout.navigator_height;
         self.layers_height = w.layout.layers_height;
         self.inspector_navigator = w.layout.navigator_tab;
+        self.timeline_thumbs = w.layout.timeline_thumbs;
         if let Some((layout, dock)) = w
             .palettes
             .and_then(|v| serde_json::from_value::<(crate::ui::style::Layout, String)>(v).ok())

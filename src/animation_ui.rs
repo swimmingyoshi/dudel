@@ -7,9 +7,50 @@ use crate::document::Document;
 use crate::document_edits::{Edit, Property, Target};
 use crate::{Dudel, egui};
 
-/// Width of one frame period in the strip.
+/// Narrowest width of one more frame period in the strip.
 const PERIOD_WIDTH: f32 = 22.0;
-const CELL_HEIGHT: f32 = 46.0;
+/// Room under a thumbnail for the frame number and hold.
+const LABEL_HEIGHT: f32 = 16.0;
+
+/// How large the timeline draws its frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ThumbSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+impl ThumbSize {
+    pub(crate) const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+        }
+    }
+    /// Thumbnail height in points.
+    pub(crate) fn height(self) -> f32 {
+        match self {
+            Self::Small => 30.0,
+            Self::Medium => 60.0,
+            Self::Large => 96.0,
+        }
+    }
+}
+
+/// The canvas's width over its height, kept within reason for a cell.
+fn aspect(doc: &Document) -> f32 {
+    (doc.width as f32 / doc.height.max(1) as f32).clamp(0.25, 4.0)
+}
+
+/// The part of a square, letterboxed thumbnail (`thumbnails::preview`) the
+/// picture fills, as texture coordinates.
+fn picture_uv(doc: &Document) -> egui::Rect {
+    let (w, h) = (doc.width.max(1) as f32, doc.height.max(1) as f32);
+    let (u, v) = if w >= h { (1.0, h / w) } else { (w / h, 1.0) };
+    egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(u, v))
+}
 
 impl Dudel {
     /// The frames of the current project's animation, if it has one.
@@ -450,6 +491,15 @@ impl Dudel {
             })
             .response
             .on_hover_text("Faint copies of the frames before and after, while drawing");
+            egui::ComboBox::from_id_salt("timeline thumbnails")
+                .selected_text(format!("Thumbnails: {}", self.timeline_thumbs.name()))
+                .show_ui(ui, |ui| {
+                    for size in ThumbSize::ALL {
+                        ui.selectable_value(&mut self.timeline_thumbs, size, size.name());
+                    }
+                })
+                .response
+                .on_hover_text("How large the frames show in this strip");
             ui.checkbox(&mut animation.background, "Background")
                 .on_hover_text("The bottom layer or folder stays under every frame");
             ui.checkbox(&mut animation.foreground, "Foreground")
@@ -599,9 +649,14 @@ impl Dudel {
         frame: &Frame,
         current: bool,
     ) -> egui::Response {
-        let width = PERIOD_WIDTH * f32::from(frame.hold).min(12.0) + 18.0;
+        let height = self.timeline_thumbs.height();
+        let thumb = egui::vec2(height * aspect(&self.doc), height);
+        // Wide enough for the thumbnail, and wider for each extra period it
+        // holds, so the strip still reads as time.
+        let period = ((thumb.x + 6.0) / 2.0).max(PERIOD_WIDTH);
+        let width = thumb.x + 6.0 + period * f32::from(frame.hold.saturating_sub(1)).min(11.0);
         let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(width, CELL_HEIGHT),
+            egui::vec2(width, height + LABEL_HEIGHT),
             egui::Sense::click_and_drag(),
         );
         let visuals = ui.visuals();
@@ -613,13 +668,11 @@ impl Dudel {
         };
         painter.rect_filled(rect, 4.0, fill);
         if let Some(texture) = self.layer_thumbnails.get(&self.doc.layers[frame.entry].id) {
-            let side = CELL_HEIGHT - 16.0;
-            let thumb =
-                egui::Rect::from_min_size(rect.min + egui::vec2(3.0, 3.0), egui::vec2(side, side));
+            let thumb = egui::Rect::from_min_size(rect.min + egui::vec2(3.0, 3.0), thumb);
             painter.image(
                 texture.id(),
                 thumb,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                picture_uv(&self.doc),
                 egui::Color32::WHITE,
             );
         }
@@ -645,8 +698,10 @@ impl Dudel {
 
     /// The background or foreground's cell.
     fn fixed_cell(&self, ui: &mut egui::Ui, entry: usize, label: &str) {
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(34.0, CELL_HEIGHT), egui::Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(34.0, self.timeline_thumbs.height() + LABEL_HEIGHT),
+            egui::Sense::hover(),
+        );
         let visuals = ui.visuals();
         ui.painter().rect_stroke(
             rect,

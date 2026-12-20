@@ -7668,3 +7668,43 @@ fn recent_colors_show_under_the_current_color_and_the_picker_can_read_one_layer(
     w.click(w.text("All layers"));
     assert!(!w.app.picker_current_layer);
 }
+
+#[test]
+fn the_timeline_draws_frames_at_the_chosen_size_and_the_canvas_shape() {
+    let mut w = Workspace::sized([1600.0, 1000.0]);
+    w.settle();
+    w.app
+        .execute_command(crate::commands::Action::AnimationTimeline);
+    finish_jobs(&mut w.app);
+    w.app.new_frame();
+    finish_jobs(&mut w.app);
+    w.settle();
+    let cells = |w: &Workspace| -> Vec<egui::Rect> {
+        w.ctx
+            .data(|d| d.get_temp(egui::Id::new("timeline cells")))
+            .expect("the timeline drew its cells")
+    };
+    let aspect = w.app.doc.width as f32 / w.app.doc.height as f32;
+    for size in crate::animation_ui::ThumbSize::ALL {
+        w.app.timeline_thumbs = size;
+        w.settle();
+        let cell = cells(&w)[0];
+        let thumb = size.height();
+        assert!(
+            (cell.height() - thumb - 16.0).abs() < 0.5,
+            "{size:?}: {cell:?}"
+        );
+        assert!(
+            (cell.width() - (thumb * aspect + 6.0)).abs() < 0.5,
+            "{size:?}: {cell:?}"
+        );
+    }
+    // Frames get previews sharp enough for the largest size.
+    let (_, frames) = w.app.animation_frames().unwrap();
+    let id = w.app.doc.layers[frames[0].entry].id;
+    assert_eq!(w.app.layer_thumbnails[&id].size(), [96, 96]);
+    // The size is a preference.
+    w.click(w.text("Thumbnails: Large"));
+    w.click(w.text("Small"));
+    assert_eq!(w.app.timeline_thumbs, crate::animation_ui::ThumbSize::Small);
+}

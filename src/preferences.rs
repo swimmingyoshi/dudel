@@ -118,6 +118,9 @@ pub struct LayoutPrefs {
     /// The right panel's Navigator tab is chosen instead of Color.
     #[serde(default)]
     pub navigator_tab: bool,
+    /// How large the animation timeline draws its frames.
+    #[serde(default)]
+    pub timeline_thumbs: crate::animation_ui::ThumbSize,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -311,6 +314,7 @@ mod tests {
                 navigator_height: Some(150.0),
                 layers_height: None,
                 navigator_tab: true,
+                timeline_thumbs: crate::animation_ui::ThumbSize::Large,
             },
             timelapse: crate::timelapse::Prefs {
                 record_new: true,

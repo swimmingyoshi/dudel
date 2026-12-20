@@ -378,6 +378,9 @@ shortcut until you give them one in Settings > Shortcuts.
 In the timeline, drag a frame's cell left or right to move that frame; a line
 shows where it will land. Right-click a cell for **Move earlier** and **Move
 later**. A folder frame moves with everything inside it, and Undo puts it back.
+**Thumbnails** in the timeline's controls sets how large the frames show:
+Small, Medium (the default) or Large. Frames show in the canvas's shape, and a
+frame held for several periods is wider.
 
 **Aseprite sprites** (`.aseprite`, `.ase`) open with **File > Open**, **File >
 Import > Aseprite sprite…** or by dropping them on the window. A sprite with

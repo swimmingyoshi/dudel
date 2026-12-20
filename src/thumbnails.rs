@@ -5,6 +5,8 @@ use crate::{
 };
 
 const SIDE: usize = 40;
+/// Frames in an animation are drawn larger, for the timeline.
+const FRAME_SIDE: usize = 96;
 
 /// Raw coverage preview; disabled masks retain their editable grayscale values.
 pub(crate) fn mask_pixels(mask: &crate::layer_mask::Mask, side: usize) -> Vec<u8> {
@@ -186,11 +188,15 @@ impl Dudel {
             // shows its contents; anywhere else a folder shows an icon.
             let frame =
                 animated && layer.folder && layer.depth == 0 && layer.display_reference.is_none();
+            // A layer that is a frame of its own gets the larger preview.
+            let big = animated && layer.depth == 0 && layer.display_reference.is_none();
             let kind = match (layer.folder, frame) {
+                (false, _) if big => u64::MAX,
                 (false, _) => 0,
                 (true, false) => 1,
                 (true, true) => folder_key(&self.doc, index),
             };
+            let side = if big { FRAME_SIDE } else { SIDE };
             // Only layers whose pixels changed are redrawn; painting one layer
             // no longer regenerates every thumbnail every 200ms.
             let current = self.layer_thumbnails.contains_key(&layer.id)
@@ -259,11 +265,11 @@ impl Dudel {
                 ),
             );
             let preview = if frame {
-                folder_pixels(&self.doc, index, SIDE)
+                folder_pixels(&self.doc, index, side)
             } else {
-                pixels(layer, self.doc.width, self.doc.height, SIDE)
+                pixels(layer, self.doc.width, self.doc.height, side)
             };
-            let image = egui::ColorImage::from_rgba_unmultiplied([SIDE, SIDE], &preview);
+            let image = egui::ColorImage::from_rgba_unmultiplied([side, side], &preview);
             if let Some(texture) = self.layer_thumbnails.get_mut(&layer.id) {
                 texture.set(image, egui::TextureOptions::LINEAR);
             } else {

@@ -447,6 +447,15 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       Picker, Alt+click and the pen's side button.
 - [ ] Not yet: a sampling size (3×3, 5×5 average).
 
+## Timeline thumbnails (2026-12-20)
+
+- [x] **Thumbnails: Small / Medium / Large** in the timeline controls
+      (30, 60 and 96 points high; Medium by default, up from 30). Cells
+      take the canvas's shape instead of a letterboxed square, and each
+      extra period held adds half a cell. Frames get 96 px previews;
+      other layers keep 40 px.
+- [ ] Not yet: a resizable timeline panel that picks the size itself.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:

@@ -236,6 +236,8 @@ struct Dudel {
     picker_skips_references: bool,
     /// The Picker reads the current layer alone.
     picker_current_layer: bool,
+    /// How large the animation timeline draws its frames.
+    timeline_thumbs: crate::animation_ui::ThumbSize,
     /// Line, Rectangle or Ellipse for the Brush and Eraser, and hold to snap.
     shapes: shape_stroke::Options,
     /// The shape the open Brush or Eraser contact is dragging or snapping.
@@ -649,6 +651,7 @@ impl Default for Dudel {
             eraser_own: false,
             picker_skips_references: false,
             picker_current_layer: false,
+            timeline_thumbs: Default::default(),
             shapes: Default::default(),
             shape_stroke: None,
             eraser_brush: tools::default_eraser(),
@@ -1133,6 +1136,7 @@ impl Dudel {
         self.color_height = finite(p.layout.color_height);
         self.navigator_height = finite(p.layout.navigator_height);
         self.inspector_navigator = p.layout.navigator_tab;
+        self.timeline_thumbs = p.layout.timeline_thumbs;
         self.layers_height = finite(p.layout.layers_height);
         self.hsv = color_wheel::rgb_to_hsv(self.color);
     }
@@ -1199,6 +1203,7 @@ impl Dudel {
                 color_height: self.color_height,
                 navigator_height: self.navigator_height,
                 navigator_tab: self.inspector_navigator,
+                timeline_thumbs: self.timeline_thumbs,
                 layers_height: self.layers_height,
             },
         };

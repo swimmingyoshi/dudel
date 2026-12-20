@@ -46,7 +46,10 @@ format and its own save, undo and recovery paths.
 
 ## Left to do
 
-- Larger frame thumbnails. (Reordering frames by dragging a timeline
+- Nothing from the first plan. Reordering frames by dragging a timeline
   cell, or Move earlier / later on its right-click menu, landed
-  2026-12-18: `animation::move_gap` and `move_frame`.)
+  2026-12-18 (`animation::move_gap` and `move_frame`); larger frame
+  thumbnails on 2026-12-20: a Small / Medium / Large choice
+  (`animation_ui::ThumbSize`, kept with the layout and saved workspaces),
+  cells in the canvas's shape, and 96 px previews for frames.
 - Later, if asked: linked frames, audio, tweening, camera moves.
