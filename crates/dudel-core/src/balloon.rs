@@ -224,6 +224,43 @@ impl Outline {
         outline
     }
 
+    /// Where the tail's tip is, in text space, when it has one.
+    pub fn tip(&self) -> Option<[f64; 2]> {
+        let tail = self.balloon.tail?;
+        let direction = {
+            let (sin, cos) = tail.angle.to_radians().sin_cos();
+            [cos, sin]
+        };
+        let reach = self.edge_along(direction) + tail.length;
+        Some([
+            self.center[0] + direction[0] * reach,
+            self.center[1] + direction[1] * reach,
+        ])
+    }
+
+    /// The tail whose tip lands on text-space point `at`: it points from the
+    /// middle toward it and ends there, or at the edge for a point inside.
+    pub fn tail_to(&self, at: [f64; 2]) -> Tail {
+        let offset = [at[0] - self.center[0], at[1] - self.center[1]];
+        let far = offset[0].hypot(offset[1]);
+        if far < 1e-9 {
+            return self.balloon.tail.unwrap_or(Tail {
+                angle: 90.0,
+                length: 0.0,
+            });
+        }
+        let direction = [offset[0] / far, offset[1] / far];
+        let angle = direction[1]
+            .atan2(direction[0])
+            .to_degrees()
+            .rem_euclid(360.0);
+        let length = (far - self.edge_along(direction)).clamp(0.0, MAX_SIZE);
+        Tail {
+            angle: (angle * 10.0).round() / 10.0,
+            length: length.round(),
+        }
+    }
+
     /// A point on the body's ellipse, `reach` times as far from the middle.
     fn on_ellipse(&self, turn: f64, reach: f64) -> [f64; 2] {
         let (sin, cos) = turn.sin_cos();
@@ -464,6 +501,40 @@ fn polygon(p: [f64; 2], points: &[[f64; 2]]) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_tail_dragged_to_a_point_ends_there() {
+        for shape in Shape::ALL {
+            let balloon = Balloon {
+                shape,
+                ..Balloon::default()
+            };
+            let extent = [200.0, 60.0];
+            let outline = Outline::new(&balloon, extent);
+            for target in [
+                [100.0, 190.0],
+                [-120.0, 30.0],
+                [330.0, -90.0],
+                [260.0, 120.0],
+            ] {
+                let tail = outline.tail_to(target);
+                let moved = Balloon {
+                    tail: Some(tail),
+                    ..balloon
+                };
+                let tip = Outline::new(&moved, extent).tip().unwrap();
+                let miss = (tip[0] - target[0]).hypot(tip[1] - target[1]);
+                assert!(miss < 1.5, "{shape:?} {target:?} -> {tip:?}");
+            }
+            // A point inside the body gives a tail of no length.
+            assert_eq!(outline.tail_to([110.0, 35.0]).length, 0.0);
+            let none = Balloon {
+                tail: None,
+                ..balloon
+            };
+            assert!(Outline::new(&none, extent).tip().is_none());
+        }
+    }
+
     use super::*;
 
     fn outline(shape: Shape, tail: Option<Tail>) -> Outline {

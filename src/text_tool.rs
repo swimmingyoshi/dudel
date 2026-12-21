@@ -167,6 +167,8 @@ enum Grab {
     Resize([i8; 2]),
     /// The rest of the border.
     Move,
+    /// The tip of the balloon's tail.
+    Tail,
 }
 
 /// Text layers' measurements, kept while their records stay the same. Hovering
@@ -337,9 +339,35 @@ impl Editing {
         })
         .to_vec()
     }
+    /// The balloon's outline around the draft, when it has one.
+    fn balloon_outline(&self) -> Option<crate::balloon::Outline> {
+        let balloon = self.draft.balloon.as_ref()?;
+        Some(crate::balloon::Outline::new(balloon, self.extent?))
+    }
+    /// Where the balloon's tail tip is on the canvas.
+    pub(crate) fn tail_tip(&self) -> Option<[f64; 2]> {
+        let [along, down] = self.balloon_outline()?.tip()?;
+        Some(self.draft.canvas_point(along, down))
+    }
+    /// Point the balloon's tail at a canvas point, ending there.
+    fn tail_to(&mut self, at: [f64; 2]) {
+        let Some(outline) = self.balloon_outline() else {
+            return;
+        };
+        let tail = outline.tail_to(self.draft.text_point(at));
+        if let Some(balloon) = &mut self.draft.balloon {
+            balloon.tail = Some(tail);
+        }
+    }
     /// What a press here would take hold of.
     fn grab_at(&self, at: [f64; 2], reach: f64) -> Option<Grab> {
         let extent = self.extent?;
+        if self
+            .tail_tip()
+            .is_some_and(|[x, y]| (x - at[0]).hypot(y - at[1]) <= reach)
+        {
+            return Some(Grab::Tail);
+        }
         let handle = self
             .handles()
             .into_iter()
@@ -454,7 +482,14 @@ fn corners(text: &TextLayer, extent: [f64; 2]) -> [[f64; 2]; 4] {
 /// The canvas pixels a text can reach. Glyphs may overhang their advance, so
 /// this allows one em beyond the layout on every side.
 fn reach(text: &TextLayer, extent: [f64; 2], canvas: [usize; 2]) -> [usize; 4] {
-    let points = corners(text, extent);
+    let mut points = corners(text, extent).to_vec();
+    // A balloon reaches past the text, its tail most of all.
+    if let Some(balloon) = &text.balloon {
+        let [left, top, right, bottom] = crate::balloon::Outline::new(balloon, extent).bounds();
+        for [along, down] in [[left, top], [right, top], [right, bottom], [left, bottom]] {
+            points.push(text.canvas_point(along, down));
+        }
+    }
     let side = |axis: usize, pick: fn(f64, f64) -> f64| {
         points.iter().map(|p| p[axis]).reduce(pick).unwrap_or(0.0)
     };
@@ -516,11 +551,12 @@ impl Dudel {
                             let offset = offset.map(f64::round);
                             edit.draft.start = [origin[0] + offset[0], origin[1] + offset[1]];
                         }
+                        Grab::Tail => edit.tail_to(point),
                     }
                 }
                 if end {
                     // A click on the border is a click on the text.
-                    if !edit.grab_moved {
+                    if !edit.grab_moved && grab != Grab::Tail {
                         let caret = edit.caret_at(point);
                         edit.place_cursor = Some([caret, caret]);
                     }
@@ -659,6 +695,8 @@ impl Dudel {
         };
         match edit.grab.map(|(grab, ..)| grab).or(edit.grab_at(at, reach)) {
             Some(Grab::Move) => CursorIcon::Move,
+            Some(Grab::Tail) if edit.grab.is_some() => CursorIcon::Grabbing,
+            Some(Grab::Tail) => CursorIcon::Grab,
             Some(Grab::Resize(sides)) => edit.resize_icon(sides, view),
             None if edit.contains(at, 0.0) => CursorIcon::Text,
             None => CursorIcon::Default,
@@ -1393,6 +1431,11 @@ impl Dudel {
             painter.line_segment([top, foot], Stroke::new(3.0_f32, Color32::WHITE));
             painter.line_segment([top, foot], Stroke::new(1.5_f32, Color32::BLACK));
         }
+        if let Some(tip) = edit.tail_tip() {
+            let at = screen(tip);
+            painter.circle_filled(at, 5.5, Color32::from_rgb(75, 150, 255));
+            painter.circle_stroke(at, 5.5, Stroke::new(1.5_f32, Color32::WHITE));
+        }
         for (_, handle) in edit.handles() {
             let rect = egui::Rect::from_center_size(screen(handle), egui::vec2(9.0, 9.0));
             painter.rect_filled(rect, 1.0, Color32::WHITE);
@@ -1805,6 +1848,71 @@ mod tests {
         app.text_packet(to, false, false, true);
         app.text_packet(to, false, true, true);
         app.settle_text_draft();
+    }
+
+    #[test]
+    fn dragging_the_tail_tip_points_the_balloon_there() {
+        let mut app = app();
+        app.zoom = 1.0;
+        app.begin_new_text([110.0, 50.0], None, None);
+        app.text_edit.as_mut().unwrap().draft.balloon = Some(crate::balloon::Balloon {
+            padding: 8.0,
+            line: 2.0,
+            tail: Some(crate::balloon::Tail {
+                angle: 90.0,
+                length: 20.0,
+            }),
+            ..Default::default()
+        });
+        typed(&mut app, "Hi");
+        app.finish_text_edit();
+        let index = app.doc.active;
+        app.begin_text_edit(index);
+        let ink_near = |app: &Dudel, at: [f64; 2]| {
+            let pixels = &app.doc.layers[index].pixels;
+            let [x, y] = at.map(|v| v.round() as i64);
+            (y - 4..=y + 4)
+                .flat_map(|y| (x - 4..=x + 4).map(move |x| (x, y)))
+                .filter(|&(x, y)| pixels.rgba(y as usize * 300 + x as usize)[3] != 0)
+                .count()
+        };
+        let target = [40.0, 175.0];
+        assert_eq!(ink_near(&app, target), 0);
+        let edit = app.text_edit.as_ref().unwrap();
+        let (start, string) = (edit.draft.start, edit.draft.string.clone());
+        let tip = edit.tail_tip().unwrap();
+        assert_eq!(edit.grab_at(tip, HANDLE_REACH), Some(Grab::Tail));
+        // A click on the tip moves nothing.
+        drag(&mut app, tip.map(|v| v as f32), tip.map(|v| v as f32));
+        let tail = app.text_edit.as_ref().unwrap().draft.balloon.unwrap().tail;
+        assert_eq!(tail.unwrap().angle, 90.0);
+        drag(&mut app, tip.map(|v| v as f32), target.map(|v| v as f32));
+        let edit = app.text_edit.as_ref().unwrap();
+        let moved = edit.tail_tip().unwrap();
+        assert!((moved[0] - target[0]).hypot(moved[1] - target[1]) < 1.5);
+        // Only the tail moved: the text stays where it was, as it was.
+        assert_eq!(edit.draft.start, start);
+        assert_eq!(edit.draft.string, string);
+        // The redraw covers the tail, so the canvas shows it at once.
+        let text = edit.draft.clone();
+        let [left, top, right, bottom] = reach(&text, edit.extent.unwrap(), [300, 200]);
+        assert!(left <= 40 && bottom >= 175 && top <= 50 && right >= 110);
+        app.finish_text_edit();
+        assert!(
+            ink_near(&app, [43.0, 170.0]) > 0,
+            "the tail reaches the point"
+        );
+        // One undo puts the tail back.
+        app.undo();
+        let tail = app.doc.layers[index]
+            .text
+            .as_ref()
+            .unwrap()
+            .balloon
+            .unwrap()
+            .tail;
+        assert_eq!(tail.unwrap().angle, 90.0);
+        assert_eq!(ink_near(&app, target), 0);
     }
 
     #[test]

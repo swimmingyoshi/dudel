@@ -513,7 +513,13 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       the text style, so new text gets it too. Projects with balloons open
       in 0.8.0 with the balloon showing, since opening never redraws text;
       editing the text there drops it.
-- [ ] Not yet: dragging the tail's tip on the canvas, curved tails, joined
+- [x] The tail's tip can be dragged on the canvas (2026-12-21): with the
+      text open, a blue handle marks it, and dragging it sets the tail's
+      angle and length so the tip lands under the pointer
+      (`Outline::tail_to`). One undo step with the rest of the session.
+      Fixed on the way: the redraw area for open text ignored the balloon,
+      so parts of it beyond the text could stay stale while typing.
+- [ ] Not yet: curved tails, joined
       balloons, selecting text by clicking its balloon outside the letters,
       and comic panel borders.
 

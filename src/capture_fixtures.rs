@@ -37,6 +37,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-eraser",
     "--capture-flats",
     "--capture-balloons",
+    "--capture-balloon-tail",
     "--capture-lag-report",
     "--capture-export",
     "--capture-extensions",
@@ -1001,7 +1002,7 @@ pub(crate) fn prepare(
         app.make_flats();
         app.flush_render_queue();
     }
-    if mode == "--capture-balloons" {
+    if matches!(mode, "--capture-balloons" | "--capture-balloon-tail") {
         // One balloon of each shape, with their tails pointing outward.
         let _ = crate::text_render::find_font("Arial");
         let font = crate::text_render::default_font().unwrap_or_default();
@@ -1076,6 +1077,19 @@ pub(crate) fn prepare(
             };
             if let Ok((doc, _)) = edit.prepare(&app.doc) {
                 app.doc = doc;
+            }
+        }
+        if mode == "--capture-balloon-tail" {
+            // One opened with the Text tool, showing its tail's handle.
+            let open = app
+                .doc
+                .layers
+                .iter()
+                .position(|l| l.text.as_ref().is_some_and(|t| t.string == "Over here!"));
+            if let Some(index) = open {
+                app.select_tool(crate::tools::Tool::Text);
+                app.doc.active = index;
+                app.begin_text_edit(index);
             }
         }
         app.flush_render_queue();
