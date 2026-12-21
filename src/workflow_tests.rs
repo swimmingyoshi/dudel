@@ -7275,6 +7275,57 @@ fn a_rectangle_drag_previews_then_paints_its_outline_with_the_brush() {
 }
 
 #[test]
+fn make_flats_colors_closed_line_art_on_a_layer_underneath() {
+    let mut w = shape_workspace();
+    w.app.shapes.kind = dudel_core::shapes::StrokeShape::Rectangle;
+    let path: Vec<[f32; 2]> = (0..=10)
+        .map(|i| [300.0 + 30.0 * i as f32, 250.0 + 20.0 * i as f32])
+        .collect();
+    w.pen_path(&path, true);
+    w.pen_lift([600.0, 450.0]);
+    w.app.flush_render_queue();
+    let lines = w.app.doc.layers[w.app.doc.active].id;
+    let layers = w.app.doc.layers.len();
+    assert!(
+        w.app
+            .command_disabled(crate::commands::Action::MakeFlats)
+            .is_none()
+    );
+    w.app.execute_command(crate::commands::Action::MakeFlats);
+    finish_jobs(&mut w.app);
+    w.app.flush_render_queue();
+    assert_eq!(w.app.doc.layers.len(), layers + 1, "{}", w.app.status);
+    let doc = &w.app.doc;
+    let flats = &doc.layers[doc.active];
+    assert_eq!(flats.name, "Flats");
+    assert_eq!(
+        doc.layers[doc.active + 1].id,
+        lines,
+        "flats sit under the lines"
+    );
+    assert_eq!(
+        w.paint_near([450.0, 350.0], 0),
+        255,
+        "the inside is flatted"
+    );
+    assert_eq!(
+        w.paint_near([450.0, 252.0], 0),
+        255,
+        "flats run under the line"
+    );
+    assert_eq!(
+        w.paint_near([100.0, 100.0], 0),
+        0,
+        "the background stays empty"
+    );
+    // One undo takes the flats away again.
+    w.app.undo();
+    w.app.flush_render_queue();
+    assert_eq!(w.app.doc.layers.len(), layers);
+    assert_eq!(w.app.doc.layers[w.app.doc.active].id, lines);
+}
+
+#[test]
 fn a_loop_held_still_snaps_to_a_circle_and_a_wave_stays_freehand() {
     let mut w = shape_workspace();
     assert!(w.app.shapes.hold_to_snap, "on by default");

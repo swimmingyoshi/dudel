@@ -68,6 +68,42 @@ impl Dudel {
             Err(error) => self.status = error,
         }
     }
+    /// Why "Make flats" can't run on the selected layer, if it can't.
+    pub(crate) fn flats_blocker(&self) -> Option<&'static str> {
+        let layer = self.input_layer().and_then(|i| self.doc.layers.get(i))?;
+        if layer.folder || layer.adjustment.is_some() {
+            Some("Select the layer with the line art")
+        } else if self.doc.animation.is_some() && layer.depth == 0 {
+            Some(dudel_core::flats::ANIMATION_BLOCKER)
+        } else if !self.doc.has_room(1, 1) {
+            Some("Layer limit reached")
+        } else {
+            None
+        }
+    }
+    /// Fill every closed area of the selected line art with its own color,
+    /// on a new layer underneath. Uses the fill tool's gap closing.
+    pub(crate) fn make_flats(&mut self) {
+        let Some(lines) = self.input_target() else {
+            self.status = "Select the layer with the line art".into();
+            return;
+        };
+        if let Some(blocker) = self.flats_blocker() {
+            self.status = blocker.into();
+            return;
+        }
+        self.finish_layer_rename(true);
+        self.close_input_gestures();
+        self.dispatch_document_edit(
+            crate::document_edits::Edit::Flats {
+                lines,
+                layer: crate::document::LayerId::new(),
+                close_gap: self.fill_options.close_gap,
+            },
+            "Made flats under the line art: bucket-fill a flat to recolor it",
+            "No flats made",
+        );
+    }
     pub(crate) fn fill_source_ui(&mut self, ui: &mut egui::Ui) {
         if self.render_queue.has_background_edit() && ui.button("Cancel background edit").clicked()
         {

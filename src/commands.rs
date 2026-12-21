@@ -46,6 +46,7 @@ pub(crate) enum Action {
     Deselect,
     InvertSelection,
     QuickMask,
+    MakeFlats,
     Transform,
     FlipView,
     FlipArtwork,
@@ -599,6 +600,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         Action::MergeVisibleToNew
     ),
     command!(
+        "layer.flats",
+        "Make flats from line art",
+        "",
+        "flat colors colours fill areas regions comic coloring base colors",
+        Action::MakeFlats
+    ),
+    command!(
         "layer.flatten",
         "Flatten image",
         "",
@@ -784,6 +792,7 @@ impl Dudel {
                 Some("Layer limit reached")
             }
             Action::DryNow if self.doc.wet.is_empty() => Some("No paint is wet"),
+            Action::MakeFlats => self.flats_blocker(),
             Action::QuickMask if self.doc.animation.is_some() && !self.quick_mask_on() => {
                 Some(crate::quick_mask::ANIMATION_BLOCKER)
             }
@@ -880,6 +889,7 @@ impl Dudel {
             Action::Deselect => self.set_selection(None),
             Action::InvertSelection => self.invert_selection(),
             Action::QuickMask => self.toggle_quick_mask(),
+            Action::MakeFlats => self.make_flats(),
             Action::Transform => self.toggle_free_transform(),
             Action::FlipView => self.toggle_flip(),
             Action::FlipArtwork => {

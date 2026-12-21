@@ -74,7 +74,7 @@ pub fn contains(bits: &[u64], index: usize) -> bool {
 }
 /// Separable square morphology, with clipped windows at the canvas edge.
 /// Sliding counts keep work linear in image area rather than radius squared.
-fn morphology(
+pub(crate) fn morphology(
     input: &[u64],
     width: usize,
     height: usize,

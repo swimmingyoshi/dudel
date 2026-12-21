@@ -94,6 +94,12 @@ pub enum Edit {
     FeatherSelection(u8),
     /// Enter or leave quick mask (`quick_mask`).
     QuickMask(crate::quick_mask::Step),
+    /// A "Flats" layer with identity `layer` under the line art `lines`.
+    Flats {
+        lines: crate::document::LayerId,
+        layer: crate::document::LayerId,
+        close_gap: u8,
+    },
     InvertSelection,
     Property {
         target: Target,
@@ -389,6 +395,9 @@ impl Edit {
                 Err("Fill opacity must be finite and between zero and one".into())
             }
             Self::FillTarget { options, .. } => options.validate(),
+            Self::Flats { close_gap, .. } if *close_gap > 8 => {
+                Err("Unsupported flats gap closing".into())
+            }
             Self::LassoPaint { settings, .. } | Self::ShapePaint { settings, .. }
                 if !settings.opacity.is_finite() || !(0.0..=1.0).contains(&settings.opacity) =>
             {
@@ -472,6 +481,7 @@ impl Edit {
             | Self::FeatherSelection(_)
             | Self::InvertSelection => Some("Selection"),
             Self::QuickMask(_) => Some("Quick mask"),
+            Self::Flats { .. } => Some("Flats"),
             Self::Transform(_) | Self::TransformTarget { .. } if masked => Some("Transform"),
             // Drawing a model at canvas size takes a moment on a large
             // canvas: never on the frame that asked for it.
@@ -689,6 +699,13 @@ impl Edit {
                 layer.id = *id;
                 layer.name = format!("{} {}", settings.kind.name(), count + 1);
                 layer.material = Some(crate::material::Material::new(*settings));
+            }
+            Self::Flats {
+                lines,
+                layer,
+                close_gap,
+            } => {
+                crate::flats::make(&mut doc, *lines, *layer, *close_gap, cancel)?;
             }
             Self::QuickMask(step) => {
                 outcome.changed = crate::quick_mask::apply(&mut doc, *step, cancel)?;

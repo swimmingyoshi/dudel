@@ -332,6 +332,15 @@ or expand/shrink the region. For linework on a separate layer, choose **Visible
 layers** or that specific layer as the reference and fill on a color layer below
 it. Selections still limit the fill; mask fills use mask coverage boundaries.
 
+**Flats in one click:** select the line-art layer and choose **Layer > Make
+flats from line art**. Every area the lines close off gets its own soft color
+on a new **Flats** layer under the lines, running under the lines so no seam
+shows. The background around the drawing stays empty. Then, on the Flats
+layer, bucket-fill a flat with the reference set to **Active layer** to give
+it its real color.
+**Close gaps** in the Fill options also closes small breaks in the lines here.
+In an animation, keep the line art inside a frame folder.
+
 **Gradients:** tap **G** again (or choose **Gradient** at the top of the Fill
 panel) and drag across the canvas: the gradient starts where you press and ends
 where you release, and **Shift** snaps the line to 15° steps. Pick a **Shape**

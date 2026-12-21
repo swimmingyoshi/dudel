@@ -35,6 +35,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-composition",
     "--capture-command-search",
     "--capture-eraser",
+    "--capture-flats",
     "--capture-export",
     "--capture-extensions",
     "--capture-file-menu",
@@ -938,6 +939,61 @@ pub(crate) fn prepare(
         }));
         app.flush_render_queue();
         app.enter_quick_mask();
+        app.flush_render_queue();
+    }
+    if mode == "--capture-flats" {
+        // Line art: a face in a frame, then flats under it.
+        let [w, h] = [app.doc.width, app.doc.height];
+        app.doc.add_layer();
+        let index = app.doc.active;
+        app.doc.layers[index].name = "Line art".into();
+        let s = h as f32 / 1000.0;
+        let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+        // Distance from a pixel to each stroke; ink where it is under 3 px.
+        let rings = [
+            ([cx, cy], 330.0 * s),
+            ([cx - 120.0 * s, cy - 70.0 * s], 55.0 * s),
+            ([cx + 120.0 * s, cy - 70.0 * s], 55.0 * s),
+            ([cx, cy + 170.0 * s], 90.0 * s),
+        ];
+        let segments = [
+            (
+                [cx - 420.0 * s, cy - 180.0 * s],
+                [cx + 420.0 * s, cy - 180.0 * s],
+            ),
+            ([cx, cy - 20.0 * s], [cx - 40.0 * s, cy + 70.0 * s]),
+            (
+                [cx - 40.0 * s, cy + 70.0 * s],
+                [cx + 30.0 * s, cy + 70.0 * s],
+            ),
+        ];
+        let mut writer = app.doc.layers[index].pixels.writer();
+        for y in 0..h {
+            for x in 0..w {
+                let p = [x as f32 + 0.5, y as f32 + 0.5];
+                let mut d = f32::MAX;
+                for (c, r) in rings {
+                    d = d.min(((p[0] - c[0]).hypot(p[1] - c[1]) - r).abs());
+                }
+                for (a, b) in segments {
+                    let (vx, vy) = (b[0] - a[0], b[1] - a[1]);
+                    let t = (((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / (vx * vx + vy * vy))
+                        .clamp(0.0, 1.0);
+                    d = d.min((p[0] - a[0] - t * vx).hypot(p[1] - a[1] - t * vy));
+                }
+                let ink = (3.5 - d).clamp(0.0, 1.0);
+                if ink > 0.0 {
+                    writer.rgba_mut(y * w + x).copy_from_slice(&[
+                        30,
+                        28,
+                        36,
+                        (ink * 255.0).round() as u8,
+                    ]);
+                }
+            }
+        }
+        app.flush_render_queue();
+        app.make_flats();
         app.flush_render_queue();
     }
     if mode == "--capture-composition" {

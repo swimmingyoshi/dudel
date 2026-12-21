@@ -475,6 +475,19 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       image…; it was PNG only.
 - [ ] Not yet: custom guide ratios and a guide that follows a crop.
 
+## Flats from line art (2026-12-20)
+
+- [x] **Layer > Make flats from line art** (command `layer.flats`): every
+      area the selected layer's lines enclose gets its own soft color on a
+      new "Flats" layer just under the lines, which becomes selected
+      (`crates/dudel-core/src/flats.rs`). Line pixels at least half opaque
+      are walls; the Fill options' **Close gaps** closes breaks. The flats
+      grow under the lines until they meet, so no seam shows; specks under
+      9 pixels are grown over. The largest area touching the canvas edge is
+      the background and stays empty. Runs in the background, one undo step.
+- [ ] Not yet: limiting flats to a selection, using visible layers as the
+      line art, and merging flats by clicking two areas.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:
