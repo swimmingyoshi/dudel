@@ -41,6 +41,7 @@ pub mod fill;
 pub mod filters;
 pub mod flats;
 pub mod folders;
+pub mod gradient_import;
 pub mod gradient_tool;
 pub mod guides;
 pub mod history_pixels;

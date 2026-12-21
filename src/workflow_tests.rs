@@ -7581,6 +7581,47 @@ fn a_gradient_swatch_becomes_the_custom_gradient_and_can_be_saved() {
 }
 
 #[test]
+fn dropped_gimp_and_photoshop_gradients_join_the_swatches() {
+    let mut w = Workspace::sized([1600.0, 1000.0]);
+    w.app.select_tool(crate::tools::Tool::Fill);
+    w.app.gradient.active = true;
+    w.settle();
+    let dir = std::env::temp_dir().join(format!("dudel-gradients-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ggr = dir.join("Warm.ggr");
+    std::fs::write(
+        &ggr,
+        "GIMP Gradient\nName: Warm glow\n1\n0 0.5 1 1 0.5 0 1 1 1 0.6 1 0 0\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        crate::image_paste::classify(ggr.clone()),
+        crate::image_paste::Dropped::Gradients(_)
+    ));
+    w.app.import_gradients(ggr);
+    assert_eq!(w.app.status, "Imported 1 gradient");
+    assert_eq!(w.app.presets.gradients.len(), 1);
+    assert_eq!(w.app.presets.gradients[0].name, "Warm glow");
+    // The new gradient is shown, ready to use.
+    assert_eq!(w.app.gradient.colors, crate::gradient_tool::Colors::Custom);
+    assert_eq!(w.app.gradient.custom, w.app.presets.gradients[0].ramp);
+    assert_eq!(w.app.gradient.custom.sample(0.0), [255, 128, 0, 255]);
+    // A file that isn't a gradient changes nothing and says why.
+    let junk = dir.join("junk.grd");
+    std::fs::write(&junk, b"not a gradient").unwrap();
+    w.app.import_gradients(junk);
+    assert!(
+        w.app.status.starts_with("Gradient file:"),
+        "{}",
+        w.app.status
+    );
+    assert_eq!(w.app.presets.gradients.len(), 1);
+    w.settle();
+    w.text("Import gradients…");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn clone_and_heal_sampling_all_layers_paint_onto_an_empty_layer() {
     let mut w = shape_workspace();
     w.app.brush.blend = crate::brush::Blend::Clone;

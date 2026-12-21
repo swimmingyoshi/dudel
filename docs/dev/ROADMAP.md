@@ -373,7 +373,16 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       preset keeps the gradient shown; right-click deletes one of yours.
       Kept in the preset library (`GradientPreset`), so preset files carry
       them; files with gradients or texture graphs say version 2.
-- [ ] Not yet: importing Photoshop `.grd` or GIMP `.ggr` gradients.
+- [x] Importing Photoshop `.grd` (version 5) and GIMP `.ggr` gradients
+      (2026-12-21, `crates/dudel-core/src/gradient_import.rs`): Gradient
+      options > **Import gradients…** or dropping the file adds them as the
+      artist's swatches and shows the first. Photoshop names, stops and
+      midpoints come through; editor-color stops become black and white;
+      noise gradients are skipped. GIMP curved, sine, sphere and hue-wheel
+      segments are cut into up to 16 straight pieces each (fewer in long
+      gradients, within the 1024-stop limit); step segments make a hard edge.
+- [ ] Not yet: Photoshop's older version 3 `.grd` files, noise gradients,
+      and gradient files from Krita (`.svg`) or Procreate.
 
 ## Clone brush (2026-12-18)
 

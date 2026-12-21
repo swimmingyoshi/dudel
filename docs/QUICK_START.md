@@ -356,6 +356,8 @@ metal, gold, rainbow and more) and yours. Click one to make it the Custom
 gradient, ready to edit. **Save as preset…** keeps the gradient shown in the bar
 beside them; right-click one of yours to delete it. Your gradients are saved
 in preset files (File > Export > Presets and templates), so you can share them.
+**Import gradients…** (or dropping the file on the window) brings in Photoshop
+`.grd` and GIMP `.ggr` gradients as your own swatches and shows the first one.
 
 Use **Ctrl+Shift+N** to add a layer above the current layer: for example, separate
 sketch, ink and color. Select layers in the Layers panel; double-click a name to

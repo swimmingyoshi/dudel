@@ -101,6 +101,7 @@ pub(crate) enum Dropped {
     Project(PathBuf),
     Package(PathBuf),
     Brushes(PathBuf),
+    Gradients(PathBuf),
     Palette(PathBuf),
     Theme(PathBuf),
     Model(PathBuf),
@@ -114,6 +115,7 @@ pub(crate) fn classify(path: PathBuf) -> Dropped {
         }
         Some("zip") => Dropped::Package(path),
         Some("dudelbrushes" | "dudelbrush" | "abr") => Dropped::Brushes(path),
+        Some("grd" | "ggr") => Dropped::Gradients(path),
         Some("dudelpalette") => Dropped::Palette(path),
         Some("dudeltheme") => Dropped::Theme(path),
         // The last two open the window, which says what to use instead.
@@ -222,6 +224,7 @@ impl Dudel {
                 Dropped::Project(path) => self.pending_opens.push(path),
                 Dropped::Package(path) => self.import_package_from(path),
                 Dropped::Brushes(path) => self.import_brush_pack(path),
+                Dropped::Gradients(path) => self.import_gradients(path),
                 Dropped::Palette(path) => self.import_palette(path),
                 Dropped::Theme(path) => self.import_theme_file(path),
                 Dropped::Model(path) => self.open_model(path),

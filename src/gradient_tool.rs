@@ -209,6 +209,90 @@ impl crate::Dudel {
              files (File › Export › Presets and templates…)",
             |name| presets.keep_gradient(name, ramp),
         );
+        if ui
+            .button("Import gradients…")
+            .on_hover_text("Photoshop (.grd) or GIMP (.ggr) gradients join these swatches")
+            .clicked()
+        {
+            self.gradient_import_file();
+        }
+    }
+
+    /// Choose a Photoshop or GIMP gradient file to import.
+    pub(crate) fn gradient_import_file(&mut self) {
+        let dialog = self.dialog_in(
+            crate::locations::Kind::Brushes,
+            rfd::AsyncFileDialog::new()
+                .add_filter("Gradients", &["grd", "ggr"])
+                .add_filter("Photoshop gradients", &["grd"])
+                .add_filter("GIMP gradients", &["ggr"]),
+        );
+        self.ask_open_file(dialog, Self::import_gradients);
+    }
+
+    /// Add a gradient file's gradients to the swatches, and show the first.
+    pub(crate) fn import_gradients(&mut self, path: std::path::PathBuf) {
+        const LIMIT: u64 = 32 << 20;
+        let read = std::fs::metadata(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|meta| {
+                if meta.len() > LIMIT {
+                    Err("The gradient file is too large (over 32 MB)".to_string())
+                } else {
+                    std::fs::read(&path).map_err(|e| e.to_string())
+                }
+            });
+        let stem = path
+            .file_stem()
+            .map_or_else(|| "Imported".into(), |s| s.to_string_lossy().into_owned());
+        let imported = match read.and_then(|bytes| dudel_core::gradient_import::read(&bytes, &stem))
+        {
+            Ok(imported) => imported,
+            Err(error) => {
+                self.status = format!("Gradient file: {error}");
+                return;
+            }
+        };
+        let mut added = 0;
+        let mut full = None;
+        for preset in &imported.gradients {
+            match self
+                .presets
+                .keep_gradient(&preset.name, preset.ramp.clone())
+            {
+                Ok(()) => added += 1,
+                Err(error) => {
+                    full = Some(error);
+                    break;
+                }
+            }
+        }
+        if let Some(first) = imported.gradients.first().filter(|_| added > 0) {
+            self.gradient.custom = first.ramp.clone();
+            self.gradient.colors = Colors::Custom;
+        }
+        let mut notes = Vec::new();
+        if imported.skipped > 0 {
+            notes.push(format!(
+                "{} couldn't be read (noise gradients aren't supported)",
+                imported.skipped
+            ));
+        }
+        if imported.approximated > 0 {
+            notes.push(format!(
+                "{} used the editor's colors, now black and white",
+                imported.approximated
+            ));
+        }
+        if let Some(error) = full {
+            notes.push(format!("stopped early: {error}"));
+        }
+        let plural = if added == 1 { "" } else { "s" };
+        self.status = if notes.is_empty() {
+            format!("Imported {added} gradient{plural}")
+        } else {
+            format!("Imported {added} gradient{plural} · {}", notes.join(" · "))
+        };
     }
 
     /// The Gradient mode's options, in the tool panel or the options bar's
