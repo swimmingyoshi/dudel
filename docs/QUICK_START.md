@@ -1004,6 +1004,14 @@ The same window selects the graphics API: **OpenGL** (default, most compatible),
 apply after restarting; if a chosen API cannot start, Dudel falls back to OpenGL.
 **View > Settings > Performance** shows CPU frame and drawing times; it does not
 measure pen-to-screen latency.
+
+To report lag, open **Help > Report lag…**, click **Start recording**, paint a
+few of the strokes that lag, then click **Stop and save**. The window says how
+many frames were slower than 25 ms and the worst one, and offers **Show the
+file** and **Report on GitHub…**: attach the file to the report. The file sits
+in the problem reports folder and holds timings, brush settings and the canvas
+size, with no artwork and no pen positions. Nothing is sent; the last 10
+recordings are kept. Closing the window stops a recording.
 Supported CSP import remains limited; unsupported content is rejected rather
 than treated as a fully compatible editable document.
 

@@ -63,6 +63,11 @@ choice can be changed later.
    been tried on a real touch screen, so anything you notice helps. The
    choices are in **Settings > Pen & tablet > Touch on the canvas**.
 
+If strokes ever lag behind your pen, open **Help > Report lag…**, click
+**Start recording**, paint a few of the strokes that lag, then click **Stop and
+save**. Attach the saved file to your feedback. It holds timings and brush
+settings only: no artwork and no pen positions.
+
 ## Tell us how it went
 
 [Fill in the feedback form](https://github.com/swimmingyoshi/dudel/issues/new?template=tester_feedback.yml).

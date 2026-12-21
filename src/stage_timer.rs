@@ -95,16 +95,36 @@ impl crate::Dudel {
     }
 }
 
-/// The trace file of a normal session (`DUDEL_TRACE_STROKE`).
+/// The trace file of a normal session (`DUDEL_TRACE_STROKE`), or of a lag
+/// recording started from Help > Report lag.
 struct Live {
     writer: std::io::BufWriter<std::fs::File>,
     began: Instant,
     previous: Instant,
     /// The last frame written had work, so the next idle frame flushes.
     active: bool,
+    tally: Tally,
+}
+
+/// Frames that take longer than this, mid-stroke, count as slow.
+pub(crate) const SLOW_MS: f64 = 25.0;
+
+/// What a recording has seen so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Tally {
+    pub strokes: usize,
+    pub frames: usize,
+    /// Frames after a stroke's first that came more than `SLOW_MS` after
+    /// the one before.
+    pub slow: usize,
+    pub worst_ms: f64,
 }
 
 static LIVE: std::sync::Mutex<Option<Live>> = std::sync::Mutex::new(None);
+
+/// Tests that start a trace take this first: there is one trace at a time.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Start tracing to the file named by `DUDEL_TRACE_STROKE`, if it is set.
 pub(crate) fn start_live_from_env() {
@@ -124,9 +144,45 @@ fn start_live(path: &std::path::Path) -> std::io::Result<()> {
         began: now,
         previous: now,
         active: false,
+        tally: Tally::default(),
     });
     enable();
     Ok(())
+}
+
+/// Start a lag recording into `path`, its first line `header`. Refused
+/// while another trace is running.
+pub(crate) fn start_recording(
+    path: &std::path::Path,
+    header: &serde_json::Value,
+) -> Result<(), String> {
+    if LIVE.lock().unwrap().is_some() {
+        return Err("A stroke trace is already running".into());
+    }
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    }
+    start_live(path).map_err(|e| e.to_string())?;
+    let mut guard = LIVE.lock().unwrap();
+    let live = guard.as_mut().unwrap();
+    use std::io::Write;
+    serde_json::to_writer(&mut live.writer, header).map_err(|e| e.to_string())?;
+    live.writer.write_all(b"\n").map_err(|e| e.to_string())?;
+    live.writer.flush().map_err(|e| e.to_string())
+}
+
+/// What the running recording has seen, if one is running.
+pub(crate) fn recording_tally() -> Option<Tally> {
+    LIVE.lock().unwrap().as_ref().map(|live| live.tally)
+}
+
+/// End the running recording; the file is complete. Returns its tally.
+pub(crate) fn stop_recording() -> Option<Tally> {
+    let mut live = LIVE.lock().unwrap().take()?;
+    disable();
+    use std::io::Write;
+    let _ = live.writer.flush();
+    Some(live.tally)
 }
 
 impl crate::Dudel {
@@ -155,6 +211,13 @@ impl crate::Dudel {
                 if serde_json::to_writer(&mut live.writer, &setup).is_ok() {
                     let _ = live.writer.write_all(b"\n");
                 }
+                live.tally.strokes += 1;
+            } else if interval > SLOW_MS {
+                live.tally.slow += 1;
+            }
+            live.tally.frames += 1;
+            if live.active {
+                live.tally.worst_ms = live.tally.worst_ms.max(interval);
             }
             if serde_json::to_writer(&mut live.writer, &frame).is_ok() {
                 let _ = live.writer.write_all(b"\n");
@@ -176,6 +239,7 @@ mod tests {
 
     #[test]
     fn a_traced_session_writes_the_setup_then_a_line_per_stroke_frame_and_none_when_idle() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("trace.jsonl");
         start_live(&path).unwrap();

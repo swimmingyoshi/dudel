@@ -36,6 +36,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-command-search",
     "--capture-eraser",
     "--capture-flats",
+    "--capture-lag-report",
     "--capture-export",
     "--capture-extensions",
     "--capture-file-menu",
@@ -940,6 +941,9 @@ pub(crate) fn prepare(
         app.flush_render_queue();
         app.enter_quick_mask();
         app.flush_render_queue();
+    }
+    if mode == "--capture-lag-report" {
+        app.lag_report.capture_fixture();
     }
     if mode == "--capture-flats" {
         // Line art: a face in a frame, then flats under it.

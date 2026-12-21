@@ -488,6 +488,18 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
 - [ ] Not yet: limiting flats to a selection, using visible layers as the
       line art, and merging flats by clicking two areas.
 
+## Report lag (2026-12-20)
+
+- [x] **Help > Report lag…** records the stroke trace of `stage_timer`
+      (the same lines as `DUDEL_TRACE_STROKE`) to
+      `problem-reports/dudel-lag-<ms>.jsonl`, after a header line with the
+      version, platform, threads, native pen, canvas, layers and zoom
+      (`src/lag_report.rs`). The window counts strokes, frames and frames
+      more than 25 ms apart mid-stroke, and links to the file and the issue
+      form. Ten recordings are kept; closing the window stops one.
+- [ ] Not yet: measuring pen-to-screen latency, and reading a recording
+      back in the app.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:

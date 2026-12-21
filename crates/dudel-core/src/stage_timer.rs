@@ -78,6 +78,10 @@ pub fn enable() {
     ON.store(true, Relaxed);
 }
 
+pub fn disable() {
+    ON.store(false, Relaxed);
+}
+
 /// Times from here to the end of the enclosing block, when tracing is on.
 pub struct Scope(Option<(Stage, Instant)>);
 

@@ -103,6 +103,7 @@ mod commands;
 mod composition;
 mod crash_report;
 mod editing_feedback;
+mod lag_report;
 mod layer_batch;
 mod layer_menu;
 mod layer_navigation;
@@ -597,6 +598,8 @@ struct Dudel {
     show_transparency: bool,
     /// The composition guide over the canvas.
     composition: composition::Guide,
+    /// Help > Report lag.
+    lag_report: lag_report::LagReport,
     /// Height of the color area under the tool settings; None uses a default.
     color_height: Option<f32>,
     recovery_timer: std::time::Instant,
@@ -914,6 +917,7 @@ impl Default for Dudel {
             reference_layers: Default::default(),
             show_transparency: false,
             composition: Default::default(),
+            lag_report: Default::default(),
             color_height: None,
             recovery_timer: std::time::Instant::now(),
             recovery_saved: None,
@@ -1550,6 +1554,7 @@ impl eframe::App for Dudel {
         self.performance_window(ctx);
         self.display_settings_ui(ctx);
         self.storage_window(ctx);
+        self.lag_report_window(ctx);
         self.effects_window(ctx);
         self.adjustment_window(ctx);
         self.drop_overlay(ctx);

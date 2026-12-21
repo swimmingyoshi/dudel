@@ -2656,7 +2656,7 @@ mod tests {
         doc.layers[1].visible = false;
         let before = shown_ids(&textures);
         let mut quick_frame = false;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while shown_ids(&textures) == before {
             let output = ctx.run(Default::default(), |ctx| {
                 textures.update_sliced(

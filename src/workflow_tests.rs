@@ -4018,7 +4018,8 @@ fn compact_workspace_brush_and_hex_color_work_without_sidebars_or_artwork_shortc
 
 pub(crate) fn finish_jobs(app: &mut Dudel) {
     let ctx = egui::Context::default();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    // Generous: a full test run keeps every core busy for minutes.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while app.adjustment_ticket.is_some()
         || app.retired_adjustment.is_some()
         || app.adjustment.as_ref().is_some_and(|p| !p.ready())

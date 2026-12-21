@@ -938,6 +938,9 @@ impl Dudel {
                 ui.ctx()
                     .open_url(egui::OpenUrl::new_tab(crate::crash_report::ISSUES));
             }
+            if menu_item(ui, "Report lag…", "", true) {
+                self.lag_report.open = true;
+            }
             let reports = crate::crash_report::folder().filter(|folder| folder.is_dir());
             if menu_item(ui, "Problem reports folder", "", reports.is_some())
                 && let Some(folder) = &reports
