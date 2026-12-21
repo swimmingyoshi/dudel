@@ -456,9 +456,7 @@ impl Dudel {
                     self.toggle_free_transform();
                 }
             }
-            Tool::Text => {
-                ui.label("Font, size and alignment are in the bar above the canvas.");
-            }
+            Tool::Text => self.text_panel_ui(ui),
             Tool::Pointer => self.pointer_panel_ui(ui),
         }
     }

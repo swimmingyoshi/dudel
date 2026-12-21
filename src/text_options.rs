@@ -147,8 +147,9 @@ const TAIL_ARROWS: [[(&str, Option<f64>); 3]; 3] = [
 ];
 
 /// The balloon's shape, edge, fill and tail.
-fn balloon_menu_ui(ui: &mut egui::Ui, style: &mut Style) {
-    ui.set_min_width(240.0);
+/// The balloon's options. `stacked` lays the tail's controls out under
+/// one another, for the narrow Tool property panel.
+fn balloon_ui(ui: &mut egui::Ui, style: &mut Style, stacked: bool) {
     let mut on = style.balloon.is_some();
     if ui
         .checkbox(&mut on, "Balloon behind the text")
@@ -211,7 +212,7 @@ fn balloon_menu_ui(ui: &mut egui::Ui, style: &mut Style) {
     let Some(tail) = &mut balloon.tail else {
         return;
     };
-    ui.horizontal(|ui| {
+    let mut tail_ui = |ui: &mut egui::Ui| {
         egui::Grid::new("balloon_tail_arrows")
             .spacing([2.0, 2.0])
             .show(ui, |ui| {
@@ -266,7 +267,13 @@ fn balloon_menu_ui(ui: &mut egui::Ui, style: &mut Style) {
                 .on_hover_text("How far the tip reaches past the balloon's edge");
             });
         });
-    });
+    };
+    if stacked {
+        tail_ui(ui);
+        ui.weak("Or drag the tail's tip on the canvas");
+    } else {
+        ui.horizontal(tail_ui);
+    }
 }
 
 /// `label` drawn in the font `font`, or None when the font can't draw it.
@@ -669,9 +676,45 @@ impl Dudel {
         }
     }
 
-    /// The rest of the formatting, which doesn't fit the bar.
+    /// The Text tool's options in the Tool property panel: the formatting
+    /// that doesn't fit the bar, and the balloon laid out in full.
+    pub(crate) fn text_panel_ui(&mut self, ui: &mut egui::Ui) {
+        if self.text_finishing() {
+            ui.weak("Finishing text…");
+            return;
+        }
+        let original = self.shown_text_style();
+        let mut style = original.clone();
+        ui.weak(if self.text_edit.is_some() {
+            "Editing text. Font, size and alignment are in the bar above the canvas."
+        } else if self.selected_text().is_some() {
+            "Changes here apply to the selected text layer."
+        } else {
+            "Click the canvas to type, or drag a box for wrapped text. These \
+             settings are for the next text."
+        });
+        egui::CollapsingHeader::new("Balloon")
+            .id_salt("text_panel_balloon")
+            .default_open(true)
+            .show(ui, |ui| balloon_ui(ui, &mut style, true));
+        egui::CollapsingHeader::new("Format")
+            .id_salt("text_panel_format")
+            .default_open(true)
+            .show(ui, |ui| self.format_ui(ui, &mut style, false));
+        if style != original {
+            self.set_text_style(style);
+        }
+    }
+
+    /// The bar's Format menu: the formatting that doesn't fit the bar.
     fn format_menu_ui(&mut self, ui: &mut egui::Ui, style: &mut Style) {
         ui.set_min_width(220.0);
+        self.format_ui(ui, style, true);
+    }
+
+    /// Strikethrough, spacing, box and outline; `with_balloon` adds the
+    /// balloon as a submenu.
+    fn format_ui(&mut self, ui: &mut egui::Ui, style: &mut Style, with_balloon: bool) {
         let mut struck = self.shown_marks(style)[Mark::Strikethrough as usize];
         if ui.checkbox(&mut struck, "Strikethrough").changed() {
             self.set_text_mark(style, Mark::Strikethrough, struck);
@@ -759,6 +802,9 @@ impl Dudel {
         if changed {
             self.set_text_outline(outlined.then_some((width, color)));
         }
+        if !with_balloon {
+            return;
+        }
         ui.separator();
         ui.menu_button(
             if style.balloon.is_some() {
@@ -766,7 +812,10 @@ impl Dudel {
             } else {
                 "Balloon"
             },
-            |ui| balloon_menu_ui(ui, style),
+            |ui| {
+                ui.set_min_width(240.0);
+                balloon_ui(ui, style, false);
+            },
         )
         .response
         .on_hover_text("A speech balloon, thought bubble, shout or caption behind the text");
@@ -1098,5 +1147,73 @@ mod tests {
                 .is_none()
         );
         assert_eq!(ink(&app), letters);
+    }
+
+    #[test]
+    fn the_tool_property_panel_sets_up_a_balloon() {
+        let mut app = Dudel {
+            doc: crate::document::Document::new(64, 64),
+            ..Default::default()
+        };
+        app.select_tool(crate::tools::Tool::Text);
+        assert!(app.text_style.balloon.is_none());
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        // One frame of the panel; returns where each labeled widget is.
+        let run = |app: &mut Dudel, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(320.0, 900.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.text_panel_ui(ui));
+            });
+            let update = output.platform_output.accesskit_update.unwrap();
+            update
+                .nodes
+                .iter()
+                .filter_map(|(_, node)| {
+                    let bounds = node.bounds()?;
+                    let middle = egui::pos2(
+                        ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                        ((bounds.y0 + bounds.y1) / 2.0) as f32,
+                    );
+                    Some((node.label()?.to_string(), middle))
+                })
+                .collect::<Vec<_>>()
+        };
+        let click = |app: &mut Dudel, label: &str| {
+            let widgets = run(app, vec![]);
+            let at = widgets
+                .iter()
+                .find(|(l, _)| l == label)
+                .unwrap_or_else(|| panic!("no {label} in {widgets:?}"))
+                .1;
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            run(app, vec![egui::Event::PointerMoved(at), press(true)]);
+            run(app, vec![press(false)]);
+        };
+        // The balloon's options show in full: no menu to open first.
+        click(&mut app, "Balloon behind the text");
+        assert!(app.text_style.balloon.is_some());
+        click(&mut app, "Thought");
+        let balloon = app.text_style.balloon.unwrap();
+        assert_eq!(balloon.shape, crate::balloon::Shape::Cloud);
+        // A new balloon has a tail; the checkbox takes it off.
+        assert!(balloon.tail.is_some());
+        click(&mut app, "Tail");
+        assert!(app.text_style.balloon.unwrap().tail.is_none());
+        // The rest of the formatting is there too.
+        click(&mut app, "Strikethrough");
+        assert!(app.text_style.format.strikethrough);
     }
 }

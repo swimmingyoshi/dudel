@@ -550,6 +550,10 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
 - [x] A click anywhere on a balloon finds its text (2026-12-21): the
       Pointer selects it, the Text tool opens it, and presses on the
       balloon while editing place the caret instead of finishing.
+- [x] The Text tool's Tool property panel shows the balloon's options in
+      full and the Format menu's options under them (2026-12-21,
+      `text_panel_ui`); the bar's Format menu keeps them too. The panel
+      scrolls in the classic layout as Fill's does.
 - [ ] Not yet: curved tails and joined balloons.
 
 ## Comic panels (2026-12-21)

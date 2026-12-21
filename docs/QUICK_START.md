@@ -615,8 +615,12 @@ that would overflow its box. Japanese and other languages type through Windows'
 input methods, and Hebrew and Arabic read right to left. Each text layer keeps
 one font and size. PSD export writes text as pixels.
 
-**Speech balloons:** with text open or selected, **Format > Balloon** in the
-Text options bar puts a balloon behind it: **Speech** (an oval), **Rounded
+**Speech balloons:** with the Text tool, the **Tool property** panel shows the
+balloon's options in full, with the rest of the formatting (strikethrough,
+spacing, box and outline) under them; **Format > Balloon** in the Text options
+bar has the same options. With text open or selected they change that text;
+otherwise they set up the next text. **Balloon behind the text** puts a balloon
+behind it: **Speech** (an oval), **Rounded
 box**, **Thought** (a cloud whose tail is a trail of bubbles), **Shout** (a
 spiky burst) or **Caption** (a plain box). It sets the padding, fill, edge
 width and color, and the tail: pick a direction from the arrows or type an

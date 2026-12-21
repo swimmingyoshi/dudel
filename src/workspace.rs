@@ -2166,10 +2166,12 @@ impl Dudel {
     }
 
     fn scrolled_tool_panel_ui(&mut self, ui: &mut egui::Ui) {
-        if self.tool == Tool::Fill || self.affine_preview.is_some() {
+        if matches!(self.tool, Tool::Fill | Tool::Text) || self.affine_preview.is_some() {
             egui::ScrollArea::vertical()
                 .id_salt(if self.affine_preview.is_some() {
                     "transform tool properties"
+                } else if self.tool == Tool::Text {
+                    "text tool properties"
                 } else {
                     "fill tool properties"
                 })
