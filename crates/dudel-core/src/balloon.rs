@@ -45,10 +45,31 @@ impl Shape {
 
 /// Where the tail points: an angle in text space, 0° along the lines and 90°
 /// down across them, and how far its tip reaches past the balloon's edge.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Tail {
     pub angle: f64,
     pub length: f64,
+    /// How far the tail's middle swings sideways, as a share of its run
+    /// from root to tip, -1 to 1: positive turns it clockwise of the way
+    /// it points. 0 is straight.
+    #[serde(default, skip_serializing_if = "is_straight")]
+    pub bend: f64,
+}
+
+/// Most a tail can bend, either way.
+pub const MAX_BEND: f64 = 1.0;
+
+fn is_straight(bend: &f64) -> bool {
+    *bend == 0.0
+}
+
+/// A point on the quadratic curve from `a` through control `c` to `b`.
+fn curve(a: [f64; 2], c: [f64; 2], b: [f64; 2], t: f64) -> [f64; 2] {
+    let u = 1.0 - t;
+    [
+        u * u * a[0] + 2.0 * u * t * c[0] + t * t * b[0],
+        u * u * a[1] + 2.0 * u * t * c[1] + t * t * b[1],
+    ]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -77,6 +98,7 @@ impl Default for Balloon {
             tail: Some(Tail {
                 angle: 120.0,
                 length: 40.0,
+                ..Default::default()
             }),
         }
     }
@@ -91,6 +113,7 @@ impl Balloon {
             tail: Some(Tail {
                 angle: 120.0,
                 length: (size * 0.9).clamp(4.0, MAX_SIZE).round(),
+                ..Default::default()
             }),
             ..Self::default()
         }
@@ -102,7 +125,7 @@ impl Balloon {
             && size(self.line)
             && self
                 .tail
-                .is_none_or(|t| size(t.length) && t.angle.is_finite())
+                .is_none_or(|t| size(t.length) && t.angle.is_finite() && t.bend.abs() <= MAX_BEND)
     }
 
     pub fn scaled(&self, scale: f64) -> Self {
@@ -135,6 +158,9 @@ pub struct Outline {
     /// for points far away.
     tail_box: [f64; 4],
     spike_box: [f64; 4],
+    /// The tail's middle line: where it starts, the curve's control point
+    /// and the tip.
+    spine: Option<[[f64; 2]; 3]>,
 }
 
 /// What a patch of points needs of a balloon's body: see `Outline::near`.
@@ -189,6 +215,7 @@ impl Outline {
             trail: Vec::new(),
             tail_box: [0.0; 4],
             spike_box: [0.0; 4],
+            spine: None,
         };
         let small = radii[0].min(radii[1]).max(1.0);
         match balloon.shape {
@@ -230,6 +257,25 @@ impl Outline {
                 center[0] + direction[0] * (edge + tail.length),
                 center[1] + direction[1] * (edge + tail.length),
             ];
+            let side = [-direction[1], direction[0]];
+            // A thought's bubbles start at the edge; a tail starts inside
+            // the body, which hides where it joins.
+            let start = if balloon.shape == Shape::Cloud {
+                edge
+            } else {
+                edge * 0.5
+            };
+            let from = [
+                center[0] + direction[0] * start,
+                center[1] + direction[1] * start,
+            ];
+            let run = tail.length + edge - start;
+            let control = [
+                (from[0] + tip[0]) / 2.0 + side[0] * tail.bend * run,
+                (from[1] + tip[1]) / 2.0 + side[1] * tail.bend * run,
+            ];
+            outline.spine = Some([from, control, tip]);
+            let bent = tail.bend != 0.0;
             if balloon.shape == Shape::Cloud {
                 // Three bubbles, shrinking toward the tip, with even gaps
                 // between them when the tail is long enough.
@@ -240,16 +286,40 @@ impl Outline {
                 let mut reach = edge;
                 for r in radii {
                     reach += gap + r;
-                    let at = [
-                        center[0] + direction[0] * reach,
-                        center[1] + direction[1] * reach,
-                    ];
+                    let at = if bent {
+                        let t = ((reach - edge) / tail.length.max(1e-9)).clamp(0.0, 1.0);
+                        curve(from, control, tip, t)
+                    } else {
+                        [
+                            center[0] + direction[0] * reach,
+                            center[1] + direction[1] * reach,
+                        ]
+                    };
                     outline.trail.push((at, r));
                     reach += r;
                 }
+            } else if bent {
+                // A wedge narrowing along the curve, its sides out from the
+                // middle line at right angles.
+                let base = (small * 0.28).max(2.0);
+                const STEPS: usize = 16;
+                let at = |t: f64, s: f64| {
+                    let on = curve(from, control, tip, t);
+                    let ahead = [
+                        2.0 * (1.0 - t) * (control[0] - from[0]) + 2.0 * t * (tip[0] - control[0]),
+                        2.0 * (1.0 - t) * (control[1] - from[1]) + 2.0 * t * (tip[1] - control[1]),
+                    ];
+                    let long = ahead[0].hypot(ahead[1]).max(1e-9);
+                    let normal = [-ahead[1] / long, ahead[0] / long];
+                    let wide = base * (1.0 - t) * s;
+                    [on[0] + normal[0] * wide, on[1] + normal[1] * wide]
+                };
+                let steps = (0..STEPS).map(|i| i as f64 / STEPS as f64);
+                outline.tail = steps.clone().map(|t| at(t, -1.0)).collect();
+                outline.tail.push(tip);
+                outline.tail.extend(steps.rev().map(|t| at(t, 1.0)));
             } else {
                 let base = (small * 0.28).max(2.0);
-                let side = [-direction[1], direction[0]];
                 // The tail starts inside the body, which hides where it joins.
                 let root = edge * 0.5;
                 let joint = |s: f64| {
@@ -264,6 +334,30 @@ impl Outline {
         outline.tail_box = box_around(&outline.tail);
         outline.spike_box = box_around(&outline.spikes);
         outline
+    }
+
+    /// The handle that bends the tail: the middle of its curve.
+    pub fn bend_handle(&self) -> Option<[f64; 2]> {
+        let [from, control, tip] = self.spine?;
+        Some(curve(from, control, tip, 0.5))
+    }
+
+    /// The bend that puts the middle of the tail's curve as near text-space
+    /// point `at` as it can go, in steps of a hundredth.
+    pub fn bend_to(&self, at: [f64; 2]) -> f64 {
+        let Some([from, _, tip]) = self.spine else {
+            return 0.0;
+        };
+        let run = [tip[0] - from[0], tip[1] - from[1]];
+        let long = run[0].hypot(run[1]);
+        if long < 1e-9 {
+            return 0.0;
+        }
+        // The curve's middle sits half the control point's swing aside.
+        let side = [-run[1] / long, run[0] / long];
+        let middle = [(from[0] + tip[0]) / 2.0, (from[1] + tip[1]) / 2.0];
+        let aside = (at[0] - middle[0]) * side[0] + (at[1] - middle[1]) * side[1];
+        ((2.0 * aside / long).clamp(-MAX_BEND, MAX_BEND) * 100.0).round() / 100.0
     }
 
     /// Where the tail's tip is, in text space, when it has one.
@@ -288,7 +382,7 @@ impl Outline {
         if far < 1e-9 {
             return self.balloon.tail.unwrap_or(Tail {
                 angle: 90.0,
-                length: 0.0,
+                ..Tail::default()
             });
         }
         let direction = [offset[0] / far, offset[1] / far];
@@ -300,6 +394,7 @@ impl Outline {
         Tail {
             angle: (angle * 10.0).round() / 10.0,
             length: length.round(),
+            bend: self.balloon.tail.map_or(0.0, |t| t.bend),
         }
     }
 
@@ -353,7 +448,7 @@ impl Outline {
     /// Signed distance to the whole balloon, tail included.
     pub fn distance(&self, p: [f64; 2]) -> f64 {
         let mut d = self.body(p);
-        if self.tail.len() == 3 {
+        if self.tail.len() >= 3 {
             d = d.min(polygon(p, &self.tail));
         }
         // Thought bubbles stand apart from the body.
@@ -512,7 +607,7 @@ impl Outline {
             }
             _ => self.body(p),
         };
-        if self.tail.len() == 3
+        if self.tail.len() >= 3
             && !surely_beyond(squared_from_box(p, self.tail_box), 0.0, d.min(0.5))
         {
             d = d.min(polygon(p, &self.tail));
@@ -789,6 +884,71 @@ mod tests {
     }
 
     #[test]
+    fn a_bent_tail_curves_through_its_handle() {
+        use super::*;
+        for shape in Shape::ALL {
+            let tail = |bend| Tail {
+                angle: 60.0,
+                length: 80.0,
+                bend,
+            };
+            let straight = Outline::new(
+                &Balloon {
+                    shape,
+                    tail: Some(tail(0.0)),
+                    ..Balloon::default()
+                },
+                [200.0, 60.0],
+            );
+            let bent = Outline::new(
+                &Balloon {
+                    shape,
+                    tail: Some(tail(0.5)),
+                    ..Balloon::default()
+                },
+                [200.0, 60.0],
+            );
+            // The tip stays put; the middle swings aside by a quarter of
+            // the run, and dragging the handle there gives the bend back.
+            assert_eq!(straight.tip(), bent.tip());
+            let [a, b] = [straight.bend_handle().unwrap(), bent.bend_handle().unwrap()];
+            let swing = (a[0] - b[0]).hypot(a[1] - b[1]);
+            let [from, _, tip] = bent.spine.unwrap();
+            let run = (tip[0] - from[0]).hypot(tip[1] - from[1]);
+            assert!((swing - run * 0.25).abs() < 1e-6, "{shape:?}");
+            assert_eq!(straight.bend_to(b), 0.5);
+            assert_eq!(bent.bend_to(a), 0.0);
+            assert_eq!(bent.bend_to([1e6, -1e6]).abs(), MAX_BEND);
+            // The curve's middle is in the balloon, and off the straight
+            // tail's line.
+            if shape != Shape::Cloud {
+                assert!(bent.distance(b) < 0.0, "{shape:?}");
+                assert!(straight.distance(b) > 0.0, "{shape:?}");
+            }
+            // Dragging the tip keeps the bend.
+            assert_eq!(bent.tail_to([300.0, 200.0]).bend, 0.5);
+        }
+        // Straight tails save as before, and older files read as straight.
+        let saved = serde_json::to_string(&Tail {
+            angle: 10.0,
+            length: 5.0,
+            bend: 0.0,
+        })
+        .unwrap();
+        assert!(!saved.contains("bend"));
+        let read: Tail = serde_json::from_str(r#"{"angle":10.0,"length":5.0}"#).unwrap();
+        assert_eq!(read.bend, 0.0);
+        let too_far = Balloon {
+            tail: Some(Tail {
+                bend: 1.5,
+                ..Tail::default()
+            }),
+            ..Balloon::default()
+        };
+        assert!(!too_far.valid());
+    }
+
+    #[test]
     fn polygon_distances_are_unchanged() {
         use super::*;
         for extent in [[200.0, 60.0], [30.0, 300.0], [3.0, 3.0]] {
@@ -797,6 +957,7 @@ mod tests {
                 tail: Some(Tail {
                     angle: 33.0,
                     length: 50.0,
+                    ..Default::default()
                 }),
                 ..Balloon::default()
             };
@@ -830,7 +991,14 @@ mod tests {
                 ([500.0, 20.0], 250.0, 150.0, 12.0),
                 ([4.0, 4.0], 90.0, 3.0, 1.0),
             ] {
-                for tail in [None, Some(Tail { angle, length })] {
+                let bent = |bend| {
+                    Some(Tail {
+                        angle,
+                        length,
+                        bend,
+                    })
+                };
+                for tail in [None, bent(0.0), bent(0.6), bent(-0.9)] {
                     let balloon = Balloon {
                         shape,
                         tail,
@@ -955,6 +1123,7 @@ mod tests {
         let tail = Tail {
             angle: 90.0,
             length: 50.0,
+            ..Default::default()
         };
         let plain = outline(Shape::Oval, None);
         let edge = plain.edge_along([0.0, 1.0]);
@@ -969,6 +1138,7 @@ mod tests {
             Some(Tail {
                 angle: 90.0,
                 length: 80.0,
+                ..Default::default()
             }),
         );
         let edge = cloud.edge_along([0.0, 1.0]);

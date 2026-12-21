@@ -186,6 +186,8 @@ enum Grab {
     Move,
     /// The tip of the balloon's tail.
     Tail,
+    /// The middle of the tail, which bends it.
+    Bend,
 }
 
 /// Text layers' measurements, kept while their records stay the same. Hovering
@@ -366,6 +368,21 @@ impl Editing {
         let [along, down] = self.balloon_outline()?.tip()?;
         Some(self.draft.canvas_point(along, down))
     }
+    /// Where the handle that bends the tail is on the canvas.
+    pub(crate) fn bend_handle(&self) -> Option<[f64; 2]> {
+        let [along, down] = self.balloon_outline()?.bend_handle()?;
+        Some(self.draft.canvas_point(along, down))
+    }
+    /// Bend the tail so its middle passes as near a canvas point as it can.
+    fn bend_to(&mut self, at: [f64; 2]) {
+        let Some(outline) = self.balloon_outline() else {
+            return;
+        };
+        let bend = outline.bend_to(self.draft.text_point(at));
+        if let Some(tail) = self.draft.balloon.as_mut().and_then(|b| b.tail.as_mut()) {
+            tail.bend = bend;
+        }
+    }
     /// Point the balloon's tail at a canvas point, ending there.
     fn tail_to(&mut self, at: [f64; 2]) {
         let Some(outline) = self.balloon_outline() else {
@@ -384,6 +401,12 @@ impl Editing {
             .is_some_and(|[x, y]| (x - at[0]).hypot(y - at[1]) <= reach)
         {
             return Some(Grab::Tail);
+        }
+        if self
+            .bend_handle()
+            .is_some_and(|[x, y]| (x - at[0]).hypot(y - at[1]) <= reach)
+        {
+            return Some(Grab::Bend);
         }
         let handle = self
             .handles()
@@ -578,11 +601,12 @@ impl Dudel {
                             edit.draft.start = [origin[0] + offset[0], origin[1] + offset[1]];
                         }
                         Grab::Tail => edit.tail_to(point),
+                        Grab::Bend => edit.bend_to(point),
                     }
                 }
                 if end {
                     // A click on the border is a click on the text.
-                    if !edit.grab_moved && grab != Grab::Tail {
+                    if !edit.grab_moved && !matches!(grab, Grab::Tail | Grab::Bend) {
                         let caret = edit.caret_at(point);
                         edit.place_cursor = Some([caret, caret]);
                     }
@@ -721,8 +745,8 @@ impl Dudel {
         };
         match edit.grab.map(|(grab, ..)| grab).or(edit.grab_at(at, reach)) {
             Some(Grab::Move) => CursorIcon::Move,
-            Some(Grab::Tail) if edit.grab.is_some() => CursorIcon::Grabbing,
-            Some(Grab::Tail) => CursorIcon::Grab,
+            Some(Grab::Tail | Grab::Bend) if edit.grab.is_some() => CursorIcon::Grabbing,
+            Some(Grab::Tail | Grab::Bend) => CursorIcon::Grab,
             Some(Grab::Resize(sides)) => edit.resize_icon(sides, view),
             None if edit.contains(at, 0.0) => CursorIcon::Text,
             None => CursorIcon::Default,
@@ -1458,6 +1482,15 @@ impl Dudel {
             painter.line_segment([top, foot], Stroke::new(3.0_f32, Color32::WHITE));
             painter.line_segment([top, foot], Stroke::new(1.5_f32, Color32::BLACK));
         }
+        if let Some(middle) = edit.bend_handle() {
+            let at = screen(middle);
+            painter.circle_filled(at, 4.5, Color32::WHITE);
+            painter.circle_stroke(
+                at,
+                4.5,
+                Stroke::new(1.5_f32, Color32::from_rgb(75, 150, 255)),
+            );
+        }
         if let Some(tip) = edit.tail_tip() {
             let at = screen(tip);
             painter.circle_filled(at, 5.5, Color32::from_rgb(75, 150, 255));
@@ -1939,6 +1972,7 @@ mod tests {
             tail: Some(crate::balloon::Tail {
                 angle: 90.0,
                 length: 20.0,
+                ..Default::default()
             }),
             ..Default::default()
         });
@@ -1991,6 +2025,52 @@ mod tests {
             .tail;
         assert_eq!(tail.unwrap().angle, 90.0);
         assert_eq!(ink_near(&app, target), 0);
+    }
+
+    #[test]
+    fn dragging_the_tails_middle_bends_it() {
+        let mut app = app();
+        app.zoom = 1.0;
+        app.begin_new_text([110.0, 40.0], None, None);
+        app.text_edit.as_mut().unwrap().draft.balloon = Some(crate::balloon::Balloon {
+            padding: 8.0,
+            line: 2.0,
+            tail: Some(crate::balloon::Tail {
+                angle: 90.0,
+                length: 60.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        typed(&mut app, "Hi");
+        app.finish_text_edit();
+        let index = app.doc.active;
+        app.begin_text_edit(index);
+        let edit = app.text_edit.as_ref().unwrap();
+        let (tip, middle) = (edit.tail_tip().unwrap(), edit.bend_handle().unwrap());
+        assert_eq!(edit.grab_at(middle, HANDLE_REACH), Some(Grab::Bend));
+        // The tail points down the page; its middle dragged left bends it.
+        let aside = [middle[0] - 20.0, middle[1]];
+        drag(&mut app, middle.map(|v| v as f32), aside.map(|v| v as f32));
+        let edit = app.text_edit.as_ref().unwrap();
+        let bend = edit.draft.balloon.unwrap().tail.unwrap().bend;
+        assert!(bend != 0.0, "bent");
+        // The tip stays, and the handle follows the pen across the tail.
+        assert_eq!(edit.tail_tip().unwrap(), tip);
+        let moved = edit.bend_handle().unwrap();
+        assert!((moved[0] - aside[0]).abs() < 1.0, "{moved:?} {aside:?}");
+        app.finish_text_edit();
+        let bent_at = |app: &Dudel| {
+            let text = app.doc.layers[index].text.as_ref().unwrap();
+            text.balloon.unwrap().tail.unwrap().bend
+        };
+        assert_eq!(bent_at(&app), bend);
+        // The middle of the bent tail is drawn, aside from where it was.
+        let pixels = &app.doc.layers[index].pixels;
+        let [x, y] = aside.map(|v| v.round() as usize);
+        assert_ne!(pixels.rgba(y * 300 + x)[3], 0);
+        app.undo();
+        assert_eq!(bent_at(&app), 0.0);
     }
 
     #[test]

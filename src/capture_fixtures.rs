@@ -1051,6 +1051,12 @@ pub(crate) fn prepare(
                 (shape != crate::balloon::Shape::Caption).then_some(crate::balloon::Tail {
                     angle,
                     length: size * 1.2,
+                    // The speech balloon's tail curves, to show it can.
+                    bend: if shape == crate::balloon::Shape::Oval {
+                        0.6
+                    } else {
+                        0.0
+                    },
                 });
             if shape == crate::balloon::Shape::Caption {
                 balloon.fill = [255, 236, 160];

@@ -625,8 +625,11 @@ box**, **Thought** (a cloud whose tail is a trail of bubbles), **Shout** (a
 spiky burst) or **Caption** (a plain box). It sets the padding, fill, edge
 width and color, and the tail: pick a direction from the arrows or type an
 angle, and set how far it reaches. While the text is open, a blue dot marks
-the tail's tip: drag it with the Text tool to point the tail anywhere. A click
-anywhere on a balloon takes its text, with the Pointer or the Text tool. The
+the tail's tip: drag it with the Text tool to point the tail anywhere. A white
+dot in the tail's middle bends it: drag it sideways to curve the tail, or set
+**Bend** in the options (0% is straight). A thought's bubbles follow the
+curve. A click anywhere on a balloon takes its text, with the Pointer or the
+Text tool. The
 balloon is part of the text layer, so it
 grows as you type and moves, turns and scales with the text. New text gets the
 same balloon until you turn it off.

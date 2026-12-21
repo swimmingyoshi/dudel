@@ -565,7 +565,13 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       in `balloon.rs`). The text drawing thread also wakes the window when
       it finishes, instead of waiting for the editor's 16 ms check.
       `typing_timings` (ignored) times each step of a key.
-- [ ] Not yet: curved tails and joined balloons.
+- [x] Curved tails (2026-12-21): `Tail::bend`, the middle's swing aside
+      as a share of the tail's run (-1 to 1, saved only when not 0, so
+      straight tails and older files are unchanged). A bent tail is a
+      wedge narrowing along a quadratic curve (16 steps a side); a thought's
+      bubbles sit on the curve. The Text tool's middle handle drags it
+      (`Outline::bend_handle`, `bend_to`), and the options have **Bend**.
+- [ ] Not yet: joined balloons.
 
 ## Comic panels (2026-12-21)
 

@@ -207,6 +207,7 @@ fn balloon_ui(ui: &mut egui::Ui, style: &mut Style, stacked: bool) {
         balloon.tail = tailed.then(|| Tail {
             angle: 120.0,
             length: (size * 0.9).clamp(4.0, largest).round(),
+            ..Default::default()
         });
     }
     let Some(tail) = &mut balloon.tail else {
@@ -266,11 +267,27 @@ fn balloon_ui(ui: &mut egui::Ui, style: &mut Style, stacked: bool) {
                 )
                 .on_hover_text("How far the tip reaches past the balloon's edge");
             });
+            ui.horizontal(|ui| {
+                ui.label("Bend");
+                let mut percent = tail.bend * 100.0;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut percent)
+                            .range(-100.0..=100.0)
+                            .speed(1.0)
+                            .suffix("%"),
+                    )
+                    .on_hover_text("Curve the tail to one side; 0% is straight")
+                    .changed()
+                {
+                    tail.bend = (percent / 100.0).clamp(-1.0, 1.0);
+                }
+            });
         });
     };
     if stacked {
         tail_ui(ui);
-        ui.weak("Or drag the tail's tip on the canvas");
+        ui.weak("Or drag the tail's tip or middle on the canvas");
     } else {
         ui.horizontal(tail_ui);
     }
