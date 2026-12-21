@@ -539,9 +539,10 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       (`Outline::tail_to`). One undo step with the rest of the session.
       Fixed on the way: the redraw area for open text ignored the balloon,
       so parts of it beyond the text could stay stale while typing.
-- [ ] Not yet: curved tails, joined
-      balloons, and selecting text by clicking its balloon outside the
-      letters.
+- [x] A click anywhere on a balloon finds its text (2026-12-21): the
+      Pointer selects it, the Text tool opens it, and presses on the
+      balloon while editing place the caret instead of finishing.
+- [ ] Not yet: curved tails and joined balloons.
 
 ## Comic panels (2026-12-21)
 

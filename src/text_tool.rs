@@ -263,7 +263,7 @@ impl Editing {
     /// Whether a canvas point is on the text.
     fn contains(&self, at: [f64; 2], margin: f64) -> bool {
         self.extent
-            .is_some_and(|extent| within(&self.draft, extent, at, margin))
+            .is_some_and(|extent| on_text(&self.draft, extent, at, margin))
     }
     /// The selected characters, when there are any.
     pub(crate) fn selection(&self) -> Option<std::ops::Range<usize>> {
@@ -451,6 +451,15 @@ fn on_border(text: &TextLayer, extent: [f64; 2], at: [f64; 2], reach: f64) -> bo
     let inner =
         (inset..=width - inset).contains(&along) && (inset..=height - inset).contains(&down);
     outer && !inner
+}
+
+/// Whether a canvas point is on the text or on its balloon.
+fn on_text(text: &TextLayer, extent: [f64; 2], at: [f64; 2], margin: f64) -> bool {
+    within(text, extent, at, margin)
+        || text.balloon.as_ref().is_some_and(|balloon| {
+            let outline = crate::balloon::Outline::new(balloon, extent);
+            outline.distance(text.text_point(at)) <= margin
+        })
 }
 
 fn within(text: &TextLayer, extent: [f64; 2], at: [f64; 2], margin: f64) -> bool {
@@ -755,7 +764,7 @@ impl Dudel {
             return false;
         }
         match self.text_extents.get(id, text) {
-            Some(extent) => within(text, extent, at, margin),
+            Some(extent) => on_text(text, extent, at, margin),
             None => {
                 let reach = margin.ceil() as i64;
                 let [x, y] = at.map(|v| v.floor() as i64);
@@ -1913,6 +1922,33 @@ mod tests {
             .tail;
         assert_eq!(tail.unwrap().angle, 90.0);
         assert_eq!(ink_near(&app, target), 0);
+    }
+
+    #[test]
+    fn a_click_on_the_balloon_finds_its_text() {
+        let mut app = app();
+        app.zoom = 1.0;
+        app.begin_new_text([110.0, 60.0], None, None);
+        app.text_edit.as_mut().unwrap().draft.balloon = Some(crate::balloon::Balloon {
+            padding: 24.0,
+            tail: None,
+            ..Default::default()
+        });
+        typed(&mut app, "Hi");
+        let edit = app.text_edit.as_ref().unwrap();
+        let [width, height] = edit.extent.unwrap();
+        // Inside the balloon, well clear of the letters' box: below them.
+        let below = [110.0 + width / 2.0, 60.0 + height + 16.0];
+        assert!(edit.contains(below, 0.0), "presses there keep editing");
+        app.finish_text_edit();
+        let index = app.doc.active;
+        assert_eq!(app.text_at(below), Some(index));
+        // Past the balloon's edge there is nothing.
+        let beyond = [110.0 + width / 2.0, 60.0 + height + 60.0];
+        assert_eq!(app.text_at(beyond), None);
+        // Without a balloon the same point misses.
+        app.doc.layers[index].text.as_mut().unwrap().balloon = None;
+        assert_eq!(app.text_at(below), None);
     }
 
     #[test]
