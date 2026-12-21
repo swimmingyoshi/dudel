@@ -47,6 +47,7 @@ pub(crate) enum Action {
     InvertSelection,
     QuickMask,
     MakeFlats,
+    ComicPanels,
     Transform,
     FlipView,
     FlipArtwork,
@@ -607,6 +608,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         Action::MakeFlats
     ),
     command!(
+        "layer.panels",
+        "New comic panels…",
+        "",
+        "comic manga page panels frames borders gutters layout storyboard",
+        Action::ComicPanels
+    ),
+    command!(
         "layer.flatten",
         "Flatten image",
         "",
@@ -793,6 +801,7 @@ impl Dudel {
             }
             Action::DryNow if self.doc.wet.is_empty() => Some("No paint is wet"),
             Action::MakeFlats => self.flats_blocker(),
+            Action::ComicPanels => self.panels_blocker(),
             Action::QuickMask if self.doc.animation.is_some() && !self.quick_mask_on() => {
                 Some(crate::quick_mask::ANIMATION_BLOCKER)
             }
@@ -890,6 +899,7 @@ impl Dudel {
             Action::InvertSelection => self.invert_selection(),
             Action::QuickMask => self.toggle_quick_mask(),
             Action::MakeFlats => self.make_flats(),
+            Action::ComicPanels => self.open_panels_dialog(),
             Action::Transform => self.toggle_free_transform(),
             Action::FlipView => self.toggle_flip(),
             Action::FlipArtwork => {

@@ -686,6 +686,7 @@ impl Dudel {
             self.command_menu_item(ui, crate::commands::Action::Duplicate);
             ui.menu_button("Merge", |ui| self.merge_menu_items(ui));
             self.command_menu_item(ui, crate::commands::Action::MakeFlats);
+            self.command_menu_item(ui, crate::commands::Action::ComicPanels);
             if menu_item(
                 ui,
                 if self.reference_layers.active.is_some() {

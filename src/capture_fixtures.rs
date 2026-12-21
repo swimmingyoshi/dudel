@@ -38,6 +38,8 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-flats",
     "--capture-balloons",
     "--capture-balloon-tail",
+    "--capture-panels",
+    "--capture-panels-page",
     "--capture-lag-report",
     "--capture-export",
     "--capture-extensions",
@@ -1093,6 +1095,13 @@ pub(crate) fn prepare(
             }
         }
         app.flush_render_queue();
+    }
+    if matches!(mode, "--capture-panels" | "--capture-panels-page") {
+        app.open_panels_dialog();
+        if mode == "--capture-panels-page" {
+            app.add_panels();
+            app.flush_render_queue();
+        }
     }
     if mode == "--capture-composition" {
         app.composition = crate::composition::Guide {

@@ -115,6 +115,7 @@ mod new_canvas;
 mod node_canvas;
 mod palette;
 mod palette_assist;
+mod panels_dialog;
 mod paper;
 mod paper_view;
 mod performance;
@@ -600,6 +601,7 @@ struct Dudel {
     composition: composition::Guide,
     /// Help > Report lag.
     lag_report: lag_report::LagReport,
+    panels_dialog: panels_dialog::PanelsDialog,
     /// Height of the color area under the tool settings; None uses a default.
     color_height: Option<f32>,
     recovery_timer: std::time::Instant,
@@ -918,6 +920,7 @@ impl Default for Dudel {
             show_transparency: false,
             composition: Default::default(),
             lag_report: Default::default(),
+            panels_dialog: Default::default(),
             color_height: None,
             recovery_timer: std::time::Instant::now(),
             recovery_saved: None,
@@ -1555,6 +1558,7 @@ impl eframe::App for Dudel {
         self.display_settings_ui(ctx);
         self.storage_window(ctx);
         self.lag_report_window(ctx);
+        self.panels_window(ctx);
         self.effects_window(ctx);
         self.adjustment_window(ctx);
         self.drop_overlay(ctx);

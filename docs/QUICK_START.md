@@ -614,6 +614,16 @@ balloon is part of the text layer, so it
 grows as you type and moves, turns and scales with the text. New text gets the
 same balloon until you turn it off.
 
+**Comic panels:** **Layer > New comic panels…** divides the page into rows of
+panels. Set how many rows, how many panels each row holds, the margin around
+the page, the gutters between panels and between rows, and the border's width
+and color; a small preview shows the page as you go. **Add panels** puts the
+borders on a new **Panels** layer at the top, so draw on the layers under it.
+With **Cover** on, the margins and gutters are painted (white unless you pick
+another color), hiding art that runs past a border. To paint inside one panel,
+select it with the Magic Wand on the Panels layer. Panels aren't available in
+animations.
+
 **Pen quick menu:** press the pen's side button (or right-click) on the canvas
 for a ring around the tip: your starred brushes on the outer band, recent colors
 inside them and commands around the open middle, which leaves the canvas under

@@ -520,8 +520,22 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       Fixed on the way: the redraw area for open text ignored the balloon,
       so parts of it beyond the text could stay stale while typing.
 - [ ] Not yet: curved tails, joined
-      balloons, selecting text by clicking its balloon outside the letters,
-      and comic panel borders.
+      balloons, and selecting text by clicking its balloon outside the
+      letters.
+
+## Comic panels (2026-12-21)
+
+- [x] **Layer > New comic panels…** (command `layer.panels`): rows with
+      their own panel counts, margin, gutters across and between rows,
+      border width and color, and an optional cover for margins and gutters,
+      with a live preview. Sizes start scaled to the page
+      (`Layout::for_canvas`). Adds a raster "Panels" layer at the top in the
+      background, as one undo step (`crates/dudel-core/src/panels.rs`,
+      `Edit::Panels`). The dialog keeps its layout between openings.
+      Refused in animations.
+- [ ] Not yet: panels of different widths in a row or rows of different
+      heights, slanted gutters, splitting or merging a panel after it is
+      made, editable (vector) borders, and clipping each panel's art to it.
 
 ## Later
 

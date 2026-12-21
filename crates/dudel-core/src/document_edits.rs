@@ -100,6 +100,11 @@ pub enum Edit {
         layer: crate::document::LayerId,
         close_gap: u8,
     },
+    /// A "Panels" layer with identity `layer` at the top: comic panel borders.
+    Panels {
+        layer: crate::document::LayerId,
+        layout: crate::panels::Layout,
+    },
     InvertSelection,
     Property {
         target: Target,
@@ -398,6 +403,7 @@ impl Edit {
             Self::Flats { close_gap, .. } if *close_gap > 8 => {
                 Err("Unsupported flats gap closing".into())
             }
+            Self::Panels { layout, .. } => layout.validate(),
             Self::LassoPaint { settings, .. } | Self::ShapePaint { settings, .. }
                 if !settings.opacity.is_finite() || !(0.0..=1.0).contains(&settings.opacity) =>
             {
@@ -482,6 +488,7 @@ impl Edit {
             | Self::InvertSelection => Some("Selection"),
             Self::QuickMask(_) => Some("Quick mask"),
             Self::Flats { .. } => Some("Flats"),
+            Self::Panels { .. } => Some("Comic panels"),
             Self::Transform(_) | Self::TransformTarget { .. } if masked => Some("Transform"),
             // Drawing a model at canvas size takes a moment on a large
             // canvas: never on the frame that asked for it.
@@ -706,6 +713,9 @@ impl Edit {
                 close_gap,
             } => {
                 crate::flats::make(&mut doc, *lines, *layer, *close_gap, cancel)?;
+            }
+            Self::Panels { layer, layout } => {
+                crate::panels::add(&mut doc, layout, *layer, cancel)?;
             }
             Self::QuickMask(step) => {
                 outcome.changed = crate::quick_mask::apply(&mut doc, *step, cancel)?;
