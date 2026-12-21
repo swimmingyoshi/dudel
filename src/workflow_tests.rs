@@ -7325,6 +7325,35 @@ fn make_flats_colors_closed_line_art_on_a_layer_underneath() {
     w.app.flush_render_queue();
     assert_eq!(w.app.doc.layers.len(), layers);
     assert_eq!(w.app.doc.layers[w.app.doc.active].id, lines);
+    // A second shape beside it, then a selection around the first only:
+    // only what the selection covers is flatted.
+    let path: Vec<[f32; 2]> = (0..=10)
+        .map(|i| [700.0 + 15.0 * i as f32, 250.0 + 20.0 * i as f32])
+        .collect();
+    w.app.select_paint_target(
+        w.app.doc.layers.iter().position(|l| l.id == lines).unwrap(),
+        None,
+    );
+    w.pen_path(&path, true);
+    w.pen_lift([850.0, 450.0]);
+    w.app.flush_render_queue();
+    w.app.set_selection(Some(crate::selection::Selection {
+        left: 250,
+        top: 200,
+        right: 650,
+        bottom: 500,
+    }));
+    w.app.execute_command(crate::commands::Action::MakeFlats);
+    finish_jobs(&mut w.app);
+    w.app.flush_render_queue();
+    assert_eq!(w.app.doc.layers.len(), layers + 1, "{}", w.app.status);
+    assert!(
+        w.app.status.contains("inside the selection"),
+        "{}",
+        w.app.status
+    );
+    assert_eq!(w.paint_near([350.0, 350.0], 0), 255);
+    assert_eq!(w.paint_near([775.0, 350.0], 0), 0, "outside the selection");
 }
 
 #[test]

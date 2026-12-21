@@ -339,6 +339,10 @@ shows. The background around the drawing stays empty. Then, on the Flats
 layer, bucket-fill a flat with the reference set to **Active layer** to give
 it its real color.
 **Close gaps** in the Fill options also closes small breaks in the lines here.
+With a selection, only what it covers gets flats, so you can flat one comic
+panel or one figure at a time. Draw the selection in the empty space around the
+drawing, not through it: the largest area that reaches the selection's edge is
+taken as the background and left empty.
 In an animation, keep the line art inside a frame folder.
 
 **Gradients:** tap **G** again (or choose **Gradient** at the top of the Fill

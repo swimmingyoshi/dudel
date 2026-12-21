@@ -32,13 +32,20 @@ pub struct Areas {
 
 /// Divide the canvas into areas from line coverage (`alpha`, one byte per
 /// pixel). `close_gap` closes breaks in the lines up to that many pixels.
+/// With `selected` (coverage, one byte per pixel), unselected pixels are
+/// walls, and an area touching them counts as touching the edge.
 pub fn areas(
     alpha: &[u8],
     [width, height]: [usize; 2],
     close_gap: u8,
+    selected: Option<&[u8]>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Areas, String> {
     let total = width * height;
+    if selected.is_some_and(|s| s.len() != total) {
+        return Err("Flats need the selection of the whole canvas".into());
+    }
+    let outside = |at: usize| selected.is_some_and(|s| s[at] == 0);
     if alpha.len() != total || total == 0 {
         return Err("Flats need the line coverage of the whole canvas".into());
     }
@@ -47,7 +54,7 @@ pub fn areas(
     }
     let mut open = vec![0u64; total.div_ceil(64)];
     for (index, &a) in alpha.iter().enumerate() {
-        if a < WALL_ALPHA {
+        if a < WALL_ALPHA && !outside(index) {
             visit(&mut open, index);
         }
     }
@@ -76,6 +83,7 @@ pub fn areas(
             size += 1;
             let (x, y) = (at % width, at / width);
             touches |= x == 0 || y == 0 || x + 1 == width || y + 1 == height;
+            touches |= neighbours(at, width, height).any(&outside);
             for next in neighbours(at, width, height) {
                 if labels[next] == NONE && contains(&open, next) {
                     labels[next] = label;
@@ -207,7 +215,29 @@ pub fn make(
         .visit_nonzero(width, height, [0, 0, width, height], |x, y, pixel| {
             alpha[y * width + x] = pixel[3];
         });
-    let areas = areas(&alpha, [width, height], close_gap, cancel)?;
+    // Inside a selection, only what it covers.
+    let selected = (doc.selection.is_some() || doc.selection_mask.is_some()).then(|| {
+        (0..width * height)
+            .map(|at| {
+                let (x, y) = (at % width, at / width);
+                if doc.selection.is_some_and(|s| !s.contains(x, y)) {
+                    0
+                } else {
+                    doc.selection_mask.as_ref().map_or(255, |m| m.at(x, y))
+                }
+            })
+            .collect::<Vec<u8>>()
+    });
+    if selected.as_ref().is_some_and(|s| s.iter().all(|&c| c == 0)) {
+        return Err("The selection is empty".into());
+    }
+    let areas = areas(
+        &alpha,
+        [width, height],
+        close_gap,
+        selected.as_deref(),
+        cancel,
+    )?;
     let painted = areas.count - u32::from(areas.background.is_some());
     if painted == 0 {
         return Err("No closed areas found in the line art".into());
@@ -228,9 +258,10 @@ pub fn make(
         if at & 65535 == 0 {
             check_cancel(cancel)?;
         }
-        if let Some(Some(rgb)) = palette.get(label as usize) {
+        let cover = selected.as_ref().map_or(255, |s| s[at]);
+        if let Some(Some(rgb)) = palette.get(label as usize).filter(|_| cover > 0) {
             rgba[at * 4..at * 4 + 3].copy_from_slice(rgb);
-            rgba[at * 4 + 3] = 255;
+            rgba[at * 4 + 3] = cover;
         }
     }
     let count = doc
@@ -281,7 +312,7 @@ mod tests {
 
     #[test]
     fn closed_areas_get_their_own_flats_meeting_under_the_lines() {
-        let areas = areas(&boxes(), [W, W], 0, None).unwrap();
+        let areas = areas(&boxes(), [W, W], 0, None, None).unwrap();
         // Four boxes plus the outside ring.
         assert_eq!(areas.count, 5);
         let background = areas.background.unwrap();
@@ -305,14 +336,14 @@ mod tests {
         // Break the cross between the top two boxes.
         alpha[5 * W + 7] = 0;
         alpha[5 * W + 8] = 0;
-        let open = areas(&alpha, [W, W], 0, None).unwrap();
+        let open = areas(&alpha, [W, W], 0, None, None).unwrap();
         assert_eq!(open.count, 4);
-        let closed = areas(&alpha, [W, W], 1, None).unwrap();
+        let closed = areas(&alpha, [W, W], 1, None, None).unwrap();
         assert_eq!(closed.count, 5);
         // A one-pixel hole in a thick line is a speck, not an area.
         let mut thick = vec![255u8; W * W];
         thick[6 * W + 6] = 0;
-        let specks = areas(&thick, [W, W], 0, None).unwrap();
+        let specks = areas(&thick, [W, W], 0, None, None).unwrap();
         assert_eq!(specks.count, 0);
     }
 
@@ -357,6 +388,49 @@ mod tests {
         assert_eq!(doc.layers[2].name, "Flats 2");
     }
 
+    #[test]
+    fn a_selection_limits_the_flats_to_what_it_covers() {
+        let mut doc = Document::new(W, W);
+        doc.add_layer();
+        {
+            let mut writer = doc.layers[1].pixels.writer();
+            for (at, &a) in boxes().iter().enumerate() {
+                if a > 0 {
+                    writer.rgba_mut(at).copy_from_slice(&[0, 0, 0, a]);
+                }
+            }
+        }
+        let lines = doc.layers[1].id;
+        // Around the top-left box and a little of the margin.
+        doc.selection = Some(crate::selection::Selection {
+            left: 2,
+            top: 2,
+            right: 9,
+            bottom: 9,
+        });
+        assert_eq!(make(&mut doc, lines, LayerId::new(), 0, None).unwrap(), 1);
+        let pixel = |x, y| doc.layers[1].pixels.rgba_at(W, x, y);
+        assert_eq!(pixel(5, 5)[3], 255);
+        assert_eq!(
+            pixel(7, 5),
+            pixel(5, 5),
+            "under the lines, inside the selection"
+        );
+        // The margin inside the selection touches its edge: background.
+        assert_eq!(pixel(2, 5)[3], 0);
+        // Nothing outside the selection, not even the other boxes.
+        assert_eq!(pixel(10, 10)[3], 0);
+        assert_eq!(pixel(10, 5)[3], 0);
+        // An empty selection is refused.
+        doc.selection = Some(crate::selection::Selection {
+            left: 3,
+            top: 3,
+            right: 3,
+            bottom: 3,
+        });
+        assert!(make(&mut doc, lines, LayerId::new(), 0, None).is_err());
+    }
+
     /// Time a 4096×4096 grid of lines: `cargo test --release -p dudel-core
     /// flats_timing -- --ignored --nocapture`.
     #[test]
@@ -373,7 +447,7 @@ mod tests {
             })
             .collect();
         let start = std::time::Instant::now();
-        let areas = areas(&alpha, [n, n], 2, None).unwrap();
+        let areas = areas(&alpha, [n, n], 2, None, None).unwrap();
         println!("{} areas in {:?}", areas.count, start.elapsed());
     }
 

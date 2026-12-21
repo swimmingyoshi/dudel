@@ -500,8 +500,13 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       grow under the lines until they meet, so no seam shows; specks under
       9 pixels are grown over. The largest area touching the canvas edge is
       the background and stays empty. Runs in the background, one undo step.
-- [ ] Not yet: limiting flats to a selection, using visible layers as the
-      line art, and merging flats by clicking two areas.
+- [x] Flats inside a selection (2026-12-21): unselected pixels are walls,
+      an area reaching them counts as touching the edge (so the space
+      around a figure inside a lasso is the background), and the flats take
+      the selection's coverage, soft edges included. An empty selection is
+      refused.
+- [ ] Not yet: using visible layers as the line art, and merging flats by
+      clicking two areas.
 
 ## Report lag (2026-12-20)
 

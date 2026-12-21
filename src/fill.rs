@@ -100,7 +100,11 @@ impl Dudel {
                 layer: crate::document::LayerId::new(),
                 close_gap: self.fill_options.close_gap,
             },
-            "Made flats under the line art: bucket-fill a flat to recolor it",
+            if self.doc.selection.is_some() || self.doc.selection_mask.is_some() {
+                "Made flats inside the selection: bucket-fill a flat to recolor it"
+            } else {
+                "Made flats under the line art: bucket-fill a flat to recolor it"
+            },
             "No flats made",
         );
     }
