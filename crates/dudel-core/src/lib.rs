@@ -10,6 +10,7 @@ pub mod animation;
 pub mod aseprite;
 pub mod aseprite_export;
 pub mod background;
+pub mod balloon;
 pub mod binary_project;
 pub mod blend;
 pub mod blend_brush;

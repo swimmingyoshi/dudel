@@ -212,6 +212,7 @@ impl Text {
             down: self.down,
             csp: Some([self.span, self.thickness]),
             spans: Vec::new(),
+            balloon: None,
         }
     }
 }

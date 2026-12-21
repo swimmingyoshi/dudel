@@ -144,6 +144,9 @@ pub struct TextLayer {
     /// differently from the rest, in order and apart.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spans: Vec<Span>,
+    /// A speech balloon drawn behind the text, sized to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balloon: Option<crate::balloon::Balloon>,
 }
 
 impl TextLayer {
@@ -171,6 +174,7 @@ impl TextLayer {
                 .csp
                 .is_some_and(|csp| !csp.iter().all(|v| inside(*v, 0.0..=MAX_POSITION)))
             || !self.spans_fit()
+            || self.balloon.as_ref().is_some_and(|b| !b.valid())
         {
             return Err("Invalid text layer".into());
         }
@@ -456,7 +460,20 @@ impl TextLayer {
         cancelled: &impl Fn() -> bool,
     ) -> Result<Pixels, String> {
         let (fonts, block) = self.prepared()?;
-        crate::text_render::render(&block, &borrowed(&fonts), canvas, cancelled)
+        let mut pixels = crate::text_render::render(&block, &borrowed(&fonts), canvas, cancelled)?;
+        if let Some(balloon) = &self.balloon {
+            let extent = self.extent()?;
+            let outline = crate::balloon::Outline::new(balloon, extent);
+            crate::balloon::draw_behind(
+                &mut pixels,
+                canvas,
+                &outline,
+                |p| self.text_point(p),
+                |[a, d]| self.canvas_point(a, d),
+                cancelled,
+            )?;
+        }
+        Ok(pixels)
     }
 
     /// This text in Dudel's own layout, for editing: imported text leaves CSP's
@@ -587,6 +604,7 @@ impl TextLayer {
             along: turn(self.along),
             down: turn(self.down),
             csp: self.csp.map(|csp| csp.map(|v| v * scale)),
+            balloon: self.balloon.map(|b| b.scaled(scale)),
             ..self.clone()
         };
         text.validate().is_ok().then_some(text)
@@ -1055,6 +1073,7 @@ mod tests {
             down: [0.0, 1.0],
             csp: None,
             spans: Vec::new(),
+            balloon: None,
         }
     }
 
@@ -1583,6 +1602,48 @@ mod tests {
         assert!(boxed.extent().unwrap()[1] > 150.0);
         let double = Matrix([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
         assert_eq!(boxed.mapped(double).unwrap().box_height, Some(300.0));
+    }
+
+    #[test]
+    fn a_balloon_is_drawn_behind_its_text_and_moves_with_it() {
+        let mut said = text("Hemlo");
+        said.start = [100.0, 100.0];
+        let bare = said.render([400, 300], &|| false).unwrap();
+        said.balloon = Some(crate::balloon::Balloon {
+            tail: None,
+            ..Default::default()
+        });
+        said.validate().unwrap();
+        let saved = serde_json::to_string(&said).unwrap();
+        assert_eq!(serde_json::from_str::<TextLayer>(&saved).unwrap(), said);
+        let drawn = said.render([400, 300], &|| false).unwrap();
+        let [length, height] = said.extent().unwrap();
+        let middle = said.canvas_point(length / 2.0, height / 2.0);
+        // Letters stay as they were; the room around them is filled white.
+        for y in 0..300 {
+            for x in 0..400 {
+                let letter = bare.rgba_at(400, x, y);
+                if letter[3] == 255 {
+                    assert_eq!(drawn.rgba_at(400, x, y), letter);
+                }
+            }
+        }
+        let above = [middle[0] as usize, (100.0 - 8.0) as usize];
+        assert_eq!(bare.rgba_at(400, above[0], above[1])[3], 0);
+        assert_eq!(drawn.rgba_at(400, above[0], above[1]), [255, 255, 255, 255]);
+        assert_eq!(drawn.rgba_at(400, 2, 2)[3], 0, "nothing far away");
+        // Twice as large, the balloon's padding and edge double too.
+        let double = Matrix([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
+        let grown = said.mapped(double).unwrap();
+        let balloon = grown.balloon.unwrap();
+        assert_eq!(balloon.padding, 32.0);
+        assert_eq!(balloon.line, 6.0);
+        // A balloon too large to be real is refused.
+        said.balloon = Some(crate::balloon::Balloon {
+            padding: 1e9,
+            ..Default::default()
+        });
+        assert!(said.validate().is_err());
     }
 
     #[test]

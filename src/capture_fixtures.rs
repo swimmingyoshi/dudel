@@ -36,6 +36,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-command-search",
     "--capture-eraser",
     "--capture-flats",
+    "--capture-balloons",
     "--capture-lag-report",
     "--capture-export",
     "--capture-extensions",
@@ -998,6 +999,85 @@ pub(crate) fn prepare(
         }
         app.flush_render_queue();
         app.make_flats();
+        app.flush_render_queue();
+    }
+    if mode == "--capture-balloons" {
+        // One balloon of each shape, with their tails pointing outward.
+        let _ = crate::text_render::find_font("Arial");
+        let font = crate::text_render::default_font().unwrap_or_default();
+        let [w, h] = [app.doc.width as f64, app.doc.height as f64];
+        let size = (h / 22.0).round();
+        let shapes = [
+            (
+                crate::balloon::Shape::Oval,
+                "Did you hear\nthat?",
+                [0.08, 0.12],
+                120.0,
+            ),
+            (
+                crate::balloon::Shape::Cloud,
+                "Maybe it was\nthe wind...",
+                [0.6, 0.1],
+                60.0,
+            ),
+            (
+                crate::balloon::Shape::Burst,
+                "LOOK OUT!",
+                [0.12, 0.6],
+                300.0,
+            ),
+            (
+                crate::balloon::Shape::Rounded,
+                "Over here!",
+                [0.62, 0.62],
+                240.0,
+            ),
+            (
+                crate::balloon::Shape::Caption,
+                "Meanwhile...",
+                [0.4, 0.42],
+                0.0,
+            ),
+        ];
+        for (shape, words, at, angle) in shapes {
+            let mut balloon = crate::balloon::Balloon::for_size(size);
+            balloon.shape = shape;
+            balloon.tail =
+                (shape != crate::balloon::Shape::Caption).then_some(crate::balloon::Tail {
+                    angle,
+                    length: size * 1.2,
+                });
+            if shape == crate::balloon::Shape::Caption {
+                balloon.fill = [255, 236, 160];
+            }
+            let text = crate::text_layer::TextLayer {
+                string: words.into(),
+                font: font.clone(),
+                size,
+                color: [20, 20, 24],
+                align: crate::text_render::Align::Center,
+                vertical: false,
+                rightward: false,
+                letters: Default::default(),
+                format: Default::default(),
+                wrap: None,
+                box_height: None,
+                line_spacing: 1.0,
+                start: [w * at[0], h * at[1]],
+                along: [1.0, 0.0],
+                down: [0.0, 1.0],
+                csp: None,
+                spans: Vec::new(),
+                balloon: Some(balloon),
+            };
+            let edit = crate::document_edits::Edit::NewText {
+                id: crate::document::LayerId::new(),
+                text: Box::new(text),
+            };
+            if let Ok((doc, _)) = edit.prepare(&app.doc) {
+                app.doc = doc;
+            }
+        }
         app.flush_render_queue();
     }
     if mode == "--capture-composition" {

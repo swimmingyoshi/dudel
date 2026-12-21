@@ -1072,6 +1072,7 @@ fn every_kind_of_layer_gives_its_color_and_is_deleted_and_restored() {
                     down: [0.0, 1.0],
                     csp: None,
                     spans: Vec::new(),
+                    balloon: None,
                 });
                 app.dispatch_document_edit(Edit::NewText { id, text }, "", "");
             }

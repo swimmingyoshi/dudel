@@ -1,0 +1,562 @@
+//! Speech balloons around text layers: a shape behind the words, drawn with
+//! them, so that the balloon grows and moves as the text is edited. Everything
+//! is measured in text space, along the lines and down across them, so the
+//! balloon turns and scales with its text.
+use crate::pixels::Pixels;
+
+/// The most padding, line width and tail length, in canvas pixels.
+pub const MAX_SIZE: f64 = 2000.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape {
+    /// An ellipse, for speech.
+    #[default]
+    Oval,
+    /// A box with round corners.
+    Rounded,
+    /// A scalloped cloud, for thoughts. Its tail is a trail of small bubbles.
+    Cloud,
+    /// A spiky burst, for shouts.
+    Burst,
+    /// A plain rectangle, for captions and narration.
+    Caption,
+}
+
+impl Shape {
+    pub const ALL: [Shape; 5] = [
+        Shape::Oval,
+        Shape::Rounded,
+        Shape::Cloud,
+        Shape::Burst,
+        Shape::Caption,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Shape::Oval => "Speech",
+            Shape::Rounded => "Rounded box",
+            Shape::Cloud => "Thought",
+            Shape::Burst => "Shout",
+            Shape::Caption => "Caption",
+        }
+    }
+}
+
+/// Where the tail points: an angle in text space, 0° along the lines and 90°
+/// down across them, and how far its tip reaches past the balloon's edge.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Tail {
+    pub angle: f64,
+    pub length: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Balloon {
+    pub shape: Shape,
+    /// Room between the text and the balloon's edge.
+    pub padding: f64,
+    /// The edge's width; 0 leaves it out.
+    pub line: f64,
+    pub fill: [u8; 3],
+    pub line_color: [u8; 3],
+    /// Written even when there is none: a missing tail reads as the default
+    /// balloon's, which has one.
+    pub tail: Option<Tail>,
+}
+
+impl Default for Balloon {
+    fn default() -> Self {
+        Self {
+            shape: Shape::Oval,
+            padding: 16.0,
+            line: 3.0,
+            fill: [255; 3],
+            line_color: [0; 3],
+            tail: Some(Tail {
+                angle: 120.0,
+                length: 40.0,
+            }),
+        }
+    }
+}
+
+impl Balloon {
+    /// A balloon sized for text `size` pixels tall.
+    pub fn for_size(size: f64) -> Self {
+        Self {
+            padding: (size * 0.4).clamp(2.0, MAX_SIZE).round(),
+            line: (size * 0.06).clamp(1.0, MAX_SIZE).round(),
+            tail: Some(Tail {
+                angle: 120.0,
+                length: (size * 0.9).clamp(4.0, MAX_SIZE).round(),
+            }),
+            ..Self::default()
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        let size = |v: f64| (0.0..=MAX_SIZE).contains(&v);
+        size(self.padding)
+            && size(self.line)
+            && self
+                .tail
+                .is_none_or(|t| size(t.length) && t.angle.is_finite())
+    }
+
+    pub fn scaled(&self, scale: f64) -> Self {
+        Self {
+            padding: (self.padding * scale).min(MAX_SIZE),
+            line: (self.line * scale).min(MAX_SIZE),
+            tail: self.tail.map(|t| Tail {
+                length: (t.length * scale).min(MAX_SIZE),
+                ..t
+            }),
+            ..*self
+        }
+    }
+}
+
+/// The balloon's outline for a text box `extent` long and tall, as a signed
+/// distance in text space: negative inside.
+pub struct Outline {
+    balloon: Balloon,
+    center: [f64; 2],
+    /// Half the size of the box the body is fitted around, padding included.
+    half: [f64; 2],
+    /// The body's ellipse radii, for the oval, cloud and burst.
+    radii: [f64; 2],
+    bumps: Vec<([f64; 2], f64)>,
+    spikes: Vec<[f64; 2]>,
+    tail: Vec<[f64; 2]>,
+    trail: Vec<([f64; 2], f64)>,
+}
+
+impl Outline {
+    pub fn new(balloon: &Balloon, extent: [f64; 2]) -> Self {
+        let pad = balloon.padding;
+        let half = [extent[0] / 2.0 + pad, extent[1] / 2.0 + pad];
+        let center = [extent[0] / 2.0, extent[1] / 2.0];
+        // An ellipse through the padded box's corners, with its proportions.
+        let radii = half.map(|h| h * std::f64::consts::SQRT_2);
+        let mut outline = Self {
+            balloon: *balloon,
+            center,
+            half,
+            radii,
+            bumps: Vec::new(),
+            spikes: Vec::new(),
+            tail: Vec::new(),
+            trail: Vec::new(),
+        };
+        let small = radii[0].min(radii[1]).max(1.0);
+        match balloon.shape {
+            Shape::Cloud => {
+                let bump = (small * 0.3).max(2.0);
+                let count = ((perimeter(radii) / (bump * 1.4)).round() as usize).clamp(6, 64);
+                outline.bumps = (0..count)
+                    .map(|i| {
+                        let turn = std::f64::consts::TAU * i as f64 / count as f64;
+                        // Every other bump a little smaller, as drawn by hand.
+                        let r = bump * if i % 2 == 0 { 1.0 } else { 0.85 };
+                        (outline.on_ellipse(turn, 1.0), r)
+                    })
+                    .collect();
+            }
+            Shape::Burst => {
+                let spike = (small * 0.18).max(3.0);
+                let count = ((perimeter(radii) / (spike * 2.2)).round() as usize).clamp(10, 48);
+                let count = count + count % 2;
+                outline.spikes = (0..count)
+                    .map(|i| {
+                        let turn = std::f64::consts::TAU * (i as f64 + 0.5) / count as f64;
+                        // Points of uneven length, from a fixed pattern.
+                        let out = 1.0 + 0.25 * f64::from([1.0f32, 0.6, 0.85, 0.5, 0.95][i % 5]);
+                        let reach = if i % 2 == 0 { out } else { 0.92 };
+                        outline.on_ellipse(turn, reach)
+                    })
+                    .collect();
+            }
+            _ => {}
+        }
+        if let Some(tail) = balloon.tail {
+            let direction = {
+                let (sin, cos) = tail.angle.to_radians().sin_cos();
+                [cos, sin]
+            };
+            let edge = outline.edge_along(direction);
+            let tip = [
+                center[0] + direction[0] * (edge + tail.length),
+                center[1] + direction[1] * (edge + tail.length),
+            ];
+            if balloon.shape == Shape::Cloud {
+                // Three bubbles, shrinking toward the tip, with even gaps
+                // between them when the tail is long enough.
+                let bump = (small * 0.3).max(2.0);
+                let radii = [0.5, 0.35, 0.22].map(|s| (bump * s).max(1.5));
+                let across: f64 = radii.iter().map(|r| r * 2.0).sum();
+                let gap = ((tail.length - across) / 3.0).max(0.0);
+                let mut reach = edge;
+                for r in radii {
+                    reach += gap + r;
+                    let at = [
+                        center[0] + direction[0] * reach,
+                        center[1] + direction[1] * reach,
+                    ];
+                    outline.trail.push((at, r));
+                    reach += r;
+                }
+            } else {
+                let base = (small * 0.28).max(2.0);
+                let side = [-direction[1], direction[0]];
+                // The tail starts inside the body, which hides where it joins.
+                let root = edge * 0.5;
+                let joint = |s: f64| {
+                    [
+                        center[0] + direction[0] * root + side[0] * base * s,
+                        center[1] + direction[1] * root + side[1] * base * s,
+                    ]
+                };
+                outline.tail = vec![joint(-1.0), tip, joint(1.0)];
+            }
+        }
+        outline
+    }
+
+    /// A point on the body's ellipse, `reach` times as far from the middle.
+    fn on_ellipse(&self, turn: f64, reach: f64) -> [f64; 2] {
+        let (sin, cos) = turn.sin_cos();
+        [
+            self.center[0] + self.radii[0] * cos * reach,
+            self.center[1] + self.radii[1] * sin * reach,
+        ]
+    }
+
+    /// How far the body's edge is from the middle in `direction`.
+    fn edge_along(&self, direction: [f64; 2]) -> f64 {
+        let at = |d: f64| {
+            self.body([
+                self.center[0] + direction[0] * d,
+                self.center[1] + direction[1] * d,
+            ])
+        };
+        let (mut inside, mut outside) = (0.0, self.radii[0].max(self.radii[1]) * 2.0 + 1.0);
+        for _ in 0..40 {
+            let middle = (inside + outside) / 2.0;
+            if at(middle) < 0.0 {
+                inside = middle;
+            } else {
+                outside = middle;
+            }
+        }
+        inside
+    }
+
+    fn body(&self, p: [f64; 2]) -> f64 {
+        let local = [p[0] - self.center[0], p[1] - self.center[1]];
+        match self.balloon.shape {
+            Shape::Oval => ellipse(local, self.radii),
+            Shape::Rounded => {
+                let radius = self.half[0].min(self.half[1]) * 0.6;
+                rounded_box(local, self.half, radius)
+            }
+            Shape::Caption => rounded_box(local, self.half, 0.0),
+            Shape::Cloud => self
+                .bumps
+                .iter()
+                .map(|(c, r)| distance(p, *c) - r)
+                .fold(ellipse(local, self.radii), f64::min),
+            Shape::Burst => polygon(p, &self.spikes),
+        }
+    }
+
+    /// Signed distance to the whole balloon, tail included.
+    pub fn distance(&self, p: [f64; 2]) -> f64 {
+        let mut d = self.body(p);
+        if self.tail.len() == 3 {
+            d = d.min(polygon(p, &self.tail));
+        }
+        // Thought bubbles stand apart from the body.
+        for (c, r) in &self.trail {
+            d = d.min(distance(p, *c) - r);
+        }
+        d
+    }
+
+    /// The text-space box the balloon fits in, with room for its edge.
+    pub fn bounds(&self) -> [f64; 4] {
+        let reach = [
+            self.radii[0].max(self.half[0]) * 1.3,
+            self.radii[1].max(self.half[1]) * 1.3,
+        ];
+        let mut rect = [
+            self.center[0] - reach[0],
+            self.center[1] - reach[1],
+            self.center[0] + reach[0],
+            self.center[1] + reach[1],
+        ];
+        let points = self
+            .tail
+            .iter()
+            .map(|p| (*p, 0.0))
+            .chain(self.trail.iter().copied());
+        for (p, r) in points {
+            rect = [
+                rect[0].min(p[0] - r),
+                rect[1].min(p[1] - r),
+                rect[2].max(p[0] + r),
+                rect[3].max(p[1] + r),
+            ];
+        }
+        let room = self.balloon.line + 2.0;
+        [
+            rect[0] - room,
+            rect[1] - room,
+            rect[2] + room,
+            rect[3] + room,
+        ]
+    }
+
+    /// The balloon's straight color at a point: fill inside, its line along
+    /// the edge, nothing outside.
+    pub fn shade(&self, p: [f64; 2]) -> [f64; 4] {
+        let d = self.distance(p);
+        let cover = (0.5 - d).clamp(0.0, 1.0);
+        if cover == 0.0 {
+            return [0.0; 4];
+        }
+        let line = self.balloon.line;
+        // How much of the covered part is fill rather than line.
+        let fill = if line > 0.0 {
+            ((0.5 - (d + line)).clamp(0.0, 1.0) / cover).min(1.0)
+        } else {
+            1.0
+        };
+        let [f, l] = [self.balloon.fill, self.balloon.line_color];
+        let mix = |i: usize| f64::from(l[i]) + (f64::from(f[i]) - f64::from(l[i])) * fill;
+        [mix(0), mix(1), mix(2), cover]
+    }
+}
+
+/// Draw `balloon` behind text already in `pixels`. `to_text` maps a canvas
+/// point into text space and `to_canvas` maps back.
+pub fn draw_behind(
+    pixels: &mut Pixels,
+    canvas: [usize; 2],
+    outline: &Outline,
+    to_text: impl Fn([f64; 2]) -> [f64; 2],
+    to_canvas: impl Fn([f64; 2]) -> [f64; 2],
+    cancelled: &impl Fn() -> bool,
+) -> Result<(), String> {
+    let [width, height] = canvas;
+    let [a0, d0, a1, d1] = outline.bounds();
+    let mut rect = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for corner in [[a0, d0], [a1, d0], [a0, d1], [a1, d1]] {
+        let [x, y] = to_canvas(corner);
+        rect = [
+            rect[0].min(x),
+            rect[1].min(y),
+            rect[2].max(x),
+            rect[3].max(y),
+        ];
+    }
+    let clamp = |v: f64, size: usize| v.clamp(0.0, size as f64) as usize;
+    let rect = [
+        clamp(rect[0].floor(), width),
+        clamp(rect[1].floor(), height),
+        clamp(rect[2].ceil(), width),
+        clamp(rect[3].ceil(), height),
+    ];
+    let [left, top, right, bottom] = rect;
+    if left >= right || top >= bottom {
+        return Ok(());
+    }
+    let text = pixels.region(width, rect);
+    let span = right - left;
+    let mut out = vec![0u8; text.len()];
+    for (row, (line, done)) in text
+        .chunks_exact(span * 4)
+        .zip(out.chunks_exact_mut(span * 4))
+        .enumerate()
+    {
+        if row % 64 == 0 && cancelled() {
+            return Err("Text drawing canceled".into());
+        }
+        let y = (top + row) as f64 + 0.5;
+        for (column, (over, pixel)) in line
+            .chunks_exact(4)
+            .zip(done.chunks_exact_mut(4))
+            .enumerate()
+        {
+            let x = (left + column) as f64 + 0.5;
+            let [r, g, b, a] = outline.shade(to_text([x, y]));
+            // The text goes over the balloon.
+            let top_alpha = f64::from(over[3]) / 255.0;
+            let alpha = top_alpha + a * (1.0 - top_alpha);
+            if alpha <= 0.0 {
+                continue;
+            }
+            let blend = |i: usize, under: f64| {
+                let value =
+                    (f64::from(over[i]) * top_alpha + under * a * (1.0 - top_alpha)) / alpha;
+                value.round().clamp(0.0, 255.0) as u8
+            };
+            pixel.copy_from_slice(&[
+                blend(0, r),
+                blend(1, g),
+                blend(2, b),
+                (alpha * 255.0).round() as u8,
+            ]);
+        }
+    }
+    pixels.writer().write_region(width, rect, &out);
+    Ok(())
+}
+
+fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Ramanujan's approximation of an ellipse's perimeter.
+fn perimeter([a, b]: [f64; 2]) -> f64 {
+    std::f64::consts::PI * (3.0 * (a + b) - ((3.0 * a + b) * (a + 3.0 * b)).sqrt())
+}
+
+/// Approximate signed distance to an ellipse centered at the origin: its
+/// implicit function over the length of its gradient.
+fn ellipse(p: [f64; 2], [a, b]: [f64; 2]) -> f64 {
+    let k = ((p[0] / a).powi(2) + (p[1] / b).powi(2)).sqrt();
+    if k == 0.0 {
+        return -a.min(b);
+    }
+    let gradient = ((p[0] / (a * a)).powi(2) + (p[1] / (b * b)).powi(2)).sqrt() / k;
+    (k - 1.0) / gradient.max(1e-9)
+}
+
+fn rounded_box(p: [f64; 2], half: [f64; 2], radius: f64) -> f64 {
+    let q = [p[0].abs() - half[0] + radius, p[1].abs() - half[1] + radius];
+    let outside = q[0].max(0.0).hypot(q[1].max(0.0));
+    outside + q[0].max(q[1]).min(0.0) - radius
+}
+
+/// Signed distance to a closed polygon.
+fn polygon(p: [f64; 2], points: &[[f64; 2]]) -> f64 {
+    let mut nearest = f64::MAX;
+    let mut inside = false;
+    let mut j = points.len() - 1;
+    for i in 0..points.len() {
+        let (a, b) = (points[j], points[i]);
+        let edge = [b[0] - a[0], b[1] - a[1]];
+        let to = [p[0] - a[0], p[1] - a[1]];
+        let t = ((to[0] * edge[0] + to[1] * edge[1]) / (edge[0] * edge[0] + edge[1] * edge[1]))
+            .clamp(0.0, 1.0);
+        nearest = nearest.min((to[0] - edge[0] * t).hypot(to[1] - edge[1] * t));
+        if (a[1] > p[1]) != (b[1] > p[1])
+            && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+        {
+            inside = !inside;
+        }
+        j = i;
+    }
+    if inside { -nearest } else { nearest }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outline(shape: Shape, tail: Option<Tail>) -> Outline {
+        let balloon = Balloon {
+            shape,
+            tail,
+            ..Balloon::default()
+        };
+        Outline::new(&balloon, [200.0, 60.0])
+    }
+
+    #[test]
+    fn every_shape_holds_the_whole_text_box() {
+        for shape in Shape::ALL {
+            let o = outline(shape, None);
+            for corner in [[0.0, 0.0], [200.0, 0.0], [0.0, 60.0], [200.0, 60.0]] {
+                assert!(
+                    o.distance(corner) < -2.0,
+                    "{shape:?} leaves {corner:?} outside: {}",
+                    o.distance(corner)
+                );
+            }
+            assert!(o.distance([100.0, 30.0]) < 0.0);
+            assert!(
+                o.distance([100.0, 400.0]) > 0.0,
+                "{shape:?} reaches too far"
+            );
+            let [a0, d0, a1, d1] = o.bounds();
+            for p in [[a0, d0], [a1, d1], [a0, d1], [a1, d0]] {
+                assert!(o.distance(p) > 0.5, "{shape:?} spills past its bounds");
+            }
+        }
+    }
+
+    #[test]
+    fn the_tail_reaches_its_length_past_the_edge() {
+        let tail = Tail {
+            angle: 90.0,
+            length: 50.0,
+        };
+        let plain = outline(Shape::Oval, None);
+        let edge = plain.edge_along([0.0, 1.0]);
+        let tipped = outline(Shape::Oval, Some(tail));
+        let below = |d: f64| tipped.distance([100.0, 30.0 + edge + d]);
+        assert!(below(45.0) < 0.0, "the tail is there near its tip");
+        assert!(below(55.0) > 0.0, "and ends at its length");
+        assert!(plain.distance([100.0, 30.0 + edge + 20.0]) > 0.0);
+        // A thought's bubbles stand apart: there is a gap between them.
+        let cloud = outline(
+            Shape::Cloud,
+            Some(Tail {
+                angle: 90.0,
+                length: 80.0,
+            }),
+        );
+        let edge = cloud.edge_along([0.0, 1.0]);
+        let samples: Vec<bool> = (0..90)
+            .map(|d| cloud.distance([100.0, 30.0 + edge + f64::from(d)]) < 0.0)
+            .collect();
+        let runs = samples.windows(2).filter(|w| w[0] != w[1]).count();
+        assert!(runs >= 4, "separate bubbles: {samples:?}");
+    }
+
+    #[test]
+    fn shading_fills_inside_and_lines_the_edge() {
+        let o = outline(Shape::Caption, None);
+        assert_eq!(o.shade([100.0, 30.0]), [255.0, 255.0, 255.0, 1.0]);
+        // The caption's edge is 16 px out from the text box; its 3 px line
+        // runs just inside that.
+        let line = o.shade([100.0, -14.5]);
+        assert_eq!(line, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(o.shade([100.0, -30.0])[3], 0.0);
+    }
+
+    #[test]
+    fn text_stays_over_the_balloon() {
+        let mut pixels = Pixels::sparse(40, 40);
+        pixels
+            .writer()
+            .write_region(40, [20, 20, 21, 21], &[200, 0, 0, 255]);
+        let balloon = Balloon {
+            shape: Shape::Caption,
+            padding: 5.0,
+            line: 0.0,
+            tail: None,
+            ..Balloon::default()
+        };
+        let outline = Outline::new(&balloon, [20.0, 20.0]);
+        let shift = |p: [f64; 2]| [p[0] - 10.0, p[1] - 10.0];
+        let back = |p: [f64; 2]| [p[0] + 10.0, p[1] + 10.0];
+        draw_behind(&mut pixels, [40, 40], &outline, shift, back, &|| false).unwrap();
+        assert_eq!(pixels.rgba_at(40, 20, 20), [200, 0, 0, 255]);
+        assert_eq!(pixels.rgba_at(40, 6, 6), [255, 255, 255, 255]);
+        assert_eq!(pixels.rgba_at(40, 2, 2)[3], 0);
+    }
+}

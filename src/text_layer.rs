@@ -28,6 +28,7 @@ mod tests {
             down: [0.0, 1.0],
             csp: None,
             spans: Vec::new(),
+            balloon: None,
         }
     }
 

@@ -824,6 +824,7 @@ impl Dudel {
             down: [0.0, 1.0],
             csp: None,
             spans: Vec::new(),
+            balloon: None,
         };
         self.text_style.apply(&mut text);
         // A line starts where it was clicked, whichever way it runs.
@@ -2165,6 +2166,7 @@ mod tests {
                 down: [-angle.sin(), angle.cos()],
                 csp: None,
                 spans: Vec::new(),
+                balloon: None,
             };
             let start = std::time::Instant::now();
             let runs = 5;
@@ -2186,8 +2188,13 @@ mod tests {
             rightward: false,
             letters: Default::default(),
             format: Default::default(),
+            balloon: Some(crate::balloon::Balloon {
+                padding: f64::INFINITY,
+                ..Default::default()
+            }),
         };
         style.sanitize();
+        assert!(style.balloon.is_none(), "an impossible balloon is dropped");
         assert!(style.font.is_empty());
         assert_eq!(style.size, 48.0);
         assert_eq!(style.line_spacing, 1.0);
@@ -2222,6 +2229,7 @@ mod tests {
             down: [0.0, 1.0],
             csp: None,
             spans: Vec::new(),
+            balloon: None,
         };
         let extent = text.extent().unwrap();
         let [left, top, right, bottom] = reach(&text, extent, [300, 200]);

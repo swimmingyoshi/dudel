@@ -1,7 +1,9 @@
 //! The Text tool's options bar: font family and style, size, color, alignment
 //! and formatting. Changing any of them with text selected edits that text.
 use crate::{
-    Dudel, egui,
+    Dudel,
+    balloon::{Balloon, Shape, Tail},
+    egui,
     layer_effects::{Effect, Kind, LayerEffect, Paint, Position},
     text_layer::{Format, Letters, Marks, TextLayer},
     text_render::{self, Align},
@@ -42,6 +44,8 @@ pub(crate) struct Style {
     pub(crate) rightward: bool,
     pub(crate) letters: Letters,
     pub(crate) format: Format,
+    /// A speech balloon behind the text.
+    pub(crate) balloon: Option<Balloon>,
 }
 
 impl Default for Style {
@@ -56,6 +60,7 @@ impl Default for Style {
             rightward: true,
             letters: Default::default(),
             format: Default::default(),
+            balloon: None,
         }
     }
 }
@@ -71,6 +76,7 @@ impl Style {
             rightward: text.rightward,
             letters: text.letters,
             format: text.format.clone(),
+            balloon: text.balloon,
         }
     }
     pub(crate) fn apply(&self, text: &mut TextLayer) {
@@ -79,6 +85,7 @@ impl Style {
         text.align = self.align;
         text.line_spacing = self.line_spacing;
         text.format = self.format.clone();
+        text.balloon = self.balloon;
         text.set_vertical(self.vertical);
         text.set_rightward(self.vertical && self.rightward);
         if self.vertical {
@@ -99,6 +106,9 @@ impl Style {
         }
         if !(-0.5..=2.0).contains(&self.format.tracking) {
             self.format.tracking = 0.0;
+        }
+        if self.balloon.is_some_and(|b| !b.valid()) {
+            self.balloon = None;
         }
     }
     /// The weight and slant this style shows, faux included.
@@ -129,6 +139,136 @@ impl Style {
     }
 }
 
+/// The tail's directions offered as arrows, by their angle in text space.
+const TAIL_ARROWS: [[(&str, Option<f64>); 3]; 3] = [
+    [("↖", Some(225.0)), ("↑", Some(270.0)), ("↗", Some(315.0))],
+    [("←", Some(180.0)), ("", None), ("→", Some(0.0))],
+    [("↙", Some(135.0)), ("↓", Some(90.0)), ("↘", Some(45.0))],
+];
+
+/// The balloon's shape, edge, fill and tail.
+fn balloon_menu_ui(ui: &mut egui::Ui, style: &mut Style) {
+    ui.set_min_width(240.0);
+    let mut on = style.balloon.is_some();
+    if ui
+        .checkbox(&mut on, "Balloon behind the text")
+        .on_hover_text("It grows and moves with the text as you edit it")
+        .changed()
+    {
+        style.balloon = on.then(|| Balloon::for_size(style.size));
+    }
+    let size = style.size;
+    let Some(balloon) = &mut style.balloon else {
+        ui.weak("Speech, thought, shout and caption shapes");
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        for shape in Shape::ALL {
+            ui.selectable_value(&mut balloon.shape, shape, shape.label());
+        }
+    });
+    let largest = crate::balloon::MAX_SIZE;
+    egui::Grid::new("balloon_options")
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label("Padding");
+            ui.add(
+                egui::DragValue::new(&mut balloon.padding)
+                    .range(0.0..=largest)
+                    .speed(0.5)
+                    .suffix(" px"),
+            )
+            .on_hover_text("Room between the text and the balloon's edge");
+            ui.end_row();
+            ui.label("Fill");
+            ui.color_edit_button_srgb(&mut balloon.fill);
+            ui.end_row();
+            ui.label("Edge");
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut balloon.line)
+                        .range(0.0..=largest)
+                        .speed(0.25)
+                        .suffix(" px"),
+                )
+                .on_hover_text("0 leaves the edge out");
+                ui.color_edit_button_srgb(&mut balloon.line_color);
+            });
+            ui.end_row();
+        });
+    ui.separator();
+    let mut tailed = balloon.tail.is_some();
+    if ui
+        .checkbox(&mut tailed, "Tail")
+        .on_hover_text("Points at who is speaking. A thought gets a trail of bubbles")
+        .changed()
+    {
+        balloon.tail = tailed.then(|| Tail {
+            angle: 120.0,
+            length: (size * 0.9).clamp(4.0, largest).round(),
+        });
+    }
+    let Some(tail) = &mut balloon.tail else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        egui::Grid::new("balloon_tail_arrows")
+            .spacing([2.0, 2.0])
+            .show(ui, |ui| {
+                for row in TAIL_ARROWS {
+                    for (arrow, angle) in row {
+                        match angle {
+                            Some(angle) => {
+                                let chosen = (tail.angle.rem_euclid(360.0) - angle).abs() < 0.5;
+                                if ui
+                                    .add_sized(
+                                        [26.0, 22.0],
+                                        egui::Button::selectable(chosen, arrow),
+                                    )
+                                    .clicked()
+                                {
+                                    tail.angle = angle;
+                                }
+                            }
+                            None => {
+                                ui.label("");
+                            }
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label("Angle");
+                let mut angle = tail.angle.rem_euclid(360.0);
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut angle)
+                            .range(0.0..=359.0)
+                            .speed(1.0)
+                            .suffix("°"),
+                    )
+                    .on_hover_text("0° points along the lines, 90° down across them")
+                    .changed()
+                {
+                    tail.angle = angle;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Length");
+                ui.add(
+                    egui::DragValue::new(&mut tail.length)
+                        .range(0.0..=largest)
+                        .speed(0.5)
+                        .suffix(" px"),
+                )
+                .on_hover_text("How far the tip reaches past the balloon's edge");
+            });
+        });
+    });
+}
+
 /// `label` drawn in the font `font`, or None when the font can't draw it.
 pub(crate) fn preview_image(label: &str, font: &str) -> Option<egui::ColorImage> {
     let found = text_render::find_font(font)?;
@@ -153,6 +293,7 @@ pub(crate) fn preview_image(label: &str, font: &str) -> Option<egui::ColorImage>
         down: [0.0, 1.0],
         csp: None,
         spans: Vec::new(),
+        balloon: None,
     };
     let pixels = text.render(PREVIEW_SIZE, &|| false).ok()?;
     let bytes: Vec<u8> = (0..PREVIEW_SIZE[0] * PREVIEW_SIZE[1])
@@ -505,7 +646,7 @@ impl Dudel {
         }
         ui.menu_button("Format", |ui| self.format_menu_ui(ui, &mut style))
             .response
-            .on_hover_text("Strikethrough, spacing, box and outline");
+            .on_hover_text("Strikethrough, spacing, box, outline and balloon");
         if style != original {
             self.set_text_style(style);
         }
@@ -618,6 +759,17 @@ impl Dudel {
         if changed {
             self.set_text_outline(outlined.then_some((width, color)));
         }
+        ui.separator();
+        ui.menu_button(
+            if style.balloon.is_some() {
+                "Balloon ✔"
+            } else {
+                "Balloon"
+            },
+            |ui| balloon_menu_ui(ui, style),
+        )
+        .response
+        .on_hover_text("A speech balloon, thought bubble, shout or caption behind the text");
     }
 
     /// The wheel over the font button moves through the families, as it does
@@ -907,5 +1059,44 @@ mod tests {
         assert!(text.format.underline);
         assert_eq!(text.format.tracking, 0.2);
         assert!(app.text_style.format.underline, "new text looks the same");
+    }
+
+    #[test]
+    fn a_balloon_from_the_bar_goes_behind_the_text_and_new_text() {
+        let mut app = app();
+        open(&mut app, "Hemlo");
+        app.finish_text_edit();
+        let index = app.doc.active;
+        let ink = |app: &Dudel| {
+            let pixels = &app.doc.layers[index].pixels;
+            (0..300 * 200).filter(|p| pixels.rgba(*p)[3] != 0).count()
+        };
+        let letters = ink(&app);
+        let mut style = app.shown_text_style();
+        style.balloon = Some(Balloon {
+            shape: Shape::Cloud,
+            ..Balloon::for_size(style.size)
+        });
+        app.set_text_style(style);
+        app.settle_text_draft();
+        app.finish_text_edit();
+        let text = app.doc.layers[index].text.as_ref().unwrap();
+        assert_eq!(text.balloon.unwrap().shape, Shape::Cloud);
+        assert!(
+            ink(&app) > letters * 3,
+            "the balloon fills around the letters"
+        );
+        assert!(app.text_style.balloon.is_some(), "new text gets one too");
+        // One undo takes the balloon away again.
+        app.undo();
+        assert!(
+            app.doc.layers[index]
+                .text
+                .as_ref()
+                .unwrap()
+                .balloon
+                .is_none()
+        );
+        assert_eq!(ink(&app), letters);
     }
 }

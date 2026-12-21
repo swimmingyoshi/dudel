@@ -500,6 +500,23 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
 - [ ] Not yet: measuring pen-to-screen latency, and reading a recording
       back in the app.
 
+## Speech balloons (2026-12-20)
+
+- [x] Text layers can carry a balloon (`TextLayer::balloon`,
+      `crates/dudel-core/src/balloon.rs`): Speech (oval), Rounded box,
+      Thought (cloud with a bubble trail), Shout (burst) and Caption, with
+      padding, fill, edge width and color, and a tail set by angle in text
+      space and length past the edge. It is drawn into the text's pixels
+      behind the letters, so it resizes with the text and follows moves,
+      turns and scaling; a scale also scales padding, edge and tail.
+      **Format > Balloon** in the Text options bar edits it, and it is part of
+      the text style, so new text gets it too. Projects with balloons open
+      in 0.8.0 with the balloon showing, since opening never redraws text;
+      editing the text there drops it.
+- [ ] Not yet: dragging the tail's tip on the canvas, curved tails, joined
+      balloons, selecting text by clicking its balloon outside the letters,
+      and comic panel borders.
+
 ## Later
 
 These wait for tester feedback or for a reason to do them:
