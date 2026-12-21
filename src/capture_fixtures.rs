@@ -41,6 +41,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-panels",
     "--capture-picker-options",
     "--capture-panels-page",
+    "--capture-panels-flats",
     "--capture-lag-report",
     "--capture-export",
     "--capture-extensions",
@@ -1002,7 +1003,7 @@ pub(crate) fn prepare(
             }
         }
         app.flush_render_queue();
-        app.make_flats();
+        app.make_flats(dudel_core::flats::Lines::Layer);
         app.flush_render_queue();
     }
     if matches!(mode, "--capture-balloons" | "--capture-balloon-tail") {
@@ -1097,10 +1098,17 @@ pub(crate) fn prepare(
         }
         app.flush_render_queue();
     }
-    if matches!(mode, "--capture-panels" | "--capture-panels-page") {
+    if matches!(
+        mode,
+        "--capture-panels" | "--capture-panels-page" | "--capture-panels-flats"
+    ) {
         app.open_panels_dialog();
-        if mode == "--capture-panels-page" {
+        if mode != "--capture-panels" {
             app.add_panels();
+            app.flush_render_queue();
+        }
+        if mode == "--capture-panels-flats" {
+            app.make_flats(dudel_core::flats::Lines::Visible);
             app.flush_render_queue();
         }
     }

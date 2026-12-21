@@ -99,6 +99,8 @@ pub enum Edit {
         lines: crate::document::LayerId,
         layer: crate::document::LayerId,
         close_gap: u8,
+        #[serde(default)]
+        from: crate::flats::Lines,
     },
     /// A "Panels" layer with identity `layer` at the top: comic panel borders.
     Panels {
@@ -711,8 +713,9 @@ impl Edit {
                 lines,
                 layer,
                 close_gap,
+                from,
             } => {
-                crate::flats::make(&mut doc, *lines, *layer, *close_gap, cancel)?;
+                crate::flats::make(&mut doc, *lines, *layer, *close_gap, *from, cancel)?;
             }
             Self::Panels { layer, layout } => {
                 crate::panels::add(&mut doc, layout, *layer, cancel)?;

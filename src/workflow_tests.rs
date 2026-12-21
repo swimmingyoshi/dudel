@@ -7357,6 +7357,47 @@ fn make_flats_colors_closed_line_art_on_a_layer_underneath() {
 }
 
 #[test]
+fn flats_from_visible_layers_use_panel_borders_and_go_under_the_lines() {
+    let mut w = shape_workspace();
+    w.app.shapes.kind = dudel_core::shapes::StrokeShape::Rectangle;
+    let path: Vec<[f32; 2]> = (0..=10)
+        .map(|i| [300.0 + 30.0 * i as f32, 250.0 + 20.0 * i as f32])
+        .collect();
+    w.pen_path(&path, true);
+    w.pen_lift([600.0, 450.0]);
+    w.app.flush_render_queue();
+    let lines = w.app.doc.layers[w.app.doc.active].id;
+    // One panel over the page, its border on a layer of its own on top.
+    w.app.execute_command(crate::commands::Action::ComicPanels);
+    w.app.panels_dialog.layout.as_mut().unwrap().columns = vec![1];
+    w.app.add_panels();
+    finish_jobs(&mut w.app);
+    w.app.flush_render_queue();
+    let panels = w.app.doc.layers.last().unwrap().id;
+    assert_eq!(w.app.doc.layers[w.app.doc.active].id, panels);
+    let layers = w.app.doc.layers.len();
+    w.app
+        .execute_command(crate::commands::Action::MakeFlatsVisible);
+    finish_jobs(&mut w.app);
+    w.app.flush_render_queue();
+    assert_eq!(w.app.doc.layers.len(), layers + 1, "{}", w.app.status);
+    let doc = &w.app.doc;
+    let flats = doc.active;
+    assert_eq!(doc.layers[flats].name, "Flats");
+    assert_eq!(doc.layers[flats + 1].id, lines, "under the lowest lines");
+    assert_eq!(
+        doc.layers.last().unwrap().id,
+        panels,
+        "the panels stay on top"
+    );
+    assert_eq!(w.paint_near([450.0, 350.0], 0), 255, "inside the shape");
+    // The panel's border closes the space around the shape into a flat;
+    // the margin outside it is the background.
+    assert_eq!(w.paint_near([150.0, 150.0], 0), 255, "inside the panel");
+    assert_eq!(w.paint_near([5.0, 5.0], 0), 0, "the page margin");
+}
+
+#[test]
 fn a_loop_held_still_snaps_to_a_circle_and_a_wave_stays_freehand() {
     let mut w = shape_workspace();
     assert!(w.app.shapes.hold_to_snap, "on by default");

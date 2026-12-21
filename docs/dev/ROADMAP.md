@@ -505,8 +505,16 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       around a figure inside a lasso is the background), and the flats take
       the selection's coverage, soft edges included. An empty selection is
       refused.
-- [ ] Not yet: using visible layers as the line art, and merging flats by
-      clicking two areas.
+- [x] **Layer > Make flats from visible layers** (2026-12-21, command
+      `layer.flats_visible`, `flats::Lines::Visible`): walls are whatever
+      looks dark (under half brightness) over white in the composite of
+      shown layers, reference images left out, so panel borders and lines
+      on several layers count and white paper or earlier flats don't. The
+      flats go under the lowest shown layer with a dark, half-opaque pixel,
+      since opaque flats above lower lines would hide them. Not in
+      animations.
+- [ ] Not yet: merging flats by clicking two areas, and choosing which
+      layers count as lines.
 
 ## Report lag (2026-12-20)
 

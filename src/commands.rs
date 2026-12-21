@@ -47,6 +47,7 @@ pub(crate) enum Action {
     InvertSelection,
     QuickMask,
     MakeFlats,
+    MakeFlatsVisible,
     ComicPanels,
     Transform,
     FlipView,
@@ -608,6 +609,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         Action::MakeFlats
     ),
     command!(
+        "layer.flats_visible",
+        "Make flats from visible layers",
+        "",
+        "flat colors colours fill areas regions comic coloring panels all layers merged",
+        Action::MakeFlatsVisible
+    ),
+    command!(
         "layer.panels",
         "New comic panels…",
         "",
@@ -800,7 +808,8 @@ impl Dudel {
                 Some("Layer limit reached")
             }
             Action::DryNow if self.doc.wet.is_empty() => Some("No paint is wet"),
-            Action::MakeFlats => self.flats_blocker(),
+            Action::MakeFlats => self.flats_blocker(dudel_core::flats::Lines::Layer),
+            Action::MakeFlatsVisible => self.flats_blocker(dudel_core::flats::Lines::Visible),
             Action::ComicPanels => self.panels_blocker(),
             Action::QuickMask if self.doc.animation.is_some() && !self.quick_mask_on() => {
                 Some(crate::quick_mask::ANIMATION_BLOCKER)
@@ -898,7 +907,8 @@ impl Dudel {
             Action::Deselect => self.set_selection(None),
             Action::InvertSelection => self.invert_selection(),
             Action::QuickMask => self.toggle_quick_mask(),
-            Action::MakeFlats => self.make_flats(),
+            Action::MakeFlats => self.make_flats(dudel_core::flats::Lines::Layer),
+            Action::MakeFlatsVisible => self.make_flats(dudel_core::flats::Lines::Visible),
             Action::ComicPanels => self.open_panels_dialog(),
             Action::Transform => self.toggle_free_transform(),
             Action::FlipView => self.toggle_flip(),

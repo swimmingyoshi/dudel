@@ -343,6 +343,12 @@ With a selection, only what it covers gets flats, so you can flat one comic
 panel or one figure at a time. Draw the selection in the empty space around the
 drawing, not through it: the largest area that reaches the selection's edge is
 taken as the background and left empty.
+**Layer > Make flats from visible layers** reads everything shown instead of one
+layer: whatever looks dark over white counts as a line, so lines spread over
+several layers and comic panel borders all work, while white paper, light
+colors and earlier flats don't get in the way. Dark colors count as lines too,
+so hide a dark painting first if it shouldn't. The flats go under the lowest
+layer that has lines, whichever layer is selected.
 In an animation, keep the line art inside a frame folder.
 
 **Gradients:** tap **G** again (or choose **Gradient** at the top of the Fill

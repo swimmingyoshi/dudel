@@ -69,7 +69,17 @@ impl Dudel {
         }
     }
     /// Why "Make flats" can't run on the selected layer, if it can't.
-    pub(crate) fn flats_blocker(&self) -> Option<&'static str> {
+    pub(crate) fn flats_blocker(&self, from: dudel_core::flats::Lines) -> Option<&'static str> {
+        if from == dudel_core::flats::Lines::Visible {
+            // Any layer will do: the flats go under the lowest lines.
+            return if self.doc.animation.is_some() {
+                Some(dudel_core::flats::VISIBLE_ANIMATION_BLOCKER)
+            } else if !self.doc.has_room(1, 1) {
+                Some("Layer limit reached")
+            } else {
+                None
+            };
+        }
         let layer = self.input_layer().and_then(|i| self.doc.layers.get(i))?;
         if layer.folder || layer.adjustment.is_some() {
             Some("Select the layer with the line art")
@@ -81,14 +91,19 @@ impl Dudel {
             None
         }
     }
-    /// Fill every closed area of the selected line art with its own color,
-    /// on a new layer underneath. Uses the fill tool's gap closing.
-    pub(crate) fn make_flats(&mut self) {
-        let Some(lines) = self.input_target() else {
+    /// Fill every closed area of the line art with its own color, on a new
+    /// layer under the selected one. The lines are that layer's, or whatever
+    /// shows dark. Uses the fill tool's gap closing.
+    pub(crate) fn make_flats(&mut self, from: dudel_core::flats::Lines) {
+        let target = match from {
+            dudel_core::flats::Lines::Layer => self.input_target(),
+            dudel_core::flats::Lines::Visible => self.doc.layers.first().map(|l| l.id),
+        };
+        let Some(lines) = target else {
             self.status = "Select the layer with the line art".into();
             return;
         };
-        if let Some(blocker) = self.flats_blocker() {
+        if let Some(blocker) = self.flats_blocker(from) {
             self.status = blocker.into();
             return;
         }
@@ -99,11 +114,19 @@ impl Dudel {
                 lines,
                 layer: crate::document::LayerId::new(),
                 close_gap: self.fill_options.close_gap,
+                from,
             },
-            if self.doc.selection.is_some() || self.doc.selection_mask.is_some() {
-                "Made flats inside the selection: bucket-fill a flat to recolor it"
-            } else {
-                "Made flats under the line art: bucket-fill a flat to recolor it"
+            match (
+                self.doc.selection.is_some() || self.doc.selection_mask.is_some(),
+                from,
+            ) {
+                (true, _) => "Made flats inside the selection: bucket-fill a flat to recolor it",
+                (false, dudel_core::flats::Lines::Visible) => {
+                    "Made flats from the visible lines, under the lowest layer with lines: bucket-fill a flat to recolor it"
+                }
+                (false, dudel_core::flats::Lines::Layer) => {
+                    "Made flats under the line art: bucket-fill a flat to recolor it"
+                }
             },
             "No flats made",
         );

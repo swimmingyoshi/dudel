@@ -18,6 +18,19 @@ pub const WALL_ALPHA: u8 = 128;
 pub const MIN_AREA: usize = 9;
 pub const ANIMATION_BLOCKER: &str =
     "In an animation, put the line art inside a frame folder to make flats under it";
+pub const VISIBLE_ANIMATION_BLOCKER: &str =
+    "In an animation, make flats from the line art layer itself";
+
+/// Where flats read their lines from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Lines {
+    /// The selected layer: its opaque pixels are the lines.
+    #[default]
+    Layer,
+    /// Everything shown: whatever looks dark over white paper is a line, so
+    /// white paper, light colors and earlier flats don't count.
+    Visible,
+}
 
 const NONE: u32 = u32::MAX;
 
@@ -149,6 +162,54 @@ pub fn areas(
     })
 }
 
+/// The lowest shown raster layer with a line on it: a pixel at least half
+/// opaque that looks dark.
+fn lowest_lines(doc: &Document) -> Option<usize> {
+    (0..doc.layers.len()).find(|&index| {
+        let layer = &doc.layers[index];
+        if layer.folder
+            || layer.adjustment.is_some()
+            || layer.display_reference.is_some()
+            || !doc.shown(index)
+        {
+            return false;
+        }
+        let mut dark = false;
+        let [width, height] = [doc.width, doc.height];
+        layer
+            .pixels
+            .visit_nonzero(width, height, [0, 0, width, height], |_, _, p| {
+                let light =
+                    0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2]);
+                dark |= p[3] >= WALL_ALPHA && light < 128.0;
+            });
+        dark
+    })
+}
+
+/// How dark everything shown looks over white paper, one byte per pixel:
+/// lines on any layer, panel borders included. Reference images are left
+/// out.
+fn darkness(doc: &Document, cancel: Option<&AtomicBool>) -> Result<Vec<u8>, String> {
+    let mut shown = doc.clone();
+    shown.layers.retain(|l| l.display_reference.is_none());
+    shown.selection = None;
+    shown.selection_mask = None;
+    let [width, height] = [doc.width, doc.height];
+    let rgba =
+        shown.composite_bounds_checked([0, 0, width, height], true, || check_cancel(cancel))?;
+    Ok(rgba
+        .chunks_exact(4)
+        .map(|p| {
+            let a = f32::from(p[3]) / 255.0;
+            let over_white = |c: u8| f32::from(c) * a + 255.0 * (1.0 - a);
+            let light =
+                0.299 * over_white(p[0]) + 0.587 * over_white(p[1]) + 0.114 * over_white(p[2]);
+            (255.0 - light).round().clamp(0.0, 255.0) as u8
+        })
+        .collect())
+}
+
 fn neighbours(at: usize, width: usize, height: usize) -> impl Iterator<Item = usize> {
     let (x, y) = (at % width, at / width);
     [
@@ -182,12 +243,15 @@ pub fn color(n: u32) -> [u8; 3] {
 }
 
 /// Put a "Flats" layer with identity `id` just under the line-art layer
-/// `lines`, and select it. Returns the number of flat colours.
+/// `lines`, and select it. Returns the number of flat colours. Made from
+/// visible layers, the flats go under the lowest layer with visible lines
+/// instead, since lines below opaque flats would be hidden.
 pub fn make(
     doc: &mut Document,
     lines: LayerId,
     id: LayerId,
     close_gap: u8,
+    from: Lines,
     cancel: Option<&AtomicBool>,
 ) -> Result<u32, String> {
     let index = doc
@@ -198,6 +262,10 @@ pub fn make(
     if doc.layers.iter().any(|layer| layer.id == id) {
         return Err("Layer identity is already present".into());
     }
+    let index = match from {
+        Lines::Layer => index,
+        Lines::Visible => lowest_lines(doc).ok_or("No lines are visible")?,
+    };
     let layer = &doc.layers[index];
     if layer.folder || layer.adjustment.is_some() {
         return Err("Choose a layer with line art on it".into());
@@ -205,16 +273,25 @@ pub fn make(
     if doc.animation.is_some() && layer.depth == 0 {
         return Err(ANIMATION_BLOCKER.into());
     }
+    if doc.animation.is_some() && from == Lines::Visible {
+        return Err(VISIBLE_ANIMATION_BLOCKER.into());
+    }
     if !doc.has_room(1, 1) {
         return Err("Document layer capacity reached".into());
     }
     let [width, height] = [doc.width, doc.height];
-    let mut alpha = vec![0u8; width * height];
-    layer
-        .pixels
-        .visit_nonzero(width, height, [0, 0, width, height], |x, y, pixel| {
-            alpha[y * width + x] = pixel[3];
-        });
+    let alpha = match from {
+        Lines::Layer => {
+            let mut alpha = vec![0u8; width * height];
+            layer
+                .pixels
+                .visit_nonzero(width, height, [0, 0, width, height], |x, y, pixel| {
+                    alpha[y * width + x] = pixel[3];
+                });
+            alpha
+        }
+        Lines::Visible => darkness(doc, cancel)?,
+    };
     // Inside a selection, only what it covers.
     let selected = (doc.selection.is_some() || doc.selection_mask.is_some()).then(|| {
         (0..width * height)
@@ -371,7 +448,7 @@ mod tests {
         }
         let lines = doc.layers[1].id;
         let id = LayerId::new();
-        assert_eq!(make(&mut doc, lines, id, 0, None).unwrap(), 4);
+        assert_eq!(make(&mut doc, lines, id, 0, Lines::Layer, None).unwrap(), 4);
         assert_eq!(doc.layers.len(), 3);
         assert_eq!(doc.layers[1].id, id);
         assert_eq!(doc.layers[1].name, "Flats");
@@ -384,7 +461,7 @@ mod tests {
         assert_ne!(pixel(5, 5), pixel(10, 10));
         // A second run is named apart.
         let again = LayerId::new();
-        make(&mut doc, lines, again, 0, None).unwrap();
+        make(&mut doc, lines, again, 0, Lines::Layer, None).unwrap();
         assert_eq!(doc.layers[2].name, "Flats 2");
     }
 
@@ -408,7 +485,10 @@ mod tests {
             right: 9,
             bottom: 9,
         });
-        assert_eq!(make(&mut doc, lines, LayerId::new(), 0, None).unwrap(), 1);
+        assert_eq!(
+            make(&mut doc, lines, LayerId::new(), 0, Lines::Layer, None).unwrap(),
+            1
+        );
         let pixel = |x, y| doc.layers[1].pixels.rgba_at(W, x, y);
         assert_eq!(pixel(5, 5)[3], 255);
         assert_eq!(
@@ -428,7 +508,78 @@ mod tests {
             right: 3,
             bottom: 3,
         });
-        assert!(make(&mut doc, lines, LayerId::new(), 0, None).is_err());
+        assert!(make(&mut doc, lines, LayerId::new(), 0, Lines::Layer, None).is_err());
+    }
+
+    #[test]
+    fn visible_layers_give_lines_from_every_layer_but_not_white_paper() {
+        // White paper, the frame on one layer and the cross on another.
+        let mut doc = Document::new(W, W);
+        doc.layers[0].pixels = [255u8; 4].repeat(W * W).into();
+        doc.add_layer();
+        doc.add_layer();
+        let lines = boxes();
+        let (frame, cross) = (doc.layers[1].id, doc.layers[2].id);
+        {
+            let (low, high) = doc.layers.split_at_mut(2);
+            let mut frame_writer = low[1].pixels.writer();
+            let mut cross_writer = high[0].pixels.writer();
+            for (at, &a) in lines.iter().enumerate() {
+                if a == 0 {
+                    continue;
+                }
+                let (x, y) = (at % W, at / W);
+                let on_frame = x == 3 || y == 3 || x == 12 || y == 12;
+                let writer = if on_frame {
+                    &mut frame_writer
+                } else {
+                    &mut cross_writer
+                };
+                writer.rgba_mut(at).copy_from_slice(&[20, 20, 30, 255]);
+            }
+        }
+        // The cross's layer alone doesn't close the boxes.
+        let mut alone = doc.clone();
+        let only = make(&mut alone, cross, LayerId::new(), 0, Lines::Layer, None);
+        assert!(only.is_err() || only == Ok(1), "{only:?}");
+        // Everything shown does, and the paper is no wall.
+        let mut shown = doc.clone();
+        let id = LayerId::new();
+        assert_eq!(
+            make(&mut shown, cross, id, 0, Lines::Visible, None).unwrap(),
+            4
+        );
+        let at = shown.layers.iter().position(|l| l.id == id).unwrap();
+        assert_eq!(
+            shown.layers[at + 1].id,
+            frame,
+            "under the lowest lines, whichever layer is selected"
+        );
+        // Earlier flats are light, so they don't count as lines either.
+        assert_eq!(
+            make(&mut shown, cross, LayerId::new(), 0, Lines::Visible, None).unwrap(),
+            4
+        );
+        // A hidden layer's lines don't count.
+        let mut hidden = doc.clone();
+        let index = hidden.layers.iter().position(|l| l.id == frame).unwrap();
+        hidden.layers[index].visible = false;
+        let without = make(&mut hidden, cross, LayerId::new(), 0, Lines::Visible, None);
+        assert!(without.is_err() || without == Ok(1), "{without:?}");
+        // Not in animations.
+        let mut animated = doc.clone();
+        animated.animation = Some(Default::default());
+        assert!(
+            make(
+                &mut animated,
+                cross,
+                LayerId::new(),
+                0,
+                Lines::Visible,
+                None
+            )
+            .is_err()
+        );
     }
 
     /// Time a 4096×4096 grid of lines: `cargo test --release -p dudel-core
@@ -455,7 +606,7 @@ mod tests {
     fn empty_line_art_is_refused() {
         let mut doc = Document::new(8, 8);
         let lines = doc.layers[0].id;
-        assert!(make(&mut doc, lines, LayerId::new(), 0, None).is_err());
+        assert!(make(&mut doc, lines, LayerId::new(), 0, Lines::Layer, None).is_err());
         assert_eq!(doc.layers.len(), 1);
     }
 }
