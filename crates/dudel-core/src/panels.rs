@@ -27,6 +27,24 @@ pub struct Layout {
     pub color: [u8; 3],
     /// Paint margins and gutters this color, hiding art outside the panels.
     pub cover: Option<[u8; 3]>,
+    /// Each row's share of the page's height; a missing entry is 1.
+    pub heights: Vec<f64>,
+    /// Each panel's share of its row's width, row by row; a missing entry
+    /// is 1.
+    pub widths: Vec<Vec<f64>>,
+}
+
+/// Smallest and largest share a row or panel can have.
+pub const MIN_WEIGHT: f64 = 0.05;
+pub const MAX_WEIGHT: f64 = 100.0;
+
+/// A gap between panels that can be dragged to resize them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gutter {
+    /// Between this row and the one below it.
+    Rows(usize),
+    /// Between panel `after` of row `row` and the panel to its right.
+    Panels { row: usize, after: usize },
 }
 
 impl Default for Layout {
@@ -38,8 +56,23 @@ impl Default for Layout {
             border: 5.0,
             color: [0; 3],
             cover: Some([255; 3]),
+            heights: Vec::new(),
+            widths: Vec::new(),
         }
     }
+}
+
+/// `count` shares, taking missing ones as 1.
+fn shares(weights: Option<&Vec<f64>>, count: usize) -> Vec<f64> {
+    (0..count)
+        .map(|i| weights.and_then(|w| w.get(i)).copied().unwrap_or(1.0))
+        .collect()
+}
+
+/// Lengths for `shares` of `room` pixels.
+fn split(room: f64, shares: &[f64]) -> Vec<f64> {
+    let total: f64 = shares.iter().sum();
+    shares.iter().map(|s| room * s / total).collect()
 }
 
 impl Layout {
@@ -68,30 +101,172 @@ impl Layout {
         if !(size(self.margin) && self.gutter.iter().all(|g| size(*g)) && size(self.border)) {
             return Err("Panel margins, gutters and borders must be 0 to 2000 pixels".into());
         }
+        let share = |w: &f64| w.is_finite() && (MIN_WEIGHT..=MAX_WEIGHT).contains(w);
+        if !(self.heights.iter().all(share) && self.widths.iter().flatten().all(share)) {
+            return Err("Panel sizes are out of range".into());
+        }
         Ok(())
     }
 
-    /// Each panel as whole-pixel `[left, top, right, bottom]`, right and
-    /// bottom exclusive, in reading order. Rows share the height evenly and
-    /// panels share their row's width; panels too small to show are left out.
-    pub fn panels(&self, canvas: [usize; 2]) -> Vec<[usize; 4]> {
+    /// Each row's share of the height, one per row.
+    pub fn row_shares(&self) -> Vec<f64> {
+        shares(Some(&self.heights), self.columns.len())
+    }
+
+    /// Each panel's share of row `row`'s width, one per panel.
+    pub fn panel_shares(&self, row: usize) -> Vec<f64> {
+        let count = self.columns.get(row).map_or(0, |&c| usize::from(c));
+        shares(self.widths.get(row), count)
+    }
+
+    /// Whether every row and panel has the same share.
+    pub fn even(&self) -> bool {
+        let same = |v: &[f64]| v.iter().all(|w| (w - v[0]).abs() < 1e-9);
+        same(&self.row_shares()) && (0..self.columns.len()).all(|row| same(&self.panel_shares(row)))
+    }
+
+    /// Give every row and panel the same share.
+    pub fn make_even(&mut self) {
+        self.heights.clear();
+        self.widths.clear();
+    }
+
+    /// Set how many rows there are, keeping the sizes of those that stay.
+    pub fn set_rows(&mut self, rows: usize) {
+        self.columns.resize(rows, 2);
+        self.heights.truncate(rows);
+        self.widths.truncate(rows);
+    }
+
+    /// Set how many panels row `row` holds; its panels share it evenly again.
+    pub fn set_columns(&mut self, row: usize, count: u8) {
+        if let Some(c) = self.columns.get_mut(row) {
+            *c = count;
+        }
+        if let Some(w) = self.widths.get_mut(row) {
+            w.clear();
+        }
+    }
+
+    /// Room for panels inside the margin, `[width, height]`, and the height
+    /// left for rows once the gutters between them are taken.
+    fn room(&self, canvas: [usize; 2]) -> ([f64; 2], f64) {
         let [width, height] = canvas.map(|v| v as f64);
         let rows = self.columns.len() as f64;
         let inner = [width - 2.0 * self.margin, height - 2.0 * self.margin];
-        let tall = (inner[1] - self.gutter[1] * (rows - 1.0)) / rows;
+        (inner, inner[1] - self.gutter[1] * (rows - 1.0))
+    }
+
+    /// Each row's top and height, in pixels, before rounding.
+    fn row_spans(&self, canvas: [usize; 2]) -> Vec<(f64, f64)> {
+        let (_, tall) = self.room(canvas);
+        let mut top = self.margin;
+        split(tall, &self.row_shares())
+            .into_iter()
+            .map(|h| {
+                let span = (top, h);
+                top += h + self.gutter[1];
+                span
+            })
+            .collect()
+    }
+
+    /// Each panel's left and width in row `row`, in pixels, before rounding.
+    fn panel_spans(&self, canvas: [usize; 2], row: usize) -> Vec<(f64, f64)> {
+        let (inner, _) = self.room(canvas);
+        let shares = self.panel_shares(row);
+        let wide = inner[0] - self.gutter[0] * (shares.len() as f64 - 1.0);
+        let mut left = self.margin;
+        split(wide, &shares)
+            .into_iter()
+            .map(|w| {
+                let span = (left, w);
+                left += w + self.gutter[0];
+                span
+            })
+            .collect()
+    }
+
+    /// The gaps that can be dragged, each with the `[left, top, right,
+    /// bottom]` area it covers on the page, in pixels.
+    pub fn gutters(&self, canvas: [usize; 2]) -> Vec<(Gutter, [f64; 4])> {
+        let (inner, _) = self.room(canvas);
+        let rows = self.row_spans(canvas);
         let mut out = Vec::new();
-        if tall < 1.0 {
-            return out;
+        for (row, &(top, tall)) in rows.iter().enumerate() {
+            let panels = self.panel_spans(canvas, row);
+            for (after, pair) in panels.windows(2).enumerate() {
+                let rect = [pair[0].0 + pair[0].1, top, pair[1].0, top + tall];
+                out.push((Gutter::Panels { row, after }, rect));
+            }
+            if let Some(&(below, _)) = rows.get(row + 1) {
+                let rect = [self.margin, top + tall, self.margin + inner[0], below];
+                out.push((Gutter::Rows(row), rect));
+            }
         }
-        for (row, &count) in self.columns.iter().enumerate() {
-            let count = f64::from(count);
-            let wide = (inner[0] - self.gutter[0] * (count - 1.0)) / count;
-            if wide < 1.0 {
+        out
+    }
+
+    /// Move `gutter` by `delta` pixels, right or down, growing the panels
+    /// on one side of it and shrinking those on the other. Neither shrinks
+    /// below a tenth of an even share.
+    pub fn drag(&mut self, canvas: [usize; 2], gutter: Gutter, delta: f64) {
+        let (inner, tall) = self.room(canvas);
+        let (mut shares, room, at) = match gutter {
+            Gutter::Rows(row) => (self.row_shares(), tall, row),
+            Gutter::Panels { row, after } => {
+                let shares = self.panel_shares(row);
+                let wide = inner[0] - self.gutter[0] * (shares.len() as f64 - 1.0);
+                (shares, wide, after)
+            }
+        };
+        if at + 1 >= shares.len() || room <= 0.0 || !delta.is_finite() {
+            return;
+        }
+        let total: f64 = shares.iter().sum();
+        let pair = shares[at] + shares[at + 1];
+        // Each side keeps at least a tenth of an even share.
+        let least = (total / shares.len() as f64 * 0.1).max(MIN_WEIGHT);
+        if pair < 2.0 * least {
+            return;
+        }
+        let moved = delta * total / room;
+        let first = (shares[at] + moved).clamp(least, pair - least);
+        shares[at] = first;
+        shares[at + 1] = pair - first;
+        // Keep the shares in range by scaling them all alike.
+        let biggest = shares.iter().copied().fold(0.0, f64::max);
+        if biggest > MAX_WEIGHT {
+            shares.iter_mut().for_each(|s| *s *= MAX_WEIGHT / biggest);
+        }
+        shares
+            .iter_mut()
+            .for_each(|s| *s = s.clamp(MIN_WEIGHT, MAX_WEIGHT));
+        match gutter {
+            Gutter::Rows(_) => self.heights = shares,
+            Gutter::Panels { row, .. } => {
+                if self.widths.len() <= row {
+                    self.widths.resize(row + 1, Vec::new());
+                }
+                self.widths[row] = shares;
+            }
+        }
+    }
+
+    /// Each panel as whole-pixel `[left, top, right, bottom]`, right and
+    /// bottom exclusive, in reading order. Rows share the height and panels
+    /// their row's width by their shares; panels too small to show are left
+    /// out.
+    pub fn panels(&self, canvas: [usize; 2]) -> Vec<[usize; 4]> {
+        let mut out = Vec::new();
+        for (row, (top, tall)) in self.row_spans(canvas).into_iter().enumerate() {
+            if tall < 1.0 {
                 continue;
             }
-            let top = self.margin + row as f64 * (tall + self.gutter[1]);
-            for column in 0..count as usize {
-                let left = self.margin + column as f64 * (wide + self.gutter[0]);
+            for (left, wide) in self.panel_spans(canvas, row) {
+                if wide < 1.0 {
+                    continue;
+                }
                 let edge = |v: f64, size: usize| v.round().clamp(0.0, size as f64) as usize;
                 let rect = [
                     edge(left, canvas[0]),
@@ -299,6 +474,80 @@ mod tests {
             add(&mut animated, &layout, LayerId::new(), None),
             Err(ANIMATION_BLOCKER.into())
         );
+    }
+
+    #[test]
+    fn rows_and_panels_take_their_shares_and_gutters_drag_them() {
+        let mut layout = Layout {
+            columns: vec![2, 1],
+            margin: 10.0,
+            gutter: [6.0, 8.0],
+            border: 2.0,
+            ..Layout::default()
+        };
+        assert!(layout.even());
+        let canvas = [200, 100];
+        // Row heights 72 between them: 1 to 2 gives 24 and 48. Panel widths
+        // 174: 1 to 2 gives 58 and 116.
+        layout.heights = vec![1.0, 2.0];
+        layout.widths = vec![vec![1.0, 2.0]];
+        assert!(!layout.even());
+        assert_eq!(
+            layout.panels(canvas),
+            vec![[10, 10, 68, 34], [74, 10, 190, 34], [10, 42, 190, 90]]
+        );
+        // The gaps lie between the panels.
+        let gutters = layout.gutters(canvas);
+        assert_eq!(gutters.len(), 2);
+        assert_eq!(gutters[0].0, Gutter::Panels { row: 0, after: 0 });
+        assert_eq!(gutters[0].1, [68.0, 10.0, 74.0, 34.0]);
+        assert_eq!(gutters[1].0, Gutter::Rows(0));
+        assert_eq!(gutters[1].1, [10.0, 34.0, 190.0, 42.0]);
+        // Dragging the gap between the panels 29 px right evens them.
+        layout.drag(canvas, Gutter::Panels { row: 0, after: 0 }, 29.0);
+        let p = layout.panels(canvas);
+        assert_eq!((p[0][2] - p[0][0], p[1][2] - p[1][0]), (87, 87));
+        // Dragging the gap between rows 12 px down evens them too.
+        layout.drag(canvas, Gutter::Rows(0), 12.0);
+        let p = layout.panels(canvas);
+        assert_eq!((p[0][3] - p[0][1], p[2][3] - p[2][1]), (36, 36));
+        assert_eq!(
+            p,
+            Layout {
+                heights: vec![],
+                widths: vec![],
+                ..layout.clone()
+            }
+            .panels(canvas)
+        );
+        // A drag far past the end leaves the shrunk side a tenth of an even
+        // share, and the result still validates.
+        layout.drag(canvas, Gutter::Rows(0), 1e6);
+        let p = layout.panels(canvas);
+        assert!(p[2][3] - p[2][1] >= 3, "{p:?}");
+        assert!(layout.validate().is_ok());
+        layout.drag(canvas, Gutter::Rows(0), f64::NAN);
+        layout.drag(canvas, Gutter::Rows(5), 10.0);
+        assert!(layout.validate().is_ok());
+        // Changing a row's panel count evens that row; fewer rows drop the
+        // sizes of rows that go; evening clears them all.
+        layout.set_columns(0, 3);
+        assert_eq!(layout.panel_shares(0), vec![1.0; 3]);
+        layout.set_rows(1);
+        assert_eq!(layout.row_shares(), vec![layout.heights[0]]);
+        layout.make_even();
+        assert!(layout.even());
+        // Shares out of range are refused.
+        for bad in [vec![0.0], vec![f64::INFINITY], vec![1e6]] {
+            let wrong = Layout {
+                heights: bad,
+                ..layout.clone()
+            };
+            assert!(wrong.validate().is_err());
+        }
+        // A layout saved before sizes existed reads as even.
+        let old: Layout = serde_json::from_str(r#"{"columns":[2,1]}"#).unwrap();
+        assert!(old.even());
     }
 
     #[test]

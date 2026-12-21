@@ -1103,6 +1103,10 @@ pub(crate) fn prepare(
         "--capture-panels" | "--capture-panels-page" | "--capture-panels-flats"
     ) {
         app.open_panels_dialog();
+        if let Some(layout) = app.panels_dialog.layout.as_mut() {
+            layout.heights = vec![1.0, 1.4, 1.0];
+            layout.widths = vec![vec![1.6, 1.0], vec![], vec![1.0, 1.6]];
+        }
         if mode != "--capture-panels" {
             app.add_panels();
             app.flush_render_queue();

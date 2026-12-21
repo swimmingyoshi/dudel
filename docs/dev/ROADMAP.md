@@ -562,8 +562,13 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       background, as one undo step (`crates/dudel-core/src/panels.rs`,
       `Edit::Panels`). The dialog keeps its layout between openings.
       Refused in animations.
-- [ ] Not yet: panels of different widths in a row or rows of different
-      heights, slanted gutters, splitting or merging a panel after it is
+- [x] Panels of different widths in a row and rows of different heights
+      (2026-12-21): drag a gap in the preview; **Even sizes** resets.
+      Stored as shares (`Layout::heights`, `Layout::widths`, missing = 1,
+      so older layouts read as even); `Layout::drag` keeps each side at
+      least a tenth of an even share. Changing a row's panel count evens
+      that row.
+- [ ] Not yet: slanted gutters, splitting or merging a panel after it is
       made, editable (vector) borders, and clipping each panel's art to it.
 
 ## Later

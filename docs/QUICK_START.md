@@ -630,7 +630,10 @@ same balloon until you turn it off.
 **Comic panels:** **Layer > New comic panels…** divides the page into rows of
 panels. Set how many rows, how many panels each row holds, the margin around
 the page, the gutters between panels and between rows, and the border's width
-and color; a small preview shows the page as you go. **Add panels** puts the
+and color; a small preview shows the page as you go. Drag a gap between
+panels in the preview to make the panels beside it wider or narrower, or a gap
+between rows to make rows taller or shorter; **Even sizes** sets them all back
+to the same size. **Add panels** puts the
 borders on a new **Panels** layer at the top, so draw on the layers under it.
 With **Cover** on, the margins and gutters are painted (white unless you pick
 another color), hiding art that runs past a border. To paint inside one panel,
