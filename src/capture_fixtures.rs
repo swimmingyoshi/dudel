@@ -39,6 +39,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-balloons",
     "--capture-balloon-tail",
     "--capture-panels",
+    "--capture-picker-options",
     "--capture-panels-page",
     "--capture-lag-report",
     "--capture-export",
@@ -1102,6 +1103,10 @@ pub(crate) fn prepare(
             app.add_panels();
             app.flush_render_queue();
         }
+    }
+    if mode == "--capture-picker-options" {
+        app.select_tool(crate::tools::Tool::Picker);
+        app.picker_average = crate::preferences::PickerAverage::ThreeByThree;
     }
     if mode == "--capture-composition" {
         app.composition = crate::composition::Guide {

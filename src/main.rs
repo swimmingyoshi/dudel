@@ -239,6 +239,8 @@ struct Dudel {
     picker_skips_references: bool,
     /// The Picker reads the current layer alone.
     picker_current_layer: bool,
+    /// How many pixels the Picker averages.
+    picker_average: crate::preferences::PickerAverage,
     /// How large the animation timeline draws its frames.
     timeline_thumbs: crate::animation_ui::ThumbSize,
     /// Line, Rectangle or Ellipse for the Brush and Eraser, and hold to snap.
@@ -661,6 +663,7 @@ impl Default for Dudel {
             eraser_own: false,
             picker_skips_references: false,
             picker_current_layer: false,
+            picker_average: Default::default(),
             timeline_thumbs: Default::default(),
             shapes: Default::default(),
             shape_stroke: None,
@@ -1124,6 +1127,7 @@ impl Dudel {
         self.eraser_own = p.tools.eraser_own;
         self.picker_skips_references = p.tools.picker_skips_references;
         self.picker_current_layer = p.tools.picker_current_layer;
+        self.picker_average = p.tools.picker_average;
         self.shapes = p.tools.shapes;
         if let Some(eraser) = p.tools.eraser.filter(|e| e.validate().is_ok()) {
             self.eraser_brush = eraser;
@@ -1198,6 +1202,7 @@ impl Dudel {
                 eraser_own: self.eraser_own,
                 picker_skips_references: self.picker_skips_references,
                 picker_current_layer: self.picker_current_layer,
+                picker_average: self.picker_average,
                 shapes: self.shapes,
                 eraser: eraser.validate().is_ok().then(|| eraser.clone()),
             },

@@ -1978,6 +1978,53 @@ mod tests {
     }
 
     #[test]
+    fn the_picker_can_average_the_pixels_around_the_click() {
+        use crate::preferences::PickerAverage;
+        let mut app = Dudel {
+            doc: crate::document::Document::new(8, 8),
+            ..Default::default()
+        };
+        // Dithered black and white, one pixel of each in turn.
+        let mut pixels = Vec::new();
+        for y in 0..8 {
+            for x in 0..8 {
+                let v = if (x + y) % 2 == 0 { 0 } else { 255 };
+                pixels.extend([v, v, v, 255]);
+            }
+        }
+        app.doc.layers[0].pixels = pixels.into();
+        let at = pos2(3.5, 3.5);
+        assert_eq!(app.pick_visible_color(at), Some([0; 3]));
+        // 3×3 around a black pixel: five black, four white.
+        app.picker_average = PickerAverage::ThreeByThree;
+        assert_eq!(app.pick_visible_color(at), Some([113; 3]));
+        // 5×5: thirteen black, twelve white.
+        app.picker_average = PickerAverage::FiveByFive;
+        assert_eq!(app.pick_visible_color(at), Some([122; 3]));
+        // In a corner only the part on the canvas counts: the 3×3 there,
+        // five black and four white.
+        assert_eq!(app.pick_visible_color(pos2(0.5, 0.5)), Some([113; 3]));
+        // The current layer counts each pixel as much as it covers, so its
+        // see-through neighbors don't wash the color out.
+        let mut ink = crate::document::Layer::raster("Ink".into(), 8, 8);
+        {
+            let mut writer = ink.pixels.writer();
+            writer
+                .rgba_mut(3 * 8 + 3)
+                .copy_from_slice(&[0, 0, 255, 255]);
+            writer
+                .rgba_mut(3 * 8 + 4)
+                .copy_from_slice(&[255, 0, 0, 255]);
+        }
+        app.doc.layers.push(ink);
+        app.doc.active = 1;
+        app.picker_current_layer = true;
+        app.picker_average = PickerAverage::ThreeByThree;
+        assert_eq!(app.pick_visible_color(at), Some([128, 0, 128]));
+        assert_eq!(app.pick_visible_color(pos2(6.5, 6.5)), None);
+    }
+
+    #[test]
     fn deleted_references_and_images_come_back_with_undo() {
         let (mut app, _) = app_with_reference();
         let id = app.reference_layers.layers[0].id;

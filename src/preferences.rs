@@ -165,6 +165,8 @@ pub struct ToolPrefs {
     /// Pick from the current layer alone.
     #[serde(default)]
     pub picker_current_layer: bool,
+    #[serde(default)]
+    pub picker_average: PickerAverage,
     /// Shapes for the Brush and Eraser, and hold to snap.
     #[serde(default)]
     pub shapes: crate::shape_stroke::Options,
@@ -232,6 +234,34 @@ pub fn remember(recent: &mut Vec<PathBuf>, path: PathBuf) {
     recent.retain(|entry| entry != &path);
     recent.insert(0, path);
     recent.truncate(10);
+}
+
+/// How many pixels the Picker averages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PickerAverage {
+    #[default]
+    Point,
+    ThreeByThree,
+    FiveByFive,
+}
+
+impl PickerAverage {
+    pub const ALL: [Self; 3] = [Self::Point, Self::ThreeByThree, Self::FiveByFive];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Point => "1 px",
+            Self::ThreeByThree => "3×3",
+            Self::FiveByFive => "5×5",
+        }
+    }
+    /// Pixels each way from the one under the pointer.
+    pub fn radius(self) -> usize {
+        match self {
+            Self::Point => 0,
+            Self::ThreeByThree => 1,
+            Self::FiveByFive => 2,
+        }
+    }
 }
 
 #[cfg(test)]

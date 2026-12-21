@@ -714,7 +714,11 @@ selected afterward. Turn **Mirror pair** off for an ordinary one-sided edit.
 visible color. The Picker's options choose what it samples: **All layers** takes
 the color you see, and **Current layer** takes the current layer's own color at
 full strength, ignoring the layers above and below it and its opacity (nothing
-is picked where that layer is see-through). **Help > Keyboard shortcuts** lists
+is picked where that layer is see-through). **Average: 3×3** or **5×5** takes
+the average of the pixels around the one you click, so paper grain, dithering
+or noise don't decide the color; on the current layer, see-through pixels
+around it count less. Reference images beside the canvas are still read at one
+point. **Help > Keyboard shortcuts** lists
 the full bindings.
 
 The colors you painted with most recently sit in a row under the current color

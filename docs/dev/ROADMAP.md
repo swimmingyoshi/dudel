@@ -461,7 +461,13 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       reads the layer's own straight color, ignoring opacity and the other
       layers; a folder gives its contents drawn together. Applies to the
       Picker, Alt+click and the pen's side button.
-- [ ] Not yet: a sampling size (3×3, 5×5 average).
+- [x] Picker option **Average: 1 px / 3×3 / 5×5** (2026-12-21,
+      `PickerAverage`, `Document::pick_average`): the part of the square on
+      the canvas, composited once. Current layer weights each pixel by its
+      coverage, so see-through neighbors don't wash the color out. Saved
+      with the tool settings; applies to Alt+click and the side button too.
+- [ ] Not yet: averaging reference images beside the canvas (read at one
+      point), and larger sizes such as 11×11.
 
 ## Timeline thumbnails (2026-12-20)
 

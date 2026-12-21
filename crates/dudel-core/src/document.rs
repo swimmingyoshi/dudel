@@ -1707,6 +1707,36 @@ impl Document {
         Some([0, 1, 2].map(|c| (value[c] + 255.0 * (1.0 - value[3])).round() as u8))
     }
 
+    /// The average color seen over the square `radius` pixels each way from
+    /// (x, y), the part on the canvas: 1 is 3×3, 2 is 5×5. 0 is `pick_color`.
+    pub fn pick_average(&self, x: usize, y: usize, radius: usize) -> Option<[u8; 3]> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        if radius == 0 {
+            return self.pick_color(x, y);
+        }
+        if self.needs_expansion() {
+            return crate::layer_effects::expand(self, false, &|| false)
+                .ok()?
+                .pick_average(x, y, radius);
+        }
+        let plan = pass_plan(&self.layers);
+        let mut levels = [EMPTY_LEVEL; MAX_DEPTH as usize + 1];
+        let mut sum = [0.0f64; 3];
+        let mut count = 0.0;
+        for py in y.saturating_sub(radius)..(y + radius + 1).min(self.height) {
+            for px in x.saturating_sub(radius)..(x + radius + 1).min(self.width) {
+                let value = self.composite_pixel(py * self.width + px, &mut levels, &plan);
+                for c in 0..3 {
+                    sum[c] += f64::from(value[c] + 255.0 * (1.0 - value[3]));
+                }
+                count += 1.0;
+            }
+        }
+        Some(sum.map(|v| (v / count).round().clamp(0.0, 255.0) as u8))
+    }
+
     /// Four-connected fill against active-layer pixels. Comparing premultiplied
     /// color makes fully transparent pixels equivalent regardless of hidden RGB.
     pub fn fill(
@@ -2717,6 +2747,21 @@ impl History {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn averaged_picks_cover_the_square_on_the_canvas() {
+        let mut doc = Document::new(4, 4);
+        let mut pixels = vec![255u8; 4 * 4 * 4];
+        // One red pixel at (1, 1) in white.
+        pixels[(4 + 1) * 4..(4 + 1) * 4 + 3].copy_from_slice(&[255, 0, 0]);
+        doc.layers[0].pixels = pixels.into();
+        assert_eq!(doc.pick_average(1, 1, 0), Some([255, 0, 0]));
+        // A ninth of the 3×3 is red.
+        assert_eq!(doc.pick_average(1, 1, 1), Some([255, 227, 227]));
+        // At (0, 0) the 3×3 has four pixels on the canvas, one of them red.
+        assert_eq!(doc.pick_average(0, 0, 1), Some([255, 191, 191]));
+        assert_eq!(doc.pick_average(4, 0, 1), None);
+    }
     use super::*;
 
     #[test]

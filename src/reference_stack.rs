@@ -220,10 +220,11 @@ impl Dudel {
             .flatten();
         let base = scene.as_ref().unwrap_or(&self.doc);
         let frame = self.animation_frame_document(base);
-        frame
-            .as_ref()
-            .unwrap_or(base)
-            .pick_color(at.x as usize, at.y as usize)
+        frame.as_ref().unwrap_or(base).pick_average(
+            at.x as usize,
+            at.y as usize,
+            self.picker_average.radius(),
+        )
     }
     /// The current layer's own color at a document point, ignoring every
     /// other layer and its opacity: None where it is see-through. A folder
@@ -238,9 +239,19 @@ impl Dudel {
         if layer.adjustment.is_some() || layer.display_reference.is_some() {
             return None;
         }
+        // The square sampled, on the canvas.
+        let radius = self.picker_average.radius();
+        let rect = [
+            x.saturating_sub(radius),
+            y.saturating_sub(radius),
+            (x + radius + 1).min(doc.width),
+            (y + radius + 1).min(doc.height),
+        ];
         if !layer.folder {
-            let [r, g, b, a] = layer.pixels.rgba_at(doc.width, x, y);
-            return (a > 0).then_some([r, g, b]);
+            let pixels = (rect[1]..rect[3]).flat_map(|y| {
+                (rect[0]..rect[2]).map(move |x| layer.pixels.rgba_at(doc.width, x, y))
+            });
+            return covered_average(pixels);
         }
         let block = doc.block(doc.active);
         let depth = layer.depth;
@@ -260,12 +271,8 @@ impl Dudel {
         part.active = 0;
         part.selection = None;
         part.animation = None;
-        let [r, g, b, a] = part
-            .composite_bounds_checked([x, y, x + 1, y + 1], true, || Ok(()))
-            .ok()?
-            .try_into()
-            .ok()?;
-        (a > 0).then_some([r, g, b])
+        let rgba = part.composite_bounds_checked(rect, true, || Ok(())).ok()?;
+        covered_average(rgba.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]))
     }
     pub(crate) fn reference_margin_shapes(&self, view: crate::view::View) -> Vec<egui::Shape> {
         self.reference_margin_shapes_with(view, |_| false)
@@ -462,6 +469,21 @@ fn clip_polygon(
         previous = point;
     }
     out
+}
+
+/// The color of straight RGBA pixels, each counted as much as it covers:
+/// None where all of them are see-through.
+fn covered_average(pixels: impl Iterator<Item = [u8; 4]>) -> Option<[u8; 3]> {
+    let mut sum = [0.0f64; 3];
+    let mut cover = 0.0;
+    for [r, g, b, a] in pixels {
+        let a = f64::from(a);
+        for (total, c) in sum.iter_mut().zip([r, g, b]) {
+            *total += f64::from(c) * a;
+        }
+        cover += a;
+    }
+    (cover > 0.0).then(|| sum.map(|v| (v / cover).round().clamp(0.0, 255.0) as u8))
 }
 
 #[cfg(test)]

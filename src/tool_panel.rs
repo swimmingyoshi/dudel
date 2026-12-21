@@ -336,6 +336,14 @@ impl Dudel {
                         ui.selectable_value(&mut self.picker_current_layer, true, "Current layer")
                             .on_hover_text("The current layer's own color, at full strength, ignoring the layers above and below. Picks nothing where the layer is see-through.");
                     });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Average");
+                        for size in crate::preferences::PickerAverage::ALL {
+                            ui.selectable_value(&mut self.picker_average, size, size.label());
+                        }
+                    })
+                    .response
+                    .on_hover_text("Average the pixels around the one you click, so grain, dithering or noise don't decide the color");
                     ui.add_enabled_ui(!self.picker_current_layer, |ui| {
                         let mut references = !self.picker_skips_references;
                         ui.checkbox(&mut references, "Pick from reference images")
