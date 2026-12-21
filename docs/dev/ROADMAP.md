@@ -554,6 +554,17 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       full and the Format menu's options under them (2026-12-21,
       `text_panel_ui`); the bar's Format menu keeps them too. The panel
       scrolls in the classic layout as Fill's does.
+- [x] Typing in a balloon keeps up (2026-12-21): a balloon redrew every
+      pixel of its box on one thread with each key, 49 ms for a speech
+      balloon on an A4 page at 300 dpi and far more for thought and shout.
+      It now shades bands of rows on every core, and 16 × 8 pixel tiles
+      skip the body where they lie well inside or outside it, the tail and
+      bubbles where they are far, and cloud bumps and burst edges that
+      can't reach them: about 7 ms for a speech balloon and 12–14 ms for
+      thought and shout. The pixels are the same as before (exactness tests
+      in `balloon.rs`). The text drawing thread also wakes the window when
+      it finishes, instead of waiting for the editor's 16 ms check.
+      `typing_timings` (ignored) times each step of a key.
 - [ ] Not yet: curved tails and joined balloons.
 
 ## Comic panels (2026-12-21)

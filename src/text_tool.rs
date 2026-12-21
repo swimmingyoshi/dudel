@@ -60,6 +60,9 @@ struct DrawShared {
     /// The newest job's id. Anything older stops at its next glyph.
     latest: AtomicU64,
     closed: AtomicBool,
+    /// Woken when a drawing finishes, so it shows on the next frame rather
+    /// than when the editor next looks.
+    repaint: Mutex<Option<egui::Context>>,
     /// Tests hold drawing back to stand in for a slow drawing.
     #[cfg(test)]
     held: AtomicBool,
@@ -90,6 +93,9 @@ impl DrawShared {
                     result,
                 });
                 self.done.notify_all();
+                if let Some(ctx) = &*self.repaint.lock().unwrap_or_else(|e| e.into_inner()) {
+                    ctx.request_repaint();
+                }
             }
         }
     }
@@ -121,6 +127,17 @@ impl Drawer {
         *shared.job.lock().unwrap_or_else(|e| e.into_inner()) = Some(DrawJob { id, text, canvas });
         shared.wake.notify_one();
         id
+    }
+    /// Wake `ctx` whenever a drawing finishes.
+    fn repaint_with(&mut self, ctx: &egui::Context) {
+        let mut slot = self
+            .worker()
+            .repaint
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = Some(ctx.clone());
+        }
     }
     /// Stop whatever is being drawn.
     fn cancel(&self) {
@@ -1235,6 +1252,7 @@ impl Dudel {
             }
             return;
         }
+        self.text_drawer.repaint_with(ctx);
         self.take_drawn_text(false);
         let view = self.view(self.canvas_area);
         let color = self.color;
@@ -1523,6 +1541,57 @@ mod tests {
         assert_eq!(app.doc.layers.len(), 2);
         let text = app.doc.layers[1].text.as_ref().unwrap();
         assert_eq!(text.string, "Hemlo");
+    }
+
+    /// Timings of each step of a keystroke on a large page. Run with
+    /// `cargo test --profile fast --bin dudel typing_timings -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn typing_timings() {
+        use std::time::Instant;
+        let shapes = std::iter::once(None).chain(crate::balloon::Shape::ALL.map(Some));
+        for shape in shapes {
+            let mut app = Dudel {
+                doc: Document::new(2480, 3508),
+                ..Default::default()
+            };
+            app.text_style.font = TEST_FONT.into();
+            app.text_style.size = 48.0;
+            app.text_style.balloon = shape.map(|shape| crate::balloon::Balloon {
+                shape,
+                ..crate::balloon::Balloon::for_size(48.0)
+            });
+            app.tool = Tool::Text;
+            app.begin_new_text([400.0, 400.0], Some(900.0), None);
+            app.flush_render_queue();
+            let sentence = "Did you hear that? Maybe it was the wind, or maybe not at all.";
+            let mut totals = [0.0f64; 3];
+            let mut count = 0.0;
+            for end in 1..=sentence.len() {
+                app.text_edit.as_mut().unwrap().draft.string = sentence[..end].into();
+                let t = Instant::now();
+                app.draw_text_draft();
+                let ui = t.elapsed().as_secs_f64();
+                let t = Instant::now();
+                app.take_drawn_text(true);
+                let drawn = t.elapsed().as_secs_f64();
+                let t = Instant::now();
+                app.flush_render_queue();
+                let shown = t.elapsed().as_secs_f64();
+                if end > 5 {
+                    totals[0] += ui;
+                    totals[1] += drawn;
+                    totals[2] += shown;
+                    count += 1.0;
+                }
+            }
+            println!(
+                "balloon={shape:?}: per key ms: measure {:.2}, draw {:.2}, show {:.2}",
+                totals[0] / count * 1e3,
+                totals[1] / count * 1e3,
+                totals[2] / count * 1e3
+            );
+        }
     }
 
     /// Editor frames until `done`, as the app runs them, or fail after a while.

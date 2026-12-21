@@ -131,6 +131,44 @@ pub struct Outline {
     spikes: Vec<[f64; 2]>,
     tail: Vec<[f64; 2]>,
     trail: Vec<([f64; 2], f64)>,
+    /// Boxes around the tail and the burst's spikes, to skip them quickly
+    /// for points far away.
+    tail_box: [f64; 4],
+    spike_box: [f64; 4],
+}
+
+/// What a patch of points needs of a balloon's body: see `Outline::near`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Near {
+    /// Work it out for each point.
+    Exact,
+    /// All at least this far outside, which is over one half.
+    Beyond(f64),
+    /// All well inside, past the edge line: plain fill.
+    Filled,
+}
+
+/// The box around `points`, `[left, top, right, bottom]`.
+fn box_around(points: &[[f64; 2]]) -> [f64; 4] {
+    points.iter().fold(
+        [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
+        |[l, t, r, b], p| [l.min(p[0]), t.min(p[1]), r.max(p[0]), b.max(p[1])],
+    )
+}
+
+/// The square of how far `p` is from `rect`; 0 inside it.
+fn squared_from_box(p: [f64; 2], rect: [f64; 4]) -> f64 {
+    let dx = (rect[0] - p[0]).max(p[0] - rect[2]).max(0.0);
+    let dy = (rect[1] - p[1]).max(p[1] - rect[3]).max(0.0);
+    dx * dx + dy * dy
+}
+
+/// Whether a part whose distance is at least `root(squared) - minus` is
+/// surely further than `need`, so leaving it out can't change a distance
+/// below one half. The margin outweighs any rounding in `hypot`.
+fn surely_beyond(squared: f64, minus: f64, need: f64) -> bool {
+    let reach = need + minus;
+    reach <= 0.0 && squared > 0.0 || reach > 0.0 && squared > reach * reach * (1.0 + 1e-9) + 1e-9
 }
 
 impl Outline {
@@ -149,6 +187,8 @@ impl Outline {
             spikes: Vec::new(),
             tail: Vec::new(),
             trail: Vec::new(),
+            tail_box: [0.0; 4],
+            spike_box: [0.0; 4],
         };
         let small = radii[0].min(radii[1]).max(1.0);
         match balloon.shape {
@@ -221,6 +261,8 @@ impl Outline {
                 outline.tail = vec![joint(-1.0), tip, joint(1.0)];
             }
         }
+        outline.tail_box = box_around(&outline.tail);
+        outline.spike_box = box_around(&outline.spikes);
         outline
     }
 
@@ -355,10 +397,148 @@ impl Outline {
         ]
     }
 
+    /// What every point within `radius` of `center` needs of the body:
+    /// for a burst, whether they all lie well inside or well outside it,
+    /// and the spike edges close enough to matter; for a cloud, the bumps
+    /// that can reach them. Those go in `parts`, by index.
+    pub(crate) fn near(&self, center: [f64; 2], radius: f64, parts: &mut Vec<usize>) -> Near {
+        let radius = radius * (1.0 + 1e-9) + 1e-6;
+        let far = self.balloon.line + 0.5;
+        parts.clear();
+        // From a distance at the middle that changes no faster than the
+        // point moves: all well outside, all plain fill, or neither.
+        let sorted = |d: f64| {
+            if d - radius > 0.5 + 1e-6 {
+                Near::Beyond(d - radius)
+            } else if d + radius < -far - 1e-6 {
+                Near::Filled
+            } else {
+                Near::Exact
+            }
+        };
+        // The ellipse's measure isn't an exact distance, but it is at least
+        // as far from 0 as the radius scale `k` is from 1, times the
+        // smaller radius, and `k` changes no faster than the point moves
+        // over that radius.
+        let oval = || {
+            let small = self.radii[0].min(self.radii[1]);
+            let local = [center[0] - self.center[0], center[1] - self.center[1]];
+            let k =
+                ((local[0] / self.radii[0]).powi(2) + (local[1] / self.radii[1]).powi(2)).sqrt();
+            let off = (k - 1.0) * small;
+            if off - radius > 0.5 + 1e-6 {
+                Near::Beyond(off - radius)
+            } else if -off - radius > far + 1e-6 {
+                Near::Filled
+            } else {
+                Near::Exact
+            }
+        };
+        match self.balloon.shape {
+            Shape::Oval => oval(),
+            Shape::Rounded | Shape::Caption => sorted(self.body(center)),
+            Shape::Burst => {
+                let near = sorted(polygon(center, &self.spikes));
+                if near != Near::Exact {
+                    return near;
+                }
+                let count = self.spikes.len();
+                parts.extend((0..count).filter(|&i| {
+                    let a = self.spikes[(i + count - 1) % count];
+                    segment(center, a, self.spikes[i]) - radius < far + 1e-6
+                }));
+                Near::Exact
+            }
+            Shape::Cloud => {
+                // Bumps only add to the body, so inside the ellipse is fill.
+                if oval() == Near::Filled {
+                    return Near::Filled;
+                }
+                parts.extend((0..self.bumps.len()).filter(|&i| {
+                    let (c, r) = self.bumps[i];
+                    distance(center, c) - r - radius < 0.5 + 1e-6
+                }));
+                Near::Exact
+            }
+        }
+    }
+
+    /// Every part's index, for a point with no hints.
+    fn all_parts(&self) -> Vec<usize> {
+        (0..self.bumps.len().max(self.spikes.len())).collect()
+    }
+
+    /// The distance as `shade` needs it: exactly `distance` where that is
+    /// below one half, and some value of at least one half elsewhere. Parts
+    /// too far away to matter are skipped, which keeps redrawing a balloon
+    /// quick as its text is typed. `near` and `parts` come from `near` for
+    /// a circle around `p`; None when it is plain fill.
+    fn shade_distance(&self, p: [f64; 2], near: Near, parts: &[usize]) -> Option<f64> {
+        if near == Near::Filled {
+            return None;
+        }
+        let local = [p[0] - self.center[0], p[1] - self.center[1]];
+        let mut d = match self.balloon.shape {
+            _ if let Near::Beyond(least) = near => least,
+            Shape::Cloud => {
+                let mut d = ellipse(local, self.radii);
+                for (c, r) in parts.iter().map(|&i| &self.bumps[i]) {
+                    let offset = [p[0] - c[0], p[1] - c[1]];
+                    let squared = offset[0] * offset[0] + offset[1] * offset[1];
+                    if !surely_beyond(squared, *r, d.min(0.5)) {
+                        d = d.min(distance(p, *c) - r);
+                    }
+                }
+                d
+            }
+            Shape::Burst => {
+                let squared = squared_from_box(p, self.spike_box);
+                if surely_beyond(squared, 0.0, 0.5) {
+                    // Outside the spikes' box and more than a half away:
+                    // a lower bound is all that's needed.
+                    squared.sqrt()
+                } else {
+                    // Edges left out are further than `far` from every
+                    // point here, so the nearest of the rest is exact
+                    // whenever it is nearer than that.
+                    let far = self.balloon.line + 0.5;
+                    let (inside, nearest) = polygon_near(p, &self.spikes, parts);
+                    match (inside, nearest < far) {
+                        (true, true) => -nearest,
+                        (true, false) => return None,
+                        (false, _) => nearest,
+                    }
+                }
+            }
+            _ => self.body(p),
+        };
+        if self.tail.len() == 3
+            && !surely_beyond(squared_from_box(p, self.tail_box), 0.0, d.min(0.5))
+        {
+            d = d.min(polygon(p, &self.tail));
+        }
+        for (c, r) in &self.trail {
+            let offset = [p[0] - c[0], p[1] - c[1]];
+            let squared = offset[0] * offset[0] + offset[1] * offset[1];
+            if !surely_beyond(squared, *r, d.min(0.5)) {
+                d = d.min(distance(p, *c) - r);
+            }
+        }
+        Some(d)
+    }
+
     /// The balloon's straight color at a point: fill inside, its line along
     /// the edge, nothing outside.
     pub fn shade(&self, p: [f64; 2]) -> [f64; 4] {
-        let d = self.distance(p);
+        self.shade_near(p, Near::Exact, &self.all_parts())
+    }
+
+    /// `shade`, given what `near` found for a circle around `p`.
+    pub(crate) fn shade_near(&self, p: [f64; 2], near: Near, parts: &[usize]) -> [f64; 4] {
+        let Some(d) = self.shade_distance(p, near, parts) else {
+            let f = self.balloon.fill;
+            return [f64::from(f[0]), f64::from(f[1]), f64::from(f[2]), 1.0];
+        };
         let cover = (0.5 - d).clamp(0.0, 1.0);
         if cover == 0.0 {
             return [0.0; 4];
@@ -382,7 +562,7 @@ pub fn draw_behind(
     pixels: &mut Pixels,
     canvas: [usize; 2],
     outline: &Outline,
-    to_text: impl Fn([f64; 2]) -> [f64; 2],
+    to_text: impl Fn([f64; 2]) -> [f64; 2] + Sync,
     to_canvas: impl Fn([f64; 2]) -> [f64; 2],
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
@@ -411,40 +591,74 @@ pub fn draw_behind(
     }
     let text = pixels.region(width, rect);
     let span = right - left;
-    let mut out = vec![0u8; text.len()];
-    for (row, (line, done)) in text
-        .chunks_exact(span * 4)
-        .zip(out.chunks_exact_mut(span * 4))
-        .enumerate()
-    {
-        if row % 64 == 0 && cancelled() {
+    // Bands of rows on every core: a balloon redraws with each key typed.
+    // Typing on cancels between batches of bands.
+    const BAND: usize = 8;
+    const TILE: usize = 16;
+    const BATCH: usize = 64;
+    let rows = bottom - top;
+    let shade_band = |band: usize| -> Vec<u8> {
+        let first = band * BAND;
+        let last = (first + BAND).min(rows);
+        let bytes = span * 4;
+        let mut out = vec![0u8; (last - first) * bytes];
+        // Tiles TILE pixels wide and the band tall share what their middle
+        // finds about the body.
+        let mut parts = Vec::new();
+        let mut hints = Vec::with_capacity(span.div_ceil(TILE));
+        let [y0, y1] = [(top + first) as f64 + 0.5, (top + last) as f64 - 0.5];
+        for tile in 0..span.div_ceil(TILE) {
+            let x0 = (left + tile * TILE) as f64 + 0.5;
+            let x1 = (left + (tile * TILE + TILE).min(span)) as f64 - 0.5;
+            let middle = to_text([(x0 + x1) / 2.0, (y0 + y1) / 2.0]);
+            let radius = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]
+                .into_iter()
+                .map(|corner| distance(to_text(corner), middle))
+                .fold(0.0, f64::max);
+            let near = outline.near(middle, radius, &mut parts);
+            hints.push((near, parts.clone()));
+        }
+        for (row, done) in (first..last).zip(out.chunks_exact_mut(bytes)) {
+            let line = &text[row * bytes..(row + 1) * bytes];
+            let y = (top + row) as f64 + 0.5;
+            for (column, (over, pixel)) in line
+                .chunks_exact(4)
+                .zip(done.chunks_exact_mut(4))
+                .enumerate()
+            {
+                let x = (left + column) as f64 + 0.5;
+                let (near, parts) = &hints[column / TILE];
+                let [r, g, b, a] = outline.shade_near(to_text([x, y]), *near, parts);
+                // The text goes over the balloon.
+                let top_alpha = f64::from(over[3]) / 255.0;
+                let alpha = top_alpha + a * (1.0 - top_alpha);
+                if alpha <= 0.0 {
+                    continue;
+                }
+                let blend = |i: usize, under: f64| {
+                    let value =
+                        (f64::from(over[i]) * top_alpha + under * a * (1.0 - top_alpha)) / alpha;
+                    value.round().clamp(0.0, 255.0) as u8
+                };
+                pixel.copy_from_slice(&[
+                    blend(0, r),
+                    blend(1, g),
+                    blend(2, b),
+                    (alpha * 255.0).round() as u8,
+                ]);
+            }
+        }
+        out
+    };
+    let bands = rows.div_ceil(BAND);
+    let mut out = Vec::with_capacity(text.len());
+    for batch in (0..bands).step_by(BATCH) {
+        if cancelled() {
             return Err("Text drawing canceled".into());
         }
-        let y = (top + row) as f64 + 0.5;
-        for (column, (over, pixel)) in line
-            .chunks_exact(4)
-            .zip(done.chunks_exact_mut(4))
-            .enumerate()
-        {
-            let x = (left + column) as f64 + 0.5;
-            let [r, g, b, a] = outline.shade(to_text([x, y]));
-            // The text goes over the balloon.
-            let top_alpha = f64::from(over[3]) / 255.0;
-            let alpha = top_alpha + a * (1.0 - top_alpha);
-            if alpha <= 0.0 {
-                continue;
-            }
-            let blend = |i: usize, under: f64| {
-                let value =
-                    (f64::from(over[i]) * top_alpha + under * a * (1.0 - top_alpha)) / alpha;
-                value.round().clamp(0.0, 255.0) as u8
-            };
-            pixel.copy_from_slice(&[
-                blend(0, r),
-                blend(1, g),
-                blend(2, b),
-                (alpha * 255.0).round() as u8,
-            ]);
+        let count = BATCH.min(bands - batch);
+        for band in crate::parallel::run(count, |i| shade_band(batch + i)) {
+            out.extend(band.map_err(|_| "Balloon drawing failed".to_string())?);
         }
     }
     pixels.writer().write_region(width, rect, &out);
@@ -477,9 +691,55 @@ fn rounded_box(p: [f64; 2], half: [f64; 2], radius: f64) -> f64 {
     outside + q[0].max(q[1]).min(0.0) - radius
 }
 
+/// Distance from `p` to the segment from `a` to `b`.
+fn segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let edge = [b[0] - a[0], b[1] - a[1]];
+    let to = [p[0] - a[0], p[1] - a[1]];
+    let t = ((to[0] * edge[0] + to[1] * edge[1]) / (edge[0] * edge[0] + edge[1] * edge[1]))
+        .clamp(0.0, 1.0);
+    (to[0] - edge[0] * t).hypot(to[1] - edge[1] * t)
+}
+
+/// Whether `p` is inside the polygon, from every edge, and how far it is
+/// from the nearest of `edges` (edge `i` ends at point `i`), exactly as
+/// `polygon` measures it; infinity for no edges.
+fn polygon_near(p: [f64; 2], points: &[[f64; 2]], edges: &[usize]) -> (bool, f64) {
+    let count = points.len();
+    let mut inside = false;
+    let mut j = count - 1;
+    for i in 0..count {
+        let (a, b) = (points[j], points[i]);
+        if (a[1] > p[1]) != (b[1] > p[1])
+            && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+        {
+            inside = !inside;
+        }
+        j = i;
+    }
+    let mut nearest = f64::INFINITY;
+    let mut nearest_squared = f64::MAX;
+    for &i in edges {
+        let (a, b) = (points[(i + count - 1) % count], points[i]);
+        let edge = [b[0] - a[0], b[1] - a[1]];
+        let to = [p[0] - a[0], p[1] - a[1]];
+        let t = ((to[0] * edge[0] + to[1] * edge[1]) / (edge[0] * edge[0] + edge[1] * edge[1]))
+            .clamp(0.0, 1.0);
+        let off = [to[0] - edge[0] * t, to[1] - edge[1] * t];
+        let squared = off[0] * off[0] + off[1] * off[1];
+        if squared <= nearest_squared * (1.0 + 1e-9) + 1e-300 {
+            nearest_squared = nearest_squared.min(squared);
+            nearest = nearest.min(off[0].hypot(off[1]));
+        }
+    }
+    (inside, nearest)
+}
+
 /// Signed distance to a closed polygon.
 fn polygon(p: [f64; 2], points: &[[f64; 2]]) -> f64 {
     let mut nearest = f64::MAX;
+    // The nearest edge's squared distance: `hypot` is slow, so it runs only
+    // for edges that may be nearest, which gives the same minimum.
+    let mut nearest_squared = f64::MAX;
     let mut inside = false;
     let mut j = points.len() - 1;
     for i in 0..points.len() {
@@ -488,7 +748,12 @@ fn polygon(p: [f64; 2], points: &[[f64; 2]]) -> f64 {
         let to = [p[0] - a[0], p[1] - a[1]];
         let t = ((to[0] * edge[0] + to[1] * edge[1]) / (edge[0] * edge[0] + edge[1] * edge[1]))
             .clamp(0.0, 1.0);
-        nearest = nearest.min((to[0] - edge[0] * t).hypot(to[1] - edge[1] * t));
+        let off = [to[0] - edge[0] * t, to[1] - edge[1] * t];
+        let squared = off[0] * off[0] + off[1] * off[1];
+        if squared <= nearest_squared * (1.0 + 1e-9) + 1e-300 {
+            nearest_squared = nearest_squared.min(squared);
+            nearest = nearest.min(off[0].hypot(off[1]));
+        }
         if (a[1] > p[1]) != (b[1] > p[1])
             && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
         {
@@ -501,6 +766,122 @@ fn polygon(p: [f64; 2], points: &[[f64; 2]]) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    /// `polygon` as it was before it skipped `hypot` for far edges.
+    fn polygon_before(p: [f64; 2], points: &[[f64; 2]]) -> f64 {
+        let mut nearest = f64::MAX;
+        let mut inside = false;
+        let mut j = points.len() - 1;
+        for i in 0..points.len() {
+            let (a, b) = (points[j], points[i]);
+            let edge = [b[0] - a[0], b[1] - a[1]];
+            let to = [p[0] - a[0], p[1] - a[1]];
+            let t = ((to[0] * edge[0] + to[1] * edge[1]) / (edge[0] * edge[0] + edge[1] * edge[1]))
+                .clamp(0.0, 1.0);
+            nearest = nearest.min((to[0] - edge[0] * t).hypot(to[1] - edge[1] * t));
+            if (a[1] > p[1]) != (b[1] > p[1])
+                && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+            {
+                inside = !inside;
+            }
+            j = i;
+        }
+        if inside { -nearest } else { nearest }
+    }
+
+    #[test]
+    fn polygon_distances_are_unchanged() {
+        use super::*;
+        for extent in [[200.0, 60.0], [30.0, 300.0], [3.0, 3.0]] {
+            let balloon = Balloon {
+                shape: Shape::Burst,
+                tail: Some(Tail {
+                    angle: 33.0,
+                    length: 50.0,
+                }),
+                ..Balloon::default()
+            };
+            let outline = Outline::new(&balloon, extent);
+            let [a0, d0, a1, d1] = outline.bounds();
+            for i in 0..=300 {
+                for j in 0..=300 {
+                    let p = [
+                        a0 + (a1 - a0) * f64::from(i) / 300.0 + 0.011,
+                        d0 + (d1 - d0) * f64::from(j) / 300.0 + 0.003,
+                    ];
+                    for points in [&outline.spikes, &outline.tail] {
+                        assert_eq!(
+                            polygon(p, points).to_bits(),
+                            polygon_before(p, points).to_bits()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skipping_far_parts_shades_exactly_as_the_full_distance() {
+        use super::*;
+        let mut checked = 0;
+        for shape in Shape::ALL {
+            for (extent, angle, length, line) in [
+                ([200.0, 60.0], 120.0, 40.0, 2.0),
+                ([30.0, 300.0], 10.0, 0.0, 0.0),
+                ([500.0, 20.0], 250.0, 150.0, 12.0),
+                ([4.0, 4.0], 90.0, 3.0, 1.0),
+            ] {
+                for tail in [None, Some(Tail { angle, length })] {
+                    let balloon = Balloon {
+                        shape,
+                        tail,
+                        line,
+                        ..Balloon::default()
+                    };
+                    let outline = Outline::new(&balloon, extent);
+                    let [a0, d0, a1, d1] = outline.bounds();
+                    let full = |p: [f64; 2]| {
+                        let d = outline.distance(p);
+                        let cover = (0.5 - d).clamp(0.0, 1.0);
+                        if cover == 0.0 {
+                            return [0.0; 4];
+                        }
+                        let fill = if line > 0.0 {
+                            ((0.5 - (d + line)).clamp(0.0, 1.0) / cover).min(1.0)
+                        } else {
+                            1.0
+                        };
+                        let [f, l] = [balloon.fill, balloon.line_color];
+                        let mix =
+                            |i: usize| f64::from(l[i]) + (f64::from(f[i]) - f64::from(l[i])) * fill;
+                        [mix(0), mix(1), mix(2), cover]
+                    };
+                    let steps = 160;
+                    for i in 0..=steps {
+                        for j in 0..=steps {
+                            let p = [
+                                a0 + (a1 - a0) * f64::from(i) / f64::from(steps) + 0.013,
+                                d0 + (d1 - d0) * f64::from(j) / f64::from(steps) + 0.007,
+                            ];
+                            assert_eq!(outline.shade(p), full(p), "{shape:?} at {p:?}");
+                            // Hints for a circle around a nearby middle.
+                            let mut parts = Vec::new();
+                            let radius = 3.0 + f64::from((i * 7 + j * 3) % 9);
+                            let middle = [p[0] + radius * 0.6, p[1] - radius * 0.7];
+                            let near = outline.near(middle, radius, &mut parts);
+                            assert_eq!(
+                                outline.shade_near(p, near, &parts),
+                                full(p),
+                                "{shape:?} at {p:?} near {near:?}"
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 1000);
+    }
+
     #[test]
     fn a_tail_dragged_to_a_point_ends_there() {
         for shape in Shape::ALL {
