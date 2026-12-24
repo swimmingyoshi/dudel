@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 2026-12-04, with 0.8.0. This replaces the earlier plan
+Updated 2026-12-24, with 0.8.5. This replaces the earlier plan
 files; their history is kept in the project's archive.
 
 ## Direction
@@ -260,7 +260,9 @@ are not planned.
 **Releases (owner, 2026-11-26):** as much as possible goes into one release;
 finished work is pushed to master between releases instead of becoming a
 release of its own. Patch releases only for lost work, crashes or broken
-updates. 0.8 and 0.9 come before 1.0.
+updates. 0.8 and 0.9 come before 1.0. The owner asked for 0.8.5
+(2026-12-24): everything built since 0.8.0, listed in the dated sections
+below, ahead of 0.9.
 
 ## Installing and updating
 

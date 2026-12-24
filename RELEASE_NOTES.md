@@ -4,6 +4,112 @@ Windows x64 is the supported platform; Linux builds are experimental. Each
 release is a portable ZIP: extract it and run `dudel.exe` (see the
 [README](README.md#download-and-install)).
 
+## 0.8.5 (2026-12-24)
+
+Cleaner shapes, a painted selection, retouching brushes, flats in one click,
+speech balloons and comic panels, and files from Photoshop, GIMP and Aseprite.
+Projects saved here still open in 0.8.0.
+
+### Highlights
+
+- **Clean shapes:** hold the pen still at the end of a stroke and it snaps to
+  the line, circle, rectangle or triangle it looks like, or drag shapes out
+  with your brush from the new **Shape** button.
+- **Comics:** speech balloons that grow with their text, and comic panels laid
+  out in a small preview of the page.
+- **Flats in one click:** every area your line art closes off gets its own
+  color on a layer under the lines.
+- **Clone and Healing brushes** copy paint or texture from one part of the
+  artwork to another.
+- **Quick mask** (Q): paint a selection with any brush.
+- **Bring your files:** Photoshop brushes and gradients, GIMP gradients, and
+  Aseprite sprites, which can be exported too.
+- **Textures from a graph:** build brush tips, grains and papers from nodes.
+
+### Drawing and selecting
+
+- **Hold to snap:** keep holding after the snap and move the pen to turn and
+  size the shape. **Settings > Drawing** turns it off or changes how long to
+  hold.
+- **Shape** in the top bar draws lines, rectangles, ellipses and polylines with
+  the Brush or the Eraser. **Shift** makes squares and circles and keeps lines
+  to 15° steps. Each shape is one undo step.
+- **Quick mask** turns what isn't selected red. Brushes select, the eraser
+  deselects, and soft brushes make soft edges. Press **Q** again to finish.
+- **Composition guide** (View menu): rule of thirds, golden ratio, golden
+  spiral, diagonals or center lines over the canvas. Exports never show it.
+- **Touch on the canvas:** pan, pinch, turn, and tap with two or three fingers
+  to undo and redo. Fingers no longer paint unless you choose **Paint with one
+  finger** in **Settings > Pen & tablet**. These gestures have been checked only
+  with simulated touches; if you have a touch screen, please tell us how they
+  behave.
+
+### Comics and flats
+
+- **Speech balloons:** Speech, Rounded box, Thought, Shout and Caption, with
+  their own padding, fill and edge. While the text is open, drag the tail's tip
+  to point it, or its middle to curve it. The options are in the Text tool's
+  **Tool property** panel.
+- **Comic panels:** **Layer > New comic panels…** sets the rows, the panels in
+  each, the margin, gutters and border. Drag a gap in the preview to make
+  panels wider, narrower, taller or shorter.
+- **Make flats from line art** (Layer menu) colors under the lines without a
+  seam and leaves the background empty. With a selection, only what it covers
+  gets flats. **Make flats from visible layers** reads lines spread over several
+  layers, panel borders included.
+
+### Brushes, textures and color
+
+- **Clone** copies paint from where you **Alt+click**. **Heal** brings only the
+  texture and matches the color and light of where you paint, shading across
+  the brush included. With **All layers** on, both copy from everything you see,
+  so a repair can go on an empty layer of its own.
+- **From a graph…** beside a brush's tip and grain and in the Paper dialog
+  makes a repeating texture from noise, cells, stripes, weave and more. The
+  brush or paper keeps its graph for later changes.
+- **Gradients:** 14 built-in gradients, and your own kept beside them and in
+  preset files.
+- **Recent colors** sit in a row under the current color.
+- **Picker:** take the color of the current layer alone, or the average of 3×3
+  or 5×5 pixels. It also picks from reference images.
+
+### Files
+
+- **Photoshop brushes** (`.abr`) come in with their tip, name, size, spacing,
+  angle, roundness and hardness. Dynamics, textures and dual brushes don't.
+- **Gradients** from Photoshop (`.grd`) and GIMP (`.ggr`).
+- **Aseprite** (`.aseprite`, `.ase`): sprites open with their layers, folders
+  and frames, and pictures and animations export back.
+- The **References** window opens JPEG, WebP, BMP and GIF images as well as PNG.
+
+### Timeline, layout and help
+
+- Drag a frame's cell to move the frame, or right-click it for **Move earlier**
+  and **Move later**.
+- **Thumbnails** in the timeline's controls sets how large frames show. Medium,
+  the new default, is larger than before.
+- In short windows, panels pile together as tabs and separate again when there
+  is room.
+- The main and secondary colors stay in view on the tool rail.
+- **Help > Report lag…** records how long strokes take, to attach to a problem
+  report. It holds no artwork, and nothing is sent.
+
+### Fixes
+
+- Reference images can be deleted where they are: the trash button, the
+  **Delete** key, or the × on one of several images. **Undo** right afterward
+  brings them back.
+
+### Limits of this version
+
+- Clone and Heal work on plain layers and masks, not on vector, watercolor, dry
+  media or thick paint layers.
+- Quick mask and comic panels aren't available in animations.
+- Editing text that has a speech balloon in 0.8.0 removes the balloon.
+- Preset files that hold gradients or texture graphs need 0.8.5 or later.
+- Exported Aseprite sprites were checked by reading them back into Dudel, not
+  in Aseprite itself.
+
 ## 0.8.0 (2026-12-04)
 
 3D layers that keep their model, painting straight on a 3D model, paint that
