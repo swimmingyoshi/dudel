@@ -1,8 +1,56 @@
-# Windows 0.8.0 release decision — 2026-12-04
+# Windows 0.8.5 release decision — 2026-12-24
 
 > This is the maintainers' acceptance record for the packaged release. The
 > measurement files and audits it names were moved to the project's archive on
 > 2026-11-09; their names are kept so each claim stays traceable.
+
+**Release preparation for 0.8.5 is accepted as a pre-release for outside
+testers,** at the owner's request on 2026-12-24. The earlier decisions that
+follow remain the record for the evidence carried over.
+
+**Application source:** commit `bbf9775`; later commits change documents only.
+[RELEASE_ACCEPTANCE.json](RELEASE_ACCEPTANCE.json) pins the binaries, EXE
+`5397EA6C...71A1055B` and DLL `74B85F90...1DEE879C`, and release packaging
+refuses different bytes.
+
+**What changed since 0.8.0** (see [release notes](../../RELEASE_NOTES.md)):
+hold to snap, dragged shapes and polylines; quick mask; Clone and Healing
+brushes; flats from line art; speech balloons and comic panels; texture graphs
+for tips, grains and papers; a gradient library; `.abr`, `.grd` and `.ggr`
+import and Aseprite import and export; touch gestures; timeline frame order and
+thumbnails; Picker sampling choices; composition guides; panels that pile as
+tabs in short windows; and Report lag. The project header is unchanged. Preset
+files holding gradients or texture graphs are version 2, which 0.8.0 refuses.
+
+**Evidence on this build:**
+
+- Every step of `scripts/Verify.ps1 -Mode Full -SkipReleaseBuild` on `bbf9775`,
+  run as separate parts on the development PC: the full suite (985 app, 786
+  engine, 11 interface), the nine diagnostic-feature tests, the DLL tests,
+  formatting, Clippy with warnings as errors in both feature sets, the Python
+  tests and the public-tree check. The suite ran with light optimization and
+  with debug assertions and overflow checks on, so the 1024 px paper bake was
+  not timed. `Package.ps1` made the release build.
+- Candidate `dudel-0.8.5-candidate-20261224-204532-647`: `Package.ps1` ran end
+  to end, with 0 public-tree problems in the package and its source ZIP. The
+  package matches its file list, and its executable started (a screenshot
+  capture of speech balloons).
+- Hosted Windows and Linux CI must pass on the release-records commit before
+  the `v0.8.5` tag is made; the tag is the record that they did.
+
+**Not run on this build:** a pen session by the owner on the packaged build, an
+update to it (possible once published), an N edition of Windows, an offline
+rebuild of the source ZIP, the private CSP corpus comparison, the resource and
+two-hour studies, and a launch of the Linux build.
+
+**Not checked at all:** touch gestures on real touch hardware (simulated touches
+only), exported sprites in Aseprite itself, and a `.grd` file saved by
+Photoshop.
+
+**Known limits** are listed under "Limits of this version" and "Known limits"
+in the release notes.
+
+# Windows 0.8.0 release decision — 2026-12-04
 
 **Release preparation for 0.8.0 is accepted as a pre-release for outside
 testers,** at the owner's request on 2026-12-04. The earlier decisions that
