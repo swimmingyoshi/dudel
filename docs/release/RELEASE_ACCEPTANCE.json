@@ -4,7 +4,7 @@
   "decision_date": "2026-12-24",
   "decision": "RELEASE_DECISION.md",
   "scope": "Windows x64 pre-release for outside testers, with the recorded evidence and disclosed support limits",
-  "application_source": "this repository's source at commit bbf9775; later commits change documents only, and the v0.8.5 tag names the final release-records commit",
+  "application_source": "this repository's source at commit bbf9775; later commits change documents and the Linux packaging script only, and the v0.8.5 tag names the final release-records commit",
   "changes_since_previous_acceptance": "0.8.5: clean shapes (hold to snap, dragged shapes, polylines), quick mask, Clone and Healing brushes, flats from line art, speech balloons and comic panels, texture graphs for tips, grains and papers, a gradient library, .abr, .grd and .ggr import, Aseprite import and export, touch gestures (simulated touches only), timeline frame order and thumbnails, Picker sampling choices, composition guides, piled panels and Report lag. Evidence: the full check on this PC, both packaging gates and a packaged startup; hosted Windows and Linux CI on the records commit before the tag. See RELEASE_DECISION.md. Previous accepted 0.8.0 binaries: dudel.exe E300C90A...C1D51798, dudel_thumbnails.dll DE187EFD...738B2761.",
   "public_release_published": false,
   "artifacts": [

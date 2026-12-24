@@ -8,7 +8,8 @@
 testers,** at the owner's request on 2026-12-24. The earlier decisions that
 follow remain the record for the evidence carried over.
 
-**Application source:** commit `bbf9775`; later commits change documents only.
+**Application source:** commit `bbf9775`; later commits change documents and
+the Linux packaging script only.
 [RELEASE_ACCEPTANCE.json](RELEASE_ACCEPTANCE.json) pins the binaries, EXE
 `5397EA6C...71A1055B` and DLL `74B85F90...1DEE879C`, and release packaging
 refuses different bytes.

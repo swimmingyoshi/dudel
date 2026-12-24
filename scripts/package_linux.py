@@ -54,10 +54,13 @@ def needed_libraries(executable):
     return re.findall(r"NEEDED\s+(\S+)", run("objdump", "-p", str(executable)))
 
 
-def owner_free(info):
-    """Keep the build account's name out of the tarball."""
+def archive_entry(info):
+    """Keep the build account's name out of the tarball, and set its file modes:
+    a tarball made on Windows would otherwise hold nothing that can be run."""
     info.uid = info.gid = 0
     info.uname = info.gname = ""
+    runs = info.isdir() or info.name.count("/") == 1 and info.name.endswith(("/dudel", "/install.sh"))
+    info.mode = 0o755 if runs else 0o644
     return info
 
 
@@ -150,7 +153,7 @@ def package(glibc):
 
     archive = releases / f"{name}.tar.gz"
     with tarfile.open(archive, "x:gz", compresslevel=9) as tar:
-        tar.add(stage, arcname=name, filter=owner_free)
+        tar.add(stage, arcname=name, filter=archive_entry)
     # Final gate on everything published: no personal paths or private research.
     subprocess.run([python, "scripts/check_public_tree.py", "--archive", str(archive), f"{stage}-source.zip"], cwd=REPOSITORY, check=True)
     archive.with_name(f"{archive.name}.sha256").write_text(f"{sha(archive)}  {archive.name}\n", encoding="ascii")
