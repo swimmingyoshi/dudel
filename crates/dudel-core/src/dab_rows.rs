@@ -880,7 +880,7 @@ fn blend_rows(
                     if scratch.clone_reaches(raster.smear, pass.size, px, py) {
                         let mut source = scratch.source(brush.blend, raster.smear, px, py);
                         if healing {
-                            source = scratch.healed(source);
+                            source = scratch.healed(source, px, py);
                         }
                         crate::blend_brush::mix(
                             pixel,
@@ -958,7 +958,7 @@ fn blend_rows(
                 let source = scratch.source(brush.blend, raster.smear, px, py);
                 (
                     if healing {
-                        scratch.healed(source)
+                        scratch.healed(source, px, py)
                     } else {
                         source
                     },

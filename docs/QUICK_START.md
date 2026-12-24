@@ -816,8 +816,9 @@ layers).
 **Heal** (a Mode, and a built-in **Healing** brush) works like Clone, but the
 copy takes on the color and light of where you paint: it brings the texture
 from the source and matches the paint under the brush, so a patch of clean
-skin or paper blends over a blemish or a stain. It sets its source the same way
-(Alt+click) and shares Aligned.
+skin or paper blends over a blemish or a stain. It follows light that changes
+across the brush too, such as a highlight fading over a cheek. It sets its
+source the same way (Alt+click) and shares Aligned.
 
 Clone and Heal copy from the layer you paint on unless **All layers** is on
 (beside Aligned). Then they copy from everything you see, as it stands when

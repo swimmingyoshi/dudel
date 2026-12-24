@@ -403,9 +403,17 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       (`Document::clone_sample`, carried on the stroke's brush as
       `Brush::clone_sample`), so a copy or repair can go on an empty layer.
       The snapshot costs one full composite at stroke start.
-- [ ] Not yet: a healing that also matches gradients inside the dab
-      (Poisson-style), clone on material and vector layers, and mirroring
-      the offset with symmetry.
+- [x] Heal matches gradients inside the dab (2026-12-21): each side's
+      color is fitted as a plane across the dab (weighted least squares
+      over coverage × alpha, `Plane` in `blend_brush.rs`), and the copy is
+      shifted by the difference of the planes at each pixel, so light that
+      changes across the brush carries into the repair. Dabs spread over
+      under about two pixels each way fall back to the single average.
+      Test: `heal_follows_a_gradient_where_it_paints`, which a single
+      shift fails by 26 levels.
+- [ ] Not yet: curved gradients within a dab (a full Poisson blend),
+      clone on material and vector layers, and mirroring the offset with
+      symmetry.
 
 ## Photoshop brush import (2026-12-20)
 

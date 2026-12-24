@@ -34,8 +34,76 @@ pub struct Scratch {
     /// The area blurred along its rows, on the way to blurring its columns.
     line: Vec<[f32; 4]>,
     /// Heal: what to add to the copy's straight color, measured once per
-    /// dab before it paints (`measure_heal`).
-    heal: [f32; 3],
+    /// dab before it paints (`measure_heal`): per channel, the amount at
+    /// `heal_center` and how it changes per pixel across and down.
+    heal: [[f32; 3]; 3],
+    heal_center: [f32; 2],
+}
+
+/// Weighted sums for fitting each channel's straight color as a plane over
+/// a dab: weights are the tip's coverage times the paint's alpha, so
+/// premultiplied values carry their own weight.
+#[derive(Default)]
+struct Plane {
+    /// Σw, Σwx, Σwy, Σwx², Σwxy, Σwy².
+    moments: [f64; 6],
+    /// Per channel Σw·v, Σw·v·x, Σw·v·y.
+    values: [[f64; 3]; 3],
+}
+
+impl Plane {
+    fn add(&mut self, [x, y]: [f64; 2], coverage: f32, premultiplied: [f32; 4]) {
+        let a = f64::from(coverage);
+        let w = a * f64::from(premultiplied[3]);
+        let m = &mut self.moments;
+        m[0] += w;
+        m[1] += w * x;
+        m[2] += w * y;
+        m[3] += w * x * x;
+        m[4] += w * x * y;
+        m[5] += w * y * y;
+        for (sums, value) in self.values.iter_mut().zip(premultiplied) {
+            let v = a * f64::from(value);
+            sums[0] += v;
+            sums[1] += v * x;
+            sums[2] += v * y;
+        }
+    }
+
+    /// Per channel the plane's value at the middle and its slopes across
+    /// and down; a flat average where the dab is too small or thin to tell
+    /// a slope; None with no paint.
+    fn fit(&self) -> Option<[[f64; 3]; 3]> {
+        let [w, wx, wy, wxx, wxy, wyy] = self.moments;
+        if w < 1e-4 {
+            return None;
+        }
+        // The normal equations [w wx wy; wx wxx wxy; wy wxy wyy] b = v,
+        // solved by Cramer's rule.
+        let m = [[w, wx, wy], [wx, wxx, wxy], [wy, wxy, wyy]];
+        let det = |m: [[f64; 3]; 3]| {
+            m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+                - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+        };
+        let whole = det(m);
+        // Spread over less than about two pixels each way: no slope to trust.
+        let spread = (wxx * w - wx * wx).min(wyy * w - wy * wy);
+        let flat = |c: usize| [self.values[c][0] / w, 0.0, 0.0];
+        if spread < 4.0 * w * w || whole.abs() < 1e-9 {
+            return Some(std::array::from_fn(flat));
+        }
+        Some(std::array::from_fn(|c| {
+            let v = self.values[c];
+            std::array::from_fn(|k| {
+                let mut column = m;
+                for (row, value) in column.iter_mut().zip(v) {
+                    row[k] = value;
+                }
+                det(column) / whole
+            })
+        }))
+    }
 }
 
 impl Scratch {
@@ -390,9 +458,12 @@ impl Scratch {
         out
     }
     /// Heal: measure how the paint under the dab differs in color from
-    /// the paint it copies, weighted by the tip's coverage, so the copy can
-    /// take the color and light of where it lands (`healed`). Call once a
-    /// dab, after `capture` and before any pixel changes.
+    /// the paint it copies, so the copy can take the color and light of
+    /// where it lands (`healed`). Each side's color is fitted as a plane
+    /// across the dab, weighted by the tip's coverage, so a gradient where
+    /// it lands (light falling across a cheek, say) carries into the copy
+    /// rather than one average. Call once a dab, after `capture` and before
+    /// any pixel changes.
     pub fn measure_heal(
         &mut self,
         smear: [f32; 2],
@@ -401,7 +472,8 @@ impl Scratch {
         read: impl Fn(usize, usize) -> [u8; 4],
         coverage: impl Fn(i32, i32) -> Option<f32>,
     ) {
-        let (mut under, mut copied) = ([0.0f32; 4], [0.0f32; 4]);
+        let center = [(left + right) as f64 / 2.0, (top + bottom) as f64 / 2.0];
+        let (mut under, mut copied) = (Plane::default(), Plane::default());
         for py in top..=bottom {
             for px in left..=right {
                 let Some(a) = coverage(px, py).filter(|a| *a > 0.0) else {
@@ -411,27 +483,33 @@ impl Scratch {
                 if !self.clone_reaches(smear, size, x, y) {
                     continue;
                 }
-                let here = premultiply(read(x, y));
-                let there = self.source(Blend::Heal, smear, x, y);
-                for c in 0..4 {
-                    under[c] += here[c] * a;
-                    copied[c] += there[c] * a;
-                }
+                let at = [px as f64 - center[0], py as f64 - center[1]];
+                under.add(at, a, premultiply(read(x, y)));
+                copied.add(at, a, self.source(Blend::Heal, smear, x, y));
             }
         }
+        self.heal_center = center.map(|v| v as f32);
         // Clear paint on either side has no color to match.
-        self.heal = if under[3] < 1e-4 || copied[3] < 1e-4 {
-            [0.0; 3]
-        } else {
-            std::array::from_fn(|c| under[c] / under[3] - copied[c] / copied[3])
+        self.heal = match (under.fit(), copied.fit()) {
+            (Some(here), Some(there)) => {
+                std::array::from_fn(|c| std::array::from_fn(|k| (here[c][k] - there[c][k]) as f32))
+            }
+            _ => [[0.0; 3]; 3],
         };
     }
-    /// A Heal dab's copy of `source`, shifted to the color under the dab.
-    pub fn healed(&self, source: [f32; 4]) -> [f32; 4] {
+    /// A Heal dab's copy of `source` at pixel (`x`, `y`), shifted to the
+    /// color under the dab there.
+    pub fn healed(&self, source: [f32; 4], x: usize, y: usize) -> [f32; 4] {
         let a = source[3];
+        let at = [
+            x as f32 - self.heal_center[0],
+            y as f32 - self.heal_center[1],
+        ];
         let mut out = source;
         for c in 0..3 {
-            out[c] = (source[c] + self.heal[c] * a).clamp(0.0, a);
+            let [shift, across, down] = self.heal[c];
+            let shift = shift + across * at[0] + down * at[1];
+            out[c] = (source[c] + shift * a).clamp(0.0, a);
         }
         out
     }
@@ -1058,6 +1136,67 @@ mod tests {
             .sum::<u32>()
             / 4;
         assert!(mean.abs_diff(200) < 25, "{mean}");
+    }
+
+    #[test]
+    fn heal_follows_a_gradient_where_it_paints() {
+        // Left: a flat gray texture; right: light growing down the page,
+        // 3 levels a pixel. A wide stroke across the right copies from 60 px
+        // to its left.
+        let mut doc = Document::new(120, 60);
+        {
+            let mut writer = doc.layers[0].pixels.writer();
+            for y in 0..60 {
+                for x in 0..120 {
+                    let v = if x < 60 {
+                        if (x / 2 + y / 2) % 2 == 0 { 110 } else { 130 }
+                    } else {
+                        (40 + 3 * y) as u8
+                    };
+                    writer
+                        .rgba_mut(y * 120 + x)
+                        .copy_from_slice(&[v, v, v, 255]);
+                }
+            }
+        }
+        let mut settings = settings(Blend::Heal);
+        settings.brush.size = 28.0;
+        settings.brush.opacity = 1.0;
+        settings.brush.hardness = 1.0;
+        settings.brush.taper_out = 0.0;
+        settings.brush.clone_offset = [-60.0, 0.0];
+        let mut stroke = crate::stroke::Stroke::default();
+        let mut buffer = StrokeBuffer::default();
+        for i in 0..=6 {
+            let sample = crate::stroke::Sample {
+                x: 75.0 + i as f32 * 5.0,
+                y: 30.0,
+                pressure: 1.0,
+                pressure_known: true,
+                ..Default::default()
+            };
+            let dabs = if i == 6 {
+                stroke.finish(sample, &settings.brush)
+            } else {
+                stroke.sample(sample, &settings.brush)
+            };
+            for dab in dabs {
+                buffer.paint(&mut doc, dab, &settings);
+            }
+        }
+        buffer.finish_tail(&mut doc, &settings);
+        // Above and below the stroke's middle the repair is as light as the
+        // page there, give or take the texture's own ±10; one shift for
+        // the whole dab would be 30 levels off ten pixels out.
+        let light = |x: usize, y: usize| i32::from(doc.layers[0].pixels.rgba(y * 120 + x)[0]);
+        for y in [21, 25, 30, 35, 39] {
+            let mean = (86..94).map(|x| light(x, y)).sum::<i32>() / 8;
+            let expected = 40 + 3 * y as i32;
+            assert!(
+                (mean - expected).abs() <= 8,
+                "row {y}: {mean} vs {expected}"
+            );
+        }
     }
 
     #[test]
