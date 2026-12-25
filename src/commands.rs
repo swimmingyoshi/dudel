@@ -21,6 +21,7 @@ pub(crate) enum Action {
     RotateRight,
     ResetRotation,
     New,
+    WetSheet,
     Open,
     ImportModel,
     Save,
@@ -152,6 +153,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Ctrl+N",
         "file document create",
         Action::New
+    ),
+    command!(
+        "file.wet_sheet",
+        "Try wet paint",
+        "",
+        "watercolor wash wet demo play sample sheet practice learn mix colors new canvas",
+        Action::WetSheet
     ),
     command!(
         "file.open",
@@ -887,6 +895,7 @@ impl Dudel {
             Action::RotateRight => self.rotate_view(15f32.to_radians()),
             Action::ResetRotation => self.reset_rotation(),
             Action::New => self.open_new_canvas(),
+            Action::WetSheet => self.open_wet_sheet(),
             Action::Open => self.open(),
             Action::ImportModel => self.ask_for_model(),
             Action::Save => self.save(false),

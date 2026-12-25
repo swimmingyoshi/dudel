@@ -307,7 +307,12 @@ impl Dudel {
         let mut close = false;
         let mut command = None;
         let mut chosen = None;
-        crate::dialogs::centered(ctx, "Welcome to Dudel", egui::Window::new("Welcome to Dudel"))
+        // Several recent projects in a small window: the columns scroll and
+        // the rest stays in view.
+        let id = egui::Id::new("Welcome to Dudel");
+        let room = crate::dialogs::dialog_body_room(ctx, id, 200.0);
+        let mut body = 0.0;
+        let shown = crate::dialogs::centered(ctx, "Welcome to Dudel", egui::Window::new("Welcome to Dudel"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -323,84 +328,103 @@ impl Dudel {
                     });
                 });
                 ui.add_space(10.0);
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(START_WIDTH);
-                        crate::dialogs::section_label(ui, "Start");
-                        let wide = egui::vec2(START_WIDTH, 0.0);
-                        if ui
-                            .add(crate::workspace::primary_button(ui, "New canvas…").min_size(wide))
-                            .clicked()
-                        {
-                            command = Some(Action::New);
-                        }
-                        if ui.add(egui::Button::new("Open…").min_size(wide)).clicked() {
-                            command = Some(Action::Open);
-                        }
-                        if ui
-                            .add(egui::Button::new("Draw on this blank canvas").min_size(wide))
-                            .clicked()
-                        {
-                            close = true;
-                        }
-                        if !self.recent.is_empty() {
-                            ui.add_space(8.0);
-                            crate::dialogs::section_label(ui, "Recent");
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            for (index, path) in self.recent.iter().take(RECENT_SHOWN).enumerate() {
-                                let card = self.recent_cards.cards.iter().find(|c| &c.path == path);
-                                let answer = ui
-                                    .push_id(("recent project", index), |ui| {
-                                        card_ui(
-                                            ui,
-                                            path,
-                                            card.map(|c| c.modified),
-                                            card.and_then(|c| c.texture.as_ref()),
-                                        )
-                                    })
-                                    .inner;
-                                match answer {
-                                    Some(CardAnswer::Open) => chosen = Some(path.clone()),
-                                    Some(CardAnswer::Forget) => forget = Some(path.clone()),
-                                    None => {}
-                                }
-                            }
-                        }
-                    });
-                    ui.add_space(16.0);
-                    ui.vertical(|ui| {
-                        crate::dialogs::section_label(ui, "Basics");
-                        // The key column as wide as its widest key cap, so
-                        // the descriptions keep the room.
-                        let column = basics
-                            .iter()
-                            .map(|(keys, _)| {
-                                egui::WidgetText::from(egui::RichText::new(keys.as_str()).size(12.5))
-                                    .into_galley(
-                                        ui,
-                                        Some(egui::TextWrapMode::Extend),
-                                        f32::INFINITY,
-                                        egui::TextStyle::Body,
-                                    )
-                                    .size()
-                                    .x
-                                    + 16.0
-                            })
-                            .fold(40.0_f32, f32::max);
-                        for (keys, what) in &basics {
+                ui.scope(|ui| {
+                    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                    body = egui::ScrollArea::vertical()
+                        .id_salt("welcome columns")
+                        .max_height(room)
+                        .show(ui, |ui| {
                             ui.horizontal_top(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(column, 0.0),
-                                    egui::Layout::top_down(egui::Align::Min),
-                                    |ui| {
-                                        ui.set_width(column);
-                                        crate::dialogs::key_cap(ui, keys);
-                                    },
-                                );
-                                ui.add(egui::Label::new(*what).wrap());
+                                ui.vertical(|ui| {
+                                    ui.set_width(START_WIDTH);
+                                    crate::dialogs::section_label(ui, "Start");
+                                    let wide = egui::vec2(START_WIDTH, 0.0);
+                                    if ui
+                                        .add(crate::workspace::primary_button(ui, "New canvas…").min_size(wide))
+                                        .clicked()
+                                    {
+                                        command = Some(Action::New);
+                                    }
+                                    if ui.add(egui::Button::new("Open…").min_size(wide)).clicked() {
+                                        command = Some(Action::Open);
+                                    }
+                                    if ui
+                                        .add(egui::Button::new("Draw on this blank canvas").min_size(wide))
+                                        .clicked()
+                                    {
+                                        close = true;
+                                    }
+                                    if ui
+                                        .add(egui::Button::new("Try wet paint").min_size(wide))
+                                        .on_hover_text(
+                                            "Opens a new canvas with watercolor on it, still wet and ready to mix",
+                                        )
+                                        .clicked()
+                                    {
+                                        command = Some(Action::WetSheet);
+                                    }
+                                    if !self.recent.is_empty() {
+                                        ui.add_space(8.0);
+                                        crate::dialogs::section_label(ui, "Recent");
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        for (index, path) in self.recent.iter().take(RECENT_SHOWN).enumerate() {
+                                            let card = self.recent_cards.cards.iter().find(|c| &c.path == path);
+                                            let answer = ui
+                                                .push_id(("recent project", index), |ui| {
+                                                    card_ui(
+                                                        ui,
+                                                        path,
+                                                        card.map(|c| c.modified),
+                                                        card.and_then(|c| c.texture.as_ref()),
+                                                    )
+                                                })
+                                                .inner;
+                                            match answer {
+                                                Some(CardAnswer::Open) => chosen = Some(path.clone()),
+                                                Some(CardAnswer::Forget) => forget = Some(path.clone()),
+                                                None => {}
+                                            }
+                                        }
+                                    }
+                                });
+                                ui.add_space(16.0);
+                                ui.vertical(|ui| {
+                                    crate::dialogs::section_label(ui, "Basics");
+                                    // The key column as wide as its widest key cap, so
+                                    // the descriptions keep the room.
+                                    let column = basics
+                                        .iter()
+                                        .map(|(keys, _)| {
+                                            egui::WidgetText::from(egui::RichText::new(keys.as_str()).size(12.5))
+                                                .into_galley(
+                                                    ui,
+                                                    Some(egui::TextWrapMode::Extend),
+                                                    f32::INFINITY,
+                                                    egui::TextStyle::Body,
+                                                )
+                                                .size()
+                                                .x
+                                                + 16.0
+                                        })
+                                        .fold(40.0_f32, f32::max);
+                                    for (keys, what) in &basics {
+                                        ui.horizontal_top(|ui| {
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(column, 0.0),
+                                                egui::Layout::top_down(egui::Align::Min),
+                                                |ui| {
+                                                    ui.set_width(column);
+                                                    crate::dialogs::key_cap(ui, keys);
+                                                },
+                                            );
+                                            ui.add(egui::Label::new(*what).wrap());
+                                        });
+                                    }
+                                });
                             });
-                        }
-                    });
+                        })
+                        .inner_rect
+                        .height();
                 });
                 ui.add_space(8.0);
                 ui.separator();
@@ -435,6 +459,9 @@ impl Dudel {
                 });
                 ui.checkbox(&mut self.show_welcome, "Show this window when Dudel starts");
             });
+        if let Some(shown) = shown {
+            crate::dialogs::measure_dialog(ctx, id, shown.response.rect.height(), body);
+        }
         if let Some(path) = forget {
             self.recent.retain(|p| p != &path);
         }

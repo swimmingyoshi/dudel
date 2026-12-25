@@ -2018,6 +2018,7 @@ impl Dudel {
             &self.guide_lines,
             self.guide_drag.map(|drag| drag.index),
         );
+        self.paint_wet_sheet_hint(&painter, view);
         self.paint_model_layout(&painter, *view);
         crate::rulers::paint(
             &painter,

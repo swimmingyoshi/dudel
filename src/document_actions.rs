@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 pub enum Action {
     New(usize, usize, f64),
+    /// The wet-paint sheet, painted when it opens.
+    WetSheet,
     Replace {
         document: Box<Document>,
         path: Option<PathBuf>,
@@ -161,6 +163,7 @@ impl Dudel {
             return;
         }
         let fresh_canvas = matches!(action, Action::New(..));
+        let wet_sheet = matches!(action, Action::WetSheet);
         let (document, path, modified, status) = match action {
             Action::New(width, height, dpi) => (
                 {
@@ -171,6 +174,13 @@ impl Dudel {
                 None,
                 false,
                 "New canvas created",
+            ),
+            // It counts as saved: nothing of the artist's is on it yet.
+            Action::WetSheet => (
+                crate::wet_sheet::document(),
+                None,
+                false,
+                crate::wet_sheet::STATUS,
             ),
             Action::Replace {
                 document,
@@ -221,6 +231,10 @@ impl Dudel {
         self.status = status.into();
         if fresh_canvas && std::mem::take(&mut self.new_canvas_form.pixel_art_pending) {
             self.set_up_pixel_art();
+        }
+        self.wet_sheet = false;
+        if wet_sheet {
+            self.set_up_wet_sheet();
         }
         self.timelapse_document_changed(fresh_canvas);
         self.heap_compact_pending = true;
