@@ -22,6 +22,7 @@ pub(crate) enum Action {
     ResetRotation,
     New,
     Open,
+    ImportModel,
     Save,
     SaveAs,
     ExportPng(bool),
@@ -158,6 +159,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Ctrl+O",
         "file document project",
         Action::Open
+    ),
+    command!(
+        "file.import_model",
+        "Import 3D model…",
+        "",
+        "file open glb gltf obj fbx stl ply mesh reference texture",
+        Action::ImportModel
     ),
     command!(
         "file.save",
@@ -880,6 +888,7 @@ impl Dudel {
             Action::ResetRotation => self.reset_rotation(),
             Action::New => self.open_new_canvas(),
             Action::Open => self.open(),
+            Action::ImportModel => self.ask_for_model(),
             Action::Save => self.save(false),
             Action::SaveAs => self.save(true),
             Action::ExportPng(transparent) => self.open_export_window(transparent),
