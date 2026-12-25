@@ -660,7 +660,11 @@ With **Cover** on, the margins and gutters are painted (white unless you pick
 another color), hiding art that runs past a border.
 **Folder for each panel** also makes a folder for every panel, with a layer to
 draw on: whatever you put in a panel's folder shows only inside that panel, and
-the rest is hidden, not lost, so you can still move it into view. Without
+the rest is hidden, not lost, so you can still move it into view. To move to
+another panel, tap it with the **Pointer (O)**: its folder opens and the layer
+you last used there is selected. While painting, hold **O**, tap the panel and
+let go to be back on the brush. With a 3D layer selected the Pointer turns the
+model instead, so pick the panel in the layer list. Without
 folders, select a panel with the Magic Wand on the Panels layer to paint inside
 it. Panels aren't available in animations.
 

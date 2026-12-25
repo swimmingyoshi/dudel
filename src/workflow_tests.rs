@@ -5418,6 +5418,52 @@ fn pen_jitter_never_nudges_text_with_the_pointer() {
 }
 
 #[test]
+fn tapping_a_comic_panel_with_the_pointer_moves_the_brush_to_it() {
+    let mut w = Workspace::text_tool();
+    w.app.doc = crate::document::Document::new(300, 200);
+    let layout = dudel_core::panels::Layout {
+        columns: vec![2],
+        margin: 10.0,
+        gutter: [20.0, 20.0],
+        border: 2.0,
+        folders: true,
+        ..Default::default()
+    };
+    let id = crate::document::LayerId::new();
+    dudel_core::panels::add(&mut w.app.doc, &layout, id, None).unwrap();
+    w.app.select_tool(crate::tools::Tool::Pointer);
+    w.app.show_panels = true;
+    w.app.inspector_override = Some(true);
+    w.app.fit_view();
+    w.settle();
+    let active = |w: &Workspace| w.app.doc.layers[w.app.doc.active].name.clone();
+    // A drag pans the view and leaves the layer alone.
+    let pan = w.app.pan;
+    w.pen_drag([200.0, 100.0], [250.0, 130.0]);
+    assert_eq!(active(&w), "Panel 1 art");
+    assert_ne!(w.app.pan, pan);
+    w.app.fit_view();
+    w.settle();
+    w.pen_drag([220.0, 100.0], [220.0, 100.0]);
+    w.app.flush_render_queue();
+    assert_eq!(active(&w), "Panel 2 art");
+    assert!(!w.app.history.can_undo());
+    w.settle();
+    // The selected layer's row is on screen, in its opened folder.
+    w.text("Panel 2 art");
+    // The brush now paints in that panel.
+    w.app.select_tool(crate::tools::Tool::Brush);
+    w.settle();
+    w.pen_drag([200.0, 100.0], [240.0, 100.0]);
+    w.app.flush_render_queue();
+    let painted = |name: &str| {
+        let layer = w.app.doc.layers.iter().find(|l| l.name == name).unwrap();
+        (0..300 * 200).any(|i| layer.pixels.rgba(i)[3] != 0)
+    };
+    assert!(painted("Panel 2 art") && !painted("Panel 1 art"));
+}
+
+#[test]
 fn ime_composition_shows_on_the_canvas_and_commits() {
     let mut w = Workspace::text_tool();
     w.press_text_tool([40.0, 40.0], [40.0, 40.0]);

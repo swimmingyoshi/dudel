@@ -621,9 +621,13 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       panel, ending under the middle of its border, with an empty "Panel N
       art" layer inside (`Layout::folders`, off by default). Only the first
       folder starts open, with its layer selected.
+- [x] **Tap a panel to draw in it** (2026-12-25, `src/panel_pick.rs`): a
+      Pointer tap that nothing else takes selects the layer last used in the
+      panel under it (or its topmost paintable one) and opens the folder,
+      closing the one the previous tap opened. No undo step. Any folder with
+      an unlinked mask counts as a panel.
 - [ ] Not yet: splitting or merging a panel after it is
-      made, editable (vector) borders, and picking a panel's folder by
-      tapping the panel.
+      made, and editable (vector) borders.
 
 ## 3D model import (2026-12-25)
 

@@ -907,6 +907,7 @@ impl Dudel {
                     self.flat_drag = None;
                     self.text_moving = false;
                     self.text_press = None;
+                    self.cancel_panel_tap();
                     // Losing the pointer is no reason to stop typing: Win+V or
                     // the touch keyboard take focus, then give it straight back.
                     if let Some(edit) = &mut self.text_edit {
@@ -1074,6 +1075,15 @@ impl Dudel {
             {
                 continue;
             }
+            self.panel_tap_packet(
+                pos,
+                at,
+                start,
+                end,
+                // The Pointer's own pan starts with the press, so only the
+                // other ways to move the view rule a tap out.
+                on_canvas && !modal && !picking && !space && !middle && !rotate_key,
+            );
             if start && on_canvas && navigation_allowed && picking && self.cloning() {
                 self.cancel_gestures();
                 self.set_clone_source([at.x, at.y]);

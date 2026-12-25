@@ -1468,7 +1468,7 @@ mod tests {
         settings_store brush_studio_section brush_studio_preview mesh_grid stroke input \
         replay frame_packets stroking secondary hsv color_sphere hex_input recent_colors text_style \
         quick_menu quick_menu_prefs export_settings export_window animation_export space_tap text_extents \
-        text_drawer flat_drag text_moving text_press text_click text_transform_confirmed font_list \
+        text_drawer flat_drag text_moving text_press panel_pick text_click text_transform_confirmed font_list \
         adjustment_window_open scripted_tool script_stroke vector_record vector_erase \
         vector_erase_mode pointer_lasso line_drag bend_reach quick_resize \
         levels_histogram effects_window_open mask_view mask_view_layers mask_view_ids \

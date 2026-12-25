@@ -117,6 +117,7 @@ mod new_canvas;
 mod node_canvas;
 mod palette;
 mod palette_assist;
+mod panel_pick;
 mod panels_dialog;
 mod paper;
 mod paper_view;
@@ -359,6 +360,7 @@ struct Dudel {
     text_moving: bool,
     /// Where that press began, until the drag is told from a click.
     text_press: Option<[f32; 2]>,
+    panel_pick: panel_pick::PanelPick,
     /// The text layer last pressed with the Pointer, and when.
     text_click: Option<(document::LayerId, f64)>,
     /// The artist agreed that the open transform may rasterize text.
@@ -761,6 +763,7 @@ impl Default for Dudel {
             text_drawer: Default::default(),
             text_moving: false,
             text_press: None,
+            panel_pick: Default::default(),
             text_click: None,
             text_transform_confirmed: false,
             held_transform: None,

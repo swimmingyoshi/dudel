@@ -900,6 +900,53 @@ fn panel_folders(
     Ok(out)
 }
 
+/// Whether a folder frames its art like a panel's: its mask stays put when the
+/// art moves.
+pub fn is_panel_folder(layer: &Layer) -> bool {
+    layer.folder
+        && layer
+            .mask
+            .as_ref()
+            .is_some_and(|mask| mask.enabled && !mask.linked)
+}
+
+/// The topmost visible panel folder that shows its art at a canvas point.
+pub fn folder_at(doc: &Document, [x, y]: [usize; 2]) -> Option<usize> {
+    if x >= doc.width || y >= doc.height {
+        return None;
+    }
+    (0..doc.layers.len()).rev().find(|&i| {
+        let layer = &doc.layers[i];
+        is_panel_folder(layer)
+            && doc.shown(i)
+            && layer
+                .mask
+                .as_ref()
+                .is_some_and(|mask| mask.coverage.at(x, y) >= 128)
+    })
+}
+
+/// The layer to draw on in the folder at index `folder`: `last` if it is
+/// still in there, or else the topmost one that takes brush strokes, any
+/// layer, or the empty folder itself.
+pub fn art_in(doc: &Document, folder: usize, last: Option<LayerId>) -> usize {
+    let inside = || {
+        doc.block(folder)
+            .rev()
+            .filter(|&i| i != folder && !doc.layers[i].folder)
+    };
+    inside()
+        .find(|&i| Some(doc.layers[i].id) == last)
+        .or_else(|| {
+            inside().find(|&i| {
+                let layer = &doc.layers[i];
+                layer.text.is_none() && layer.model.is_none() && doc.raster_blocker_for(i).is_none()
+            })
+        })
+        .or_else(|| inside().next())
+        .unwrap_or(folder)
+}
+
 /// Add a "Panels" layer with identity `id` at the top of the document, and
 /// the panels' folders under it when the layout asks for them. Selects the
 /// first panel's layer then, or else the borders.

@@ -656,6 +656,14 @@ impl Dudel {
     fn pointer_panel_ui(&mut self, ui: &mut egui::Ui) {
         self.picked_lines_ui(ui);
         let model = self.active_model_layer().is_some();
+        if self
+            .doc
+            .layers
+            .iter()
+            .any(dudel_core::panels::is_panel_folder)
+        {
+            hint(ui, "Tap a comic panel to draw in its folder.");
+        }
         if !model {
             hint(
                 ui,

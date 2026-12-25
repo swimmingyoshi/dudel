@@ -47,6 +47,12 @@ pub enum Edit {
     },
     SelectLayer(usize),
     SelectTarget(Target),
+    /// Open the folders around a layer and close folder `close`, when the
+    /// layer is not in it. Like selecting, this is no undo step.
+    ShowInFolders {
+        layer: crate::document::LayerId,
+        close: Option<crate::document::LayerId>,
+    },
     Selection(Option<Selection>),
     SelectionMask(Option<crate::selection_mask::Mask>),
     SelectionRectangle {
@@ -753,6 +759,26 @@ impl Edit {
                 outcome.undoable = false;
                 outcome.redraw = false;
                 doc.active = *index;
+            }
+            Self::ShowInFolders { layer, close } => {
+                outcome.undoable = false;
+                outcome.redraw = false;
+                outcome.changed = false;
+                let find = |doc: &Document, id| doc.layers.iter().position(|l| l.id == id);
+                let index = find(&doc, *layer).ok_or("Selected layer no longer exists")?;
+                let mut parent = doc.parent(index);
+                while let Some(i) = parent {
+                    outcome.changed |= std::mem::take(&mut doc.layers[i].collapsed);
+                    parent = doc.parent(i);
+                }
+                if let Some(i) = close.and_then(|id| find(&doc, id))
+                    && doc.layers[i].folder
+                    && !doc.block(i).contains(&index)
+                    && !doc.block(i).contains(&doc.active)
+                {
+                    outcome.changed |= !doc.layers[i].collapsed;
+                    doc.layers[i].collapsed = true;
+                }
             }
             Self::SelectTarget(target) => {
                 let index = Self::resolve(target, &doc)?;
