@@ -322,6 +322,10 @@ pub struct Layer {
     /// media or thick paint; None is a plain layer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<Box<crate::material::Material>>,
+    /// Where a page's comic panels are, on the layer with their borders
+    /// (`panel_page`), so they can be cut and merged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panels: Option<Box<crate::panel_page::Page>>,
     /// In an animation, how many frame periods this top-level entry shows
     /// for (`animation::Frame`). Ignored inside folders.
     #[serde(default = "one_frame", skip_serializing_if = "is_one_frame")]
@@ -407,6 +411,7 @@ impl Default for Layer {
             text: None,
             model: None,
             material: None,
+            panels: None,
             hold: 1,
             pixels: Default::default(),
             display_reference: None,
@@ -2303,6 +2308,7 @@ fn compact_layer(before: &Document, after: &Document) -> Option<Option<usize>> {
             || !crate::vector_layer::same(&a.vector, &b.vector)
             || a.text != b.text
             || a.model != b.model
+            || a.panels != b.panels
             || !crate::layer_mask::same_snapshot(&a.mask, &b.mask)
             || !crate::material::same_settings(&a.material, &b.material)
         {

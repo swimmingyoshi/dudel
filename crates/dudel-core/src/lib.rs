@@ -70,6 +70,7 @@ pub mod mesh_render;
 pub mod model_layer;
 pub mod move_preview;
 pub mod paint_target;
+pub mod panel_page;
 pub mod panels;
 pub mod paper;
 pub mod paper_image;

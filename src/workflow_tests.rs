@@ -5482,6 +5482,64 @@ fn tapping_a_comic_panel_with_the_pointer_moves_the_brush_to_it() {
 }
 
 #[test]
+fn pointer_drags_cut_and_merge_comic_panels_until_escape() {
+    use dudel_core::panel_page::Change;
+    let mut w = Workspace::text_tool();
+    w.app.doc = crate::document::Document::new(300, 200);
+    let cut_panel = crate::commands::Action::CutPanel;
+    assert!(w.app.command_disabled(cut_panel).is_some());
+    let layout = dudel_core::panels::Layout {
+        columns: vec![2],
+        margin: 10.0,
+        gutter: [20.0, 20.0],
+        border: 2.0,
+        folders: true,
+        ..Default::default()
+    };
+    let id = crate::document::LayerId::new();
+    dudel_core::panels::add(&mut w.app.doc, &layout, id, None).unwrap();
+    w.app.fit_view();
+    w.settle();
+    let panels = |w: &Workspace| {
+        let page = dudel_core::panel_page::current(&w.app.doc).unwrap();
+        page.panels.len()
+    };
+    let drag = |w: &mut Workspace, from, to| {
+        w.pen_drag(from, to);
+        finish_jobs(&mut w.app);
+        w.app.flush_render_queue();
+        w.settle();
+    };
+    w.app.execute_command(cut_panel);
+    assert_eq!(w.app.panel_mode(), Some(Change::Cut));
+    let pan = w.app.pan;
+    drag(&mut w, [5.0, 100.0], [145.0, 101.0]);
+    assert_eq!((panels(&w), w.app.pan), (3, pan), "{}", w.app.status);
+    // A line in a gap cuts nothing, and the mode stays on for more cuts.
+    drag(&mut w, [150.0, 20.0], [150.0, 180.0]);
+    assert_eq!(panels(&w), 3);
+    drag(&mut w, [220.0, 5.0], [221.0, 195.0]);
+    assert_eq!(panels(&w), 4, "{}", w.app.status);
+    // Each cut is one undo step.
+    w.app.undo();
+    w.app.flush_render_queue();
+    assert_eq!(panels(&w), 3);
+    w.app.execute_command(crate::commands::Action::MergePanels);
+    drag(&mut w, [70.0, 50.0], [70.0, 150.0]);
+    assert_eq!(panels(&w), 2, "{}", w.app.status);
+    w.key(egui::Key::Escape, egui::Modifiers::NONE);
+    assert_eq!(w.app.panel_mode(), None);
+    // The Pointer pans again, and another tool ends the mode.
+    drag(&mut w, [70.0, 50.0], [230.0, 50.0]);
+    assert_eq!(panels(&w), 2);
+    assert_ne!(w.app.pan, pan);
+    w.app.execute_command(cut_panel);
+    w.app.select_tool(crate::tools::Tool::Brush);
+    w.app.select_tool(crate::tools::Tool::Pointer);
+    assert_eq!(w.app.panel_mode(), None);
+}
+
+#[test]
 fn ime_composition_shows_on_the_canvas_and_commits() {
     let mut w = Workspace::text_tool();
     w.press_text_tool([40.0, 40.0], [40.0, 40.0]);

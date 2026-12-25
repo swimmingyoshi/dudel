@@ -584,6 +584,7 @@ impl Dudel {
                 self.cancel_text_edit();
             } else if self.flat_drag.take().is_some() {
                 self.status = "Fill canceled".into();
+            } else if self.escape_panel_mode() {
             } else if self.affine_preview.is_some() {
                 self.cancel_affine_preview();
             } else if self.move_drag.is_some() || self.pending_move.is_some() {
@@ -681,6 +682,7 @@ impl Dudel {
             || self.affine_preview.is_some()
             || self.guide_drag.is_some()
             || self.symmetry_drag
+            || self.panel_mode().is_some()
             || !response.dragged()
         {
             return false;
@@ -1030,6 +1032,14 @@ impl Dudel {
                 self.flat_drag = None;
             } else if self.flat_drag.is_some() {
                 self.flat_drag_packet([at.x, at.y], end, inside);
+                continue;
+            }
+            if self.panel_edit_packet(
+                at,
+                start,
+                end,
+                on_workspace && navigation_allowed && !picking,
+            ) {
                 continue;
             }
             if self.tool == Tool::Text && start && on_canvas && navigation_allowed && !picking {
@@ -1900,6 +1910,7 @@ impl Dudel {
         self.paint_reference_handles(&painter, *view);
         self.paint_vector_pick(&painter, *view);
         self.paint_flat_drag(&painter, *view);
+        self.paint_panel_edit(&painter, *view);
         self.paint_quick_resize(&painter);
         if let Some(
             crate::selection_ui::Drag::Lasso { points, .. }
@@ -2083,6 +2094,9 @@ impl Dudel {
             }
             Tool::Move => ctx.set_cursor_icon(CursorIcon::Move),
             Tool::Text => ctx.set_cursor_icon(self.text_cursor_icon(view, pos)),
+            Tool::Pointer if self.panel_mode().is_some() => {
+                ctx.set_cursor_icon(CursorIcon::Crosshair)
+            }
             Tool::Pointer => ctx.set_cursor_icon(if self.pointer_grabs_text(view.to_doc(pos)) {
                 CursorIcon::Move
             } else {

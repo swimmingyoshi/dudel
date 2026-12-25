@@ -664,7 +664,15 @@ the rest is hidden, not lost, so you can still move it into view. To move to
 another panel, tap it with the **Pointer (O)**: its folder opens and the layer
 you last used there is selected. While painting, hold **O**, tap the panel and
 let go to be back on the brush. With a 3D layer selected the Pointer turns the
-model instead, so pick the panel in the layer list. Without
+model instead, so pick the panel in the layer list.
+To change a page's panels later, use **Cut** and **Merge** in the Pointer's
+panel (or **Layer > Cut a comic panel** and **Merge comic panels**). Cut: drag a
+line across a panel, at any angle, to split it in two. Merge: drag from one
+panel into the next to make them one. The outline shows what you'll get before
+you let go, and **Esc** ends it. Panel folders follow: after a cut, art goes to
+the half it shows in, and art that crosses the cut is copied so both halves
+keep it; a merge puts both panels' layers in one folder. Panels that don't line
+up can't merge, and pages made in 0.8.5 or earlier can't be cut. Without
 folders, select a panel with the Magic Wand on the Panels layer to paint inside
 it. Panels aren't available in animations.
 

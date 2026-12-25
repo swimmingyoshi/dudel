@@ -62,6 +62,7 @@ pub fn same_snapshot(a: &Document, b: &Document) -> bool {
                 && crate::vector_layer::same(&a.vector, &b.vector)
                 && a.text == b.text
                 && a.model == b.model
+                && a.panels == b.panels
                 && crate::layer_mask::same_snapshot(&a.mask, &b.mask)
                 && crate::material::same(&a.material, &b.material)
                 && a.pixels.shares(&b.pixels)

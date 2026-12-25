@@ -71,6 +71,7 @@ impl Dudel {
     pub(crate) fn select_tool(&mut self, tool: Tool) {
         // Choosing a tool returns from reference editing to the artwork.
         self.deselect_reference();
+        self.end_panel_mode();
         self.tool_shift.permanent(tool);
         self.tool = tool;
         // A scripted tool lasts until another tool is chosen.

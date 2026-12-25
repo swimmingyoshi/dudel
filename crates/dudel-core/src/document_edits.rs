@@ -119,6 +119,12 @@ pub enum Edit {
         layer: crate::document::LayerId,
         layout: crate::panels::Layout,
     },
+    /// Cut the comic panel under a line, or merge the panels at its ends.
+    EditPanels {
+        change: crate::panel_page::Change,
+        from: [f64; 2],
+        to: [f64; 2],
+    },
     InvertSelection,
     Property {
         target: Target,
@@ -504,7 +510,7 @@ impl Edit {
             | Self::InvertSelection => Some("Selection"),
             Self::QuickMask(_) => Some("Quick mask"),
             Self::Flats { .. } => Some("Flats"),
-            Self::Panels { .. } => Some("Comic panels"),
+            Self::Panels { .. } | Self::EditPanels { .. } => Some("Comic panels"),
             Self::Transform(_) | Self::TransformTarget { .. } if masked => Some("Transform"),
             // Drawing a model at canvas size takes a moment on a large
             // canvas: never on the frame that asked for it.
@@ -739,6 +745,9 @@ impl Edit {
             }
             Self::Panels { layer, layout } => {
                 crate::panels::add(&mut doc, layout, *layer, cancel)?;
+            }
+            Self::EditPanels { change, from, to } => {
+                crate::panel_page::apply(&mut doc, *change, *from, *to, cancel)?;
             }
             Self::QuickMask(step) => {
                 outcome.changed = crate::quick_mask::apply(&mut doc, *step, cancel)?;

@@ -50,6 +50,8 @@ pub(crate) enum Action {
     MakeFlats,
     MakeFlatsVisible,
     ComicPanels,
+    CutPanel,
+    MergePanels,
     Transform,
     FlipView,
     FlipArtwork,
@@ -631,6 +633,20 @@ pub(crate) const COMMANDS: &[Command] = &[
         Action::ComicPanels
     ),
     command!(
+        "layer.panel_cut",
+        "Cut a comic panel",
+        "",
+        "split divide slice comic manga page panels frames borders",
+        Action::CutPanel
+    ),
+    command!(
+        "layer.panels_merge",
+        "Merge comic panels",
+        "",
+        "join combine comic manga page panels frames borders",
+        Action::MergePanels
+    ),
+    command!(
         "layer.flatten",
         "Flatten image",
         "",
@@ -819,6 +835,7 @@ impl Dudel {
             Action::MakeFlats => self.flats_blocker(dudel_core::flats::Lines::Layer),
             Action::MakeFlatsVisible => self.flats_blocker(dudel_core::flats::Lines::Visible),
             Action::ComicPanels => self.panels_blocker(),
+            Action::CutPanel | Action::MergePanels => dudel_core::panel_page::blocker(&self.doc),
             Action::QuickMask if self.doc.animation.is_some() && !self.quick_mask_on() => {
                 Some(crate::quick_mask::ANIMATION_BLOCKER)
             }
@@ -919,6 +936,8 @@ impl Dudel {
             Action::MakeFlats => self.make_flats(dudel_core::flats::Lines::Layer),
             Action::MakeFlatsVisible => self.make_flats(dudel_core::flats::Lines::Visible),
             Action::ComicPanels => self.open_panels_dialog(),
+            Action::CutPanel => self.toggle_panel_mode(dudel_core::panel_page::Change::Cut),
+            Action::MergePanels => self.toggle_panel_mode(dudel_core::panel_page::Change::Merge),
             Action::Transform => self.toggle_free_transform(),
             Action::FlipView => self.toggle_flip(),
             Action::FlipArtwork => {

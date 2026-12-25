@@ -733,68 +733,97 @@ impl Layout {
         canvas: [usize; 2],
         cancel: Option<&AtomicBool>,
     ) -> Result<Vec<u8>, String> {
-        let [width, height] = canvas;
-        let border = self.border.round();
-        let panels: Vec<Edges> = self.quads(canvas).iter().map(edges).collect();
-        let mut rgba = vec![0u8; width * height * 4];
-        // How much of each pixel panels and their borders take.
-        let mut inside = vec![0.0f64; width];
-        let mut edge = vec![0.0f64; width];
-        for (y, row) in rgba.chunks_exact_mut(width * 4).enumerate() {
-            if y & 255 == 0 {
-                crate::fill::check_cancel(cancel)?;
-            }
-            inside.fill(0.0);
-            edge.fill(0.0);
-            let at = y as f64 + 0.5;
-            for panel in &panels {
-                let open = span(panel, width, at, -border - 0.5);
-                for x in span(panel, width, at, 0.5) {
-                    if open.contains(&x) {
-                        inside[x] = 1.0;
-                        continue;
-                    }
-                    let out = outside(panel, x as f64 + 0.5, at);
-                    let whole = (0.5 - out).clamp(0.0, 1.0);
-                    inside[x] += whole;
-                    edge[x] += whole - (0.5 - out - border).clamp(0.0, 1.0);
-                }
-            }
-            for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
-                let line = edge[x].min(1.0);
-                let cover = self.cover.map_or(0.0, |_| (1.0 - inside[x]).max(0.0));
-                let alpha = (line + cover).min(1.0);
-                if alpha <= 0.0 {
+        let panels: Vec<Edges> = self.quads(canvas).iter().map(|q| edges(q)).collect();
+        let look = Look {
+            border: self.border,
+            color: self.color,
+            cover: self.cover,
+        };
+        draw(&panels, look, [0, 0, canvas[0], canvas[1]], cancel)
+    }
+}
+
+/// How panels' borders and the page around them are painted.
+#[derive(Clone, Copy)]
+pub(crate) struct Look {
+    pub border: f64,
+    pub color: [u8; 3],
+    pub cover: Option<[u8; 3]>,
+}
+
+/// The borders and cover in `[left, top, right, bottom]` of the page, as
+/// straight RGBA.
+pub(crate) fn draw(
+    panels: &[Edges],
+    look: Look,
+    [left, top, right, bottom]: [usize; 4],
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<u8>, String> {
+    let width = right - left;
+    let border = look.border.round();
+    let mut rgba = vec![0u8; width * (bottom - top) * 4];
+    // How much of each pixel panels and their borders take.
+    let mut inside = vec![0.0f64; width];
+    let mut edge = vec![0.0f64; width];
+    for (y, row) in (top..bottom).zip(rgba.chunks_exact_mut(width * 4)) {
+        if y & 255 == 0 {
+            crate::fill::check_cancel(cancel)?;
+        }
+        inside.fill(0.0);
+        edge.fill(0.0);
+        let at = y as f64 + 0.5;
+        for panel in panels {
+            let open = span(panel, right, at, -border - 0.5);
+            let reach = span(panel, right, at, 0.5);
+            for x in reach.start.max(left)..reach.end {
+                if open.contains(&x) {
+                    inside[x - left] = 1.0;
                     continue;
                 }
-                let paper = self.cover.unwrap_or(self.color);
-                for i in 0..3 {
-                    let mixed = f64::from(self.color[i]) * line + f64::from(paper[i]) * cover;
-                    pixel[i] = (mixed / (line + cover)).round() as u8;
-                }
-                pixel[3] = (alpha * 255.0).round() as u8;
+                let out = outside(panel, x as f64 + 0.5, at);
+                let whole = (0.5 - out).clamp(0.0, 1.0);
+                inside[x - left] += whole;
+                edge[x - left] += whole - (0.5 - out - border).clamp(0.0, 1.0);
             }
         }
-        Ok(rgba)
+        for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+            let line = edge[x].min(1.0);
+            let cover = look.cover.map_or(0.0, |_| (1.0 - inside[x]).max(0.0));
+            let alpha = (line + cover).min(1.0);
+            if alpha <= 0.0 {
+                continue;
+            }
+            let paper = look.cover.unwrap_or(look.color);
+            for i in 0..3 {
+                let mixed = f64::from(look.color[i]) * line + f64::from(paper[i]) * cover;
+                pixel[i] = (mixed / (line + cover)).round() as u8;
+            }
+            pixel[3] = (alpha * 255.0).round() as u8;
+        }
     }
+    Ok(rgba)
 }
 
 /// A panel's edges as `[a, b, c]`: `a x + b y + c` is how far a point lies
 /// outside that edge.
-type Edges = [[f64; 3]; 4];
+pub(crate) type Edges = Vec<[f64; 3]>;
 
-fn edges(quad: &Quad) -> Edges {
-    std::array::from_fn(|i| {
-        let (p, q) = (quad[i], quad[(i + 1) % 4]);
-        let run = [q[0] - p[0], q[1] - p[1]];
-        let long = run[0].hypot(run[1]).max(1e-9);
-        let out = [run[1] / long, -run[0] / long];
-        [out[0], out[1], -(out[0] * p[0] + out[1] * p[1])]
-    })
+pub(crate) fn edges(corners: &[[f64; 2]]) -> Edges {
+    let next = corners.iter().cycle().skip(1);
+    corners
+        .iter()
+        .zip(next)
+        .map(|(p, q)| {
+            let run = [q[0] - p[0], q[1] - p[1]];
+            let long = run[0].hypot(run[1]).max(1e-9);
+            let out = [run[1] / long, -run[0] / long];
+            [out[0], out[1], -(out[0] * p[0] + out[1] * p[1])]
+        })
+        .collect()
 }
 
 /// How far a point lies outside a panel; negative inside it.
-fn outside(panel: &Edges, x: f64, y: f64) -> f64 {
+pub(crate) fn outside(panel: &[[f64; 3]], x: f64, y: f64) -> f64 {
     panel
         .iter()
         .map(|[a, b, c]| a * x + b * y + c)
@@ -803,7 +832,7 @@ fn outside(panel: &Edges, x: f64, y: f64) -> f64 {
 
 /// The pixels of row `y` whose middles lie less than `reach` outside every
 /// edge of a panel.
-fn span(panel: &Edges, width: usize, y: f64, reach: f64) -> std::ops::Range<usize> {
+pub(crate) fn span(panel: &[[f64; 3]], width: usize, y: f64, reach: f64) -> std::ops::Range<usize> {
     let (mut from, mut to) = (0.0, width as f64);
     for [a, b, c] in panel {
         let room = reach - (b * y + c);
@@ -823,8 +852,8 @@ fn span(panel: &Edges, width: usize, y: f64, reach: f64) -> std::ops::Range<usiz
 }
 
 /// Coverage of one panel, `inset` pixels in from its edges.
-fn panel_mask(
-    quad: &Quad,
+pub(crate) fn panel_mask(
+    quad: &[[f64; 2]],
     [width, height]: [usize; 2],
     inset: f64,
     cancel: Option<&AtomicBool>,
@@ -868,6 +897,12 @@ fn panel_mask(
     Ok(mask)
 }
 
+/// How far inside a panel its folder's mask ends: under the middle of the
+/// border.
+pub(crate) fn mask_inset(border: f64) -> f64 {
+    (border.round() / 2.0).floor()
+}
+
 /// A folder for each panel, first panel on top, each holding an empty layer
 /// to draw on. Its mask ends under the middle of the border.
 fn panel_folders(
@@ -875,7 +910,7 @@ fn panel_folders(
     canvas: [usize; 2],
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Layer>, String> {
-    let middle = (layout.border.round() / 2.0).floor();
+    let middle = mask_inset(layout.border);
     let mut out = Vec::new();
     for (n, quad) in layout.quads(canvas).iter().enumerate().rev() {
         let mut coverage = panel_mask(quad, canvas, middle, cancel)?;
@@ -996,6 +1031,7 @@ pub fn add(
     );
     layer.id = id;
     layer.pixels = rgba.into();
+    layer.panels = Some(Box::new(crate::panel_page::Page::new(layout, canvas)));
     doc.layers.push(layer);
     // From the top: the borders, the first panel's folder, its art.
     doc.active = doc.layers.len() - if layout.folders { 3 } else { 1 };
