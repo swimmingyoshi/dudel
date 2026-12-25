@@ -649,9 +649,13 @@ These wait for tester feedback or for a reason to do them:
 
 ## Known gaps in imports and exports
 
-- PSD: knockout, CMYK adjustment layers, color lookup layers, Hue/Saturation
-  range blending, shape strokes under an effect stroke, mask link state and
-  PSB export. Not yet checked against PSDs saved by Krita.
+- PSD: knockout that shows through, CMYK adjustment layers, several
+  Hue/Saturation ranges changing saturation together, shape strokes under an
+  effect stroke, and mask link state (where a PSD stores it is unknown).
+  Color lookup layers and PSB export were added 2026-12-25: import matches
+  Photoshop's saved images, and psd-tools opens the exports, but they are not
+  yet opened in Photoshop itself. Not yet checked against PSDs saved by
+  Krita.
 - CSP: full-size pixel comparison against saved previews; glow alpha over partly
   transparent backdrops.
 - Vector lines: miter joins are drawn round and stroke anti-aliasing is

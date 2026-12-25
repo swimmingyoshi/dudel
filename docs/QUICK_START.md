@@ -972,7 +972,8 @@ last export to the same file with the same settings. **Export vector lines as SV
 writes each line of the shown vector layers as a path for Illustrator or Inkscape;
 raster layers, masks, effects and brush texture are left out. **Export Photoshop
 document (.psd)** keeps the layers, folders, masks and adjustment layers for
-Photoshop and other editors, with layer effects as editable layer styles.
+Photoshop and other editors, with layer effects as editable layer styles. Choose
+the `.psb` type for Photoshop's large document format.
 **Export PSD for Live2D** draws the effects into
 layers instead, since Live2D Cubism ignores layer styles.
 Export creates a copy;

@@ -19,7 +19,7 @@ changes and [the release decision](release/RELEASE_DECISION.md) for packaged-bui
 | Theme `.dudeltheme` | Yes | Yes | Workspace theme colors; separate from artwork |
 | Presets `.dudelpresets` | Yes (File > Import > Presets and templates) | Yes (File > Export > Presets and templates) | Your paper and material presets, canvas templates, texture graphs and gradients, papers made from pictures included; checked whole on reading. Separate from artwork |
 | 3D models (GLB, glTF, OBJ, binary FBX 2011 and later, STL, PLY) | File > Import > 3D model, File > Open, or drop the file | Inside projects that use them | Shapes, colors, the first texture layout and color textures (PNG, JPEG, WebP, BMP, GIF), read only from the model's folder and below it. No bones, poses or animation, and no Draco or meshopt compression. STL and PLY are read with Z up and have no parts. Kept in a project once each, in Dudel's own compact form, for 3D layers and the 3D window. Checked against files exported from Blender 4.2; Maya, 3ds Max and ZBrush files not yet tried |
-| Photoshop `.psd` | RGB, grayscale, CMYK and Lab layers at 8, 16 and 32 bits; indexed, bitmap, duotone and multichannel images | 8-bit RGB layered export | Import: layers, groups, artboards, masks, vector shapes, gradient and pattern fills, layer effects and adjustment layers; saved composite for other features. Export: layers, folders, masks, blend modes, opacity, clipping, visibility, locks, adjustment layers, layer effects (editable styles, or drawn as layers for Live2D) and the flattened image |
+| Photoshop `.psd`, `.psb` | RGB, grayscale, CMYK and Lab layers at 8, 16 and 32 bits; indexed, bitmap, duotone and multichannel images | 8-bit RGB layered export, as PSD or PSB | Import: layers, groups, artboards, masks, vector shapes, gradient and pattern fills, layer effects and adjustment layers; saved composite for other features. Export: layers, folders, masks, blend modes, opacity, clipping, visibility, locks, adjustment layers, layer effects (editable styles, or drawn as layers for Live2D) and the flattened image |
 | Indexed `.didx` | Experimental opt-in | Experimental opt-in | Development format; use ordinary `.dudel` for normal work |
 
 Native saves use v4, v5 when layer masks are present, or v6 when layer effects,
@@ -173,7 +173,11 @@ change saturation together. Color balance, vibrance, black & white, photo filter
 (RGB, Lab or XYZ colors), channel mixer and selective color import too, but no
 reference implementation measures them, so they are Dudel's own approximations: the
 psd-tools single-layer files and the ag-psd adjustment stack match, while strong
-settings can differ from Photoshop. Color lookup (3D LUT) layers, and the color-only
+settings can differ from Photoshop. Color lookup (3D LUT) layers import with the
+table stored in the file: a device link or abstract profile, or `.cube`, `.3dl` or
+`.look` text. In psd-tools' three color lookup files every pixel is within one level
+of Photoshop's saved image. Tables over 65 entries a side are resampled; 1D and
+damaged tables, lookup layers with no table chosen, and the color-only
 kinds on grayscale documents, are left out and named in Import details. Imported adjustment layers are ordinary Dudel adjustment layers:
 their settings open in the Adjustment window. Hue/saturation color ranges and
 gradient-map middle stops are editable; Levels includes a histogram. The Layer
@@ -204,7 +208,9 @@ for the flattened image), a writer that flattened onto white without a backgroun
 and two small pass-through/fill cases. The rest fall back to the flattened image.
 Counted again 2026-11-02 after 32-bit, color mode, artboard and pattern fill support:
 83 of 89 ag-psd files and 273 of 316 psd-tools files open without falling back
-(PSD and PSB). Most remaining fallbacks are knockout groups, CMYK files with
+(PSD and PSB). A layer with
+knockout imports with its layers when the knockout changes nothing (Normal mode, 100%
+fill, no effects). Most remaining fallbacks are knockout that shows through, CMYK files with
 adjustment layers, noise gradients, Blend If and dashed strokes.
 
 Artboards become folders: a mask shows only the artboard's area and a layer named
@@ -239,7 +245,9 @@ Failed, canceled and stale background loads preserve current artwork.
 Native vector layers export their rendered pixels; PSD export does not preserve
 Dudel's stroke recordings. Keep a `.dudel` project for editable native strokes.
 
-**File > Export > Export Photoshop document** writes an 8-bit RGB PSD with every
+**File > Export > Export Photoshop document** writes an 8-bit RGB PSD, or a PSB
+(Photoshop's large document format) when you choose that type or type a `.psb`
+filename, with every
 layer and folder bottom first, as Photoshop does: names (Unicode), blend modes,
 opacity, clipping, visibility, transparency and pixel locks, open or closed
 folders (pass-through included), and layer masks (disabled ones stay disabled).
