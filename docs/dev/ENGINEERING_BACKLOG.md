@@ -474,9 +474,15 @@ Measured with a 200 px brush on a 3000 x 2000 canvas, release build
 
 - [x] **Wet brush lag** (section 1): the owner confirmed it feels much
       better on 2026-11-13.
-- [ ] **Planning a drying step** takes 34 to 100 ms on a 2-megapixel wash. It
-      runs in the background now, so the window stays smooth, but the wash
-      dries slowly. `wet::plan` allocates five buffers per 32 px tile.
+- [x] **Planning a drying step** took 34 to 100 ms on a 2-megapixel wash, so
+      a big wash dried slowly though the window stayed smooth. Since
+      2026-12-25 about 10 ms on a plain layer and 35 ms on watercolor, with
+      the same pixels and water to the bit: `wet_tile.rs` works a row at a
+      time in small branch-free functions the compiler can vectorize
+      (rounding was a call per value), and rows where nothing can move are
+      copied. The pixel-by-pixel version stays in the tests as the reference
+      (`rows_dry_exactly_as_pixel_by_pixel`). What is left on watercolor is
+      mostly pigment mixing, below.
 - [x] **Thick paint relief** now works in row bands across cores and
       reads and writes a tile at a time (section 1, big brushes).
 - [ ] **Pigment mixing** is the remaining cost on watercolor and thick paint
@@ -669,7 +675,9 @@ Per dab, 300 px (pump, µs; last commit → now): Watercolor wash 3081 →
 
 ### Next, by expected gain (each needs the look comparison at 200%)
 
-- [ ] **Sleeping tiles while drying.** The profile shows a 300 px wash with
+- [ ] **Sleeping tiles while drying.** Less needed since 2026-12-25: a step
+      is 2.5 to 3.5x cheaper with no change to the look (section 2), and
+      sleeping would change it. The profile shows a 300 px wash with
       no paper changes the picture in only 2 of ~40 steps, and with paper in
       13; every step still works out every wet pixel (16 ms). A tile whose
       paint did not change last step, with no changed neighbor, could only
@@ -692,9 +700,9 @@ Per dab, 300 px (pump, µs; last commit → now): Watercolor wash 3081 →
       display tiles around a big dab are recomposited and uploaded every
       frame; uploading at most every other frame while far behind, or a
       lower-resolution live view of the dab area at small zoom.
-- [ ] **Plan step cost on watercolor/thick layers** is double plain (the
-      pigment arrivals check divides each neighbor's color back out);
-      compare in premultiplied space instead.
+- [x] **Plan step cost on watercolor/thick layers** was double plain: the
+      pigment arrivals check divided each neighbor's color back out. It now
+      compares the stored colors (2026-12-25, section 2).
 - [ ] **Optional GPU path** (owner, 2026-11-13: CPU first, GPU only as an
       extra): coverage, blur and drying are plain per-pixel functions over
       buffers and could be compute shaders, checked against the CPU result.

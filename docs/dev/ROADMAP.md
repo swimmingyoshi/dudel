@@ -24,7 +24,9 @@ Needs a before-and-after comparison, so strokes keep their look
 ([backlog](ENGINEERING_BACKLOG.md) §7 and §8):
 
 - [ ] Dab stamps for big wet brushes.
-- [ ] Sleeping tiles while paint dries.
+- [x] Faster drying: big washes are worked out 2.5 to 3.5 times as fast,
+      with the same pixels, so tiles need not sleep (which would change the
+      look).
 - [ ] Smaller display updates for pixel strokes.
 
 Ready to build:

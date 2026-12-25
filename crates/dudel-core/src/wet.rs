@@ -7,16 +7,15 @@
 //! Only wet 32 px tiles are stored and processed, so a dry canvas costs
 //! nothing and a drying stroke costs in proportion to its wet area. This is
 //! stage three of the canvas material plan.
+use crate::wet_tile::{Step, TileStep, Tiles};
 use crate::{document::Document, document::LayerId};
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 pub const TILE: usize = 32;
 /// Simulation steps per second while paint dries.
 pub const RATE: f32 = 30.0;
 /// Seconds for full water to dry on paper of middling absorbency.
 const DRY_SECONDS: f32 = 3.0;
-/// Below this a pixel counts as dry.
-const DRY: f32 = 0.01;
 
 /// When wet paint dries. Saved with the project.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -57,12 +56,6 @@ impl Drying {
         }
     }
 }
-
-/// Wet tiles by tile column and row, each 32 x 32 water values.
-type Tiles = HashMap<(u32, u32), Box<[f32]>>;
-/// One tile's drying result: its new pixels, its water, whether any water
-/// is left, and whether any pixel changed.
-type TileStep = (Vec<[u8; 4]>, Box<[f32]>, bool, bool);
 
 /// Everything one drying step reads, copied cheaply (pixels and water are
 /// shared until written), so the step can be worked out on another thread.
@@ -288,16 +281,9 @@ pub fn inputs(doc: &mut Document) -> Option<Inputs> {
     })
 }
 
-/// Tests: work every tile out in full, to check the quiet shortcut against.
+/// Tests: work every tile out pixel by pixel, to check the quick way against.
 #[cfg(test)]
 static FULL_STEPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-fn full_steps() -> bool {
-    #[cfg(test)]
-    return FULL_STEPS.load(std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(test))]
-    false
-}
 
 /// Steps of `RATE` a full wash takes to dry on this paper.
 pub fn steps_to_dry(paper: Option<crate::paper::Paper>) -> f32 {
@@ -335,193 +321,37 @@ fn plan_layer(
     height: usize,
     evaporation: f32,
     mobility: f32,
-    (along_x, along_y): (f32, f32),
+    along: (f32, f32),
     inputs: LayerInputs,
 ) -> (Vec<(u32, u32)>, Vec<TileStep>) {
     let LayerInputs {
         ref pixels,
         ref tiles,
         alpha_locked,
-        flow: (carry, push),
+        flow,
         pigment,
         ..
     } = inputs;
     let keys: Vec<(u32, u32)> = tiles.keys().copied().collect();
     // Every tile is computed from the state before the step, then written.
+    let plan = Step {
+        width,
+        height,
+        evaporation,
+        mobility,
+        along,
+        flow,
+        alpha_locked,
+        pigment,
+        pixels,
+        tiles,
+    };
     let step = |key: (u32, u32)| -> TileStep {
-        let (left, top) = (key.0 as usize * TILE, key.1 as usize * TILE);
-        let (right, bottom) = ((left + TILE).min(width), (top + TILE).min(height));
-        // The tile with a one-pixel border, premultiplied.
-        let (bl, bt) = (left.saturating_sub(1), top.saturating_sub(1));
-        let (br, bb) = ((right + 1).min(width), (bottom + 1).min(height));
-        let (bw, bh) = (br - bl, bb - bt);
-        let bytes = pixels.region(width, [bl, bt, br, bb]);
-        // Premultiplied once; every pixel is read up to five times.
-        let lifted: Vec<[f32; 4]> = bytes
-            .chunks_exact(4)
-            .map(|p| {
-                let a = f32::from(p[3]) / 255.0;
-                [
-                    f32::from(p[0]) * a,
-                    f32::from(p[1]) * a,
-                    f32::from(p[2]) * a,
-                    f32::from(p[3]),
-                ]
-            })
-            .collect();
-        debug_assert_eq!(lifted.len(), bw * bh);
-        let around = |x: usize, y: usize| lifted[(y - bt) * bw + (x - bl)];
-        // Water over the same bordered area: a few tile lookups per row
-        // instead of one per neighbor.
-        let mut damp = vec![0.0f32; bw * bh];
-        for y in bt..bb {
-            let mut x = bl;
-            while x < br {
-                let count = (TILE - x % TILE).min(br - x);
-                if let Some(t) = tiles.get(&((x / TILE) as u32, (y / TILE) as u32)) {
-                    let from = (y % TILE) * TILE + x % TILE;
-                    let to = (y - bt) * bw + (x - bl);
-                    damp[to..to + count].copy_from_slice(&t[from..from + count]);
-                }
-                x += count;
-            }
+        #[cfg(test)]
+        if FULL_STEPS.load(std::sync::atomic::Ordering::Relaxed) {
+            return plan.reference(key);
         }
-        let tile = &tiles[&key];
-        // Paint the same everywhere here and in the border has nowhere to
-        // move: only the water changes. On a watercolor layer the water must
-        // be even too, as its flow carries paint. The middle of a flat wash,
-        // and water on bare paper, take this way.
-        let quiet = !full_steps() && {
-            let first = &bytes[..4];
-            bytes.chunks_exact(4).all(|p| p == first)
-                && ((carry == 0.0 && push == 0.0) || damp.iter().all(|w| *w == damp[0]))
-        };
-        let mut out = Vec::with_capacity((right - left) * (bottom - top));
-        let mut water = vec![0.0f32; TILE * TILE].into_boxed_slice();
-        let mut wet = false;
-        let mut changed = false;
-        for y in top..bottom {
-            for x in left..right {
-                let w = tile[(y - top) * TILE + (x - left)];
-                let here = around(x, y);
-                let mut moved = [0.0f32; 4];
-                // Paint arriving from each neighbor, for mixing as pigment.
-                let mut arrivals = [[0.0f32; 4]; 8];
-                let mut arrived = 0;
-                let mut water_flow = 0.0;
-                for (dx, dy, weight) in [
-                    (-1i64, 0i64, along_x),
-                    (1, 0, along_x),
-                    (0, -1, along_y),
-                    (0, 1, along_y),
-                ] {
-                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
-                    if nx < 0 || ny < 0 || nx >= width as i64 || ny >= height as i64 {
-                        continue;
-                    }
-                    let wn = damp[(ny as usize - bt) * bw + (nx as usize - bl)];
-                    if quiet {
-                        water_flow += 0.04 * weight * (wn - w);
-                        continue;
-                    }
-                    // Paint moves only where both sides are wet, the same
-                    // amount each way, so none is made or lost.
-                    let rate = mobility * weight * w.min(wn);
-                    if rate > 0.0 {
-                        let there = around(nx as usize, ny as usize);
-                        for c in 0..4 {
-                            moved[c] += rate * (there[c] - here[c]);
-                        }
-                        arrivals[arrived] = there.map(|v| v * rate);
-                        arrived += 1;
-                        // Carried by the flow: out to a drier wet neighbor,
-                        // in from a wetter one. Each pair computes the same
-                        // amount from both sides, so paint is conserved.
-                        let gap = w - wn;
-                        // Capped so a pixel never sends out more than half
-                        // its paint in one step, and to what the receiver
-                        // has room for (shared by its four neighbors): paint
-                        // past full coverage would be lost, thinning paint
-                        // under a wash until the canvas showed as a pale rim.
-                        let (from, receiver) = if gap > 0.0 {
-                            (&here, &there)
-                        } else {
-                            (&there, &here)
-                        };
-                        let mut flow = (weight * gap.abs() * (carry + push * gap.abs())).min(0.12);
-                        let room = (255.0 - receiver[3]).max(0.0) / 4.0;
-                        if flow * from[3] > room {
-                            flow = room / from[3];
-                        }
-                        if flow > 0.0 {
-                            let sign = if gap > 0.0 { -1.0 } else { 1.0 };
-                            for c in 0..4 {
-                                moved[c] += sign * flow * from[c];
-                            }
-                            if gap < 0.0 {
-                                arrivals[arrived] = there.map(|v| v * flow);
-                                arrived += 1;
-                            }
-                        }
-                    }
-                    water_flow += 0.04 * weight * (wn - w);
-                }
-                let mut pixel = [0u8; 4];
-                let alpha = (here[3] + moved[3]).clamp(0.0, 255.0);
-                if quiet {
-                    let p = &bytes[((y - bt) * bw + (x - bl)) * 4..][..4];
-                    pixel.copy_from_slice(p);
-                } else if alpha >= 0.5 {
-                    let scale = 255.0 / alpha;
-                    for c in 0..3 {
-                        pixel[c] = ((here[c] + moved[c]) * scale).round().clamp(0.0, 255.0) as u8;
-                    }
-                    pixel[3] = alpha.round() as u8;
-                    // Different paint running in mixes as pigment does: what
-                    // stays here, then each neighbor's paint in turn.
-                    let straight = |v: &[f32; 4]| {
-                        let a = v[3] / 255.0;
-                        [0, 1, 2].map(|c| (v[c] / a).round().clamp(0.0, 255.0) as u8)
-                    };
-                    let own = (pigment && here[3] >= 0.5).then(|| straight(&here));
-                    if let Some(own) = own
-                        && arrivals[..arrived].iter().any(|a| {
-                            a[3] >= 0.05 && {
-                                let theirs = straight(a);
-                                (0..3).any(|c| theirs[c].abs_diff(own[c]) > 4)
-                            }
-                        })
-                    {
-                        let incoming: f32 = arrivals[..arrived].iter().map(|a| a[3]).sum();
-                        let mut held = (alpha - incoming).max(0.0);
-                        let mut color = own;
-                        for arrival in &arrivals[..arrived] {
-                            if arrival[3] < 0.05 {
-                                continue;
-                            }
-                            held += arrival[3];
-                            color =
-                                crate::pigment::mix(color, straight(arrival), arrival[3] / held);
-                        }
-                        pixel[..3].copy_from_slice(&color);
-                    }
-                } else {
-                    // Clear: keep the hidden color.
-                    let p = &bytes[((y - bt) * bw + (x - bl)) * 4..][..4];
-                    pixel = [p[0], p[1], p[2], 0];
-                }
-                if alpha_locked {
-                    pixel[3] = bytes[((y - bt) * bw + (x - bl)) * 4 + 3];
-                }
-                changed |= pixel[..] != bytes[((y - bt) * bw + (x - bl)) * 4..][..4];
-                out.push(pixel);
-                let w = (w + water_flow - evaporation).max(0.0);
-                let w = if w < DRY { 0.0 } else { w.min(1.0) };
-                wet |= w > 0.0;
-                water[(y - top) * TILE + (x - left)] = w;
-            }
-        }
-        (out, water, wet, changed)
+        plan.tile(key)
     };
     // Large wet areas use the worker pool; small ones are not worth the handoff.
     let results: Vec<TileStep> = if keys.len() >= 24 {
@@ -555,19 +385,23 @@ pub fn commit_tiles(
             doc.wet.layers.retain(|(id, _)| *id != layer);
             continue;
         };
-        let mut next: HashMap<(u32, u32), Box<[f32]>> = HashMap::with_capacity(keys.len());
+        let mut next = Tiles::with_capacity(keys.len());
         {
             let mut writer = doc.layers[index].pixels.writer();
-            for (key, (out, water, wet, changed)) in keys.iter().zip(results) {
+            for (key, tile) in keys.iter().zip(results) {
                 let (left, top) = (key.0 as usize * TILE, key.1 as usize * TILE);
                 let (right, bottom) = ((left + TILE).min(width), (top + TILE).min(height));
-                if changed {
-                    writer.write_region(width, [left, top, right, bottom], out.as_flattened());
+                if !tile.pixels.is_empty() {
+                    writer.write_region(
+                        width,
+                        [left, top, right, bottom],
+                        tile.pixels.as_flattened(),
+                    );
                     crate::render_region::include(&mut damage, [left, top, right, bottom]);
                     changed_tile([left, top, right, bottom]);
                 }
-                if wet {
-                    next.insert(*key, water);
+                if tile.wet {
+                    next.insert(*key, tile.water);
                 }
             }
         }
