@@ -167,6 +167,9 @@ pub struct ToolPrefs {
     pub picker_current_layer: bool,
     #[serde(default)]
     pub picker_average: PickerAverage,
+    /// The color quick mask lays over what is not selected, once chosen.
+    #[serde(default)]
+    pub quick_mask_tint: Option<[u8; 3]>,
     /// Shapes for the Brush and Eraser, and hold to snap.
     #[serde(default)]
     pub shapes: crate::shape_stroke::Options,

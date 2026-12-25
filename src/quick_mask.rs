@@ -5,6 +5,15 @@ use crate::{Dudel, document::LayerId};
 use dudel_core::quick_mask as core;
 pub(crate) use dudel_core::quick_mask::*;
 
+/// Tints to choose from with one click. Red hides on red art.
+const TINTS: [(&str, [u8; 3]); 5] = [
+    ("Red", core::TINT),
+    ("Green", [30, 190, 70]),
+    ("Blue", [40, 100, 255]),
+    ("Magenta", [235, 40, 220]),
+    ("Yellow", [250, 215, 0]),
+];
+
 /// What leaving quick mask puts back.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Return {
@@ -56,7 +65,11 @@ impl Dudel {
             mask_colors: self.mask_colors,
         };
         if self.dispatch_document_edit(
-            crate::document_edits::Edit::QuickMask(core::Step::Enter { layer, mask }),
+            crate::document_edits::Edit::QuickMask(core::Step::Enter {
+                layer,
+                mask,
+                tint: self.quick_mask_tint,
+            }),
             "Quick mask: paint to select, erase to deselect · Q to finish",
             "Quick mask unchanged",
         ) {
@@ -107,6 +120,7 @@ impl Dudel {
         let Some(index) = self.quick_mask_index() else {
             return;
         };
+        self.tint_quick_mask(index);
         let layer = &self.doc.layers[index];
         let Some(mask) = layer.mask.as_ref().map(|m| m.id) else {
             return;
@@ -123,6 +137,39 @@ impl Dudel {
             self.mask_focus = focus;
             self.last_stroke_end = None;
         }
+    }
+    /// Show the chosen tint, also on a quick mask that undo brought back in
+    /// an older one. The tint is only how the selection looks: no undo step,
+    /// and the project does not count as changed.
+    fn tint_quick_mask(&mut self, index: usize) {
+        let color = self.quick_mask_tint;
+        if self.history.has_pending_stroke() || self.doc.layers[index].pixels.rgba(0)[..3] == color
+        {
+            return;
+        }
+        // The last action is finished first, so the tint does not join it.
+        self.history.settle(&self.doc);
+        if core::retint(&mut self.doc, index, color) {
+            self.dirty = true;
+            self.dirty_region = Default::default();
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+    fn quick_mask_tints_ui(&mut self, ui: &mut crate::egui::Ui) {
+        ui.label("Tint");
+        ui.horizontal(|ui| {
+            for (name, color) in TINTS {
+                let chosen = self.quick_mask_tint == color;
+                if crate::workspace::color_swatch(ui, color, chosen)
+                    .on_hover_text(format!("{name} tint"))
+                    .clicked()
+                {
+                    self.quick_mask_tint = color;
+                }
+            }
+            ui.color_edit_button_srgb(&mut self.quick_mask_tint)
+                .on_hover_text("Any color, to stand out from the artwork");
+        });
     }
     /// The color panel while quick mask is open: how strongly to select.
     pub(crate) fn quick_mask_palette_ui(&mut self, ui: &mut crate::egui::Ui) {
@@ -152,7 +199,8 @@ impl Dudel {
         {
             self.mask_colors[0] = core::DESELECT - (percent * 255.0 / 100.0).round() as u8;
         }
-        ui.label("The brush selects; the eraser deselects. Red is not selected.");
+        self.quick_mask_tints_ui(ui);
+        ui.label("The brush selects; the eraser deselects. The tinted part is not selected.");
         let finish = self.shortcuts.label(crate::commands::Action::QuickMask);
         if ui
             .button(if finish.is_empty() {

@@ -333,7 +333,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "selection.quick_mask",
         "Quick mask",
         "Q",
-        "selection paint brush red overlay mask edit",
+        "selection paint brush red tint color overlay mask edit",
         Action::QuickMask
     ),
     command!(

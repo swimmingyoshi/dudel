@@ -2306,6 +2306,24 @@ impl Workspace {
             self.frame(vec![]);
         }
     }
+    /// The middle of the visible rectangle filled with `color`.
+    fn filled(&self, color: egui::Color32) -> egui::Pos2 {
+        fn find(shape: &egui::Shape, color: egui::Color32, clip: egui::Rect) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Rect(rect) if rect.fill == color => {
+                    let visible = rect.rect.intersect(clip);
+                    visible.is_positive().then(|| visible.center())
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, color, clip)),
+                _ => None,
+            }
+        }
+        self.output
+            .shapes
+            .iter()
+            .find_map(|shape| find(&shape.shape, color, shape.clip_rect))
+            .unwrap_or_else(|| panic!("nothing is filled with {color:?}"))
+    }
     /// The topmost visible `wanted` text inside `area`.
     fn text_in(&self, wanted: &str, area: egui::Rect) -> egui::Pos2 {
         fn collect(shape: &egui::Shape, wanted: &str, clip: egui::Rect, out: &mut Vec<egui::Pos2>) {
@@ -7612,6 +7630,91 @@ fn quick_mask_paints_the_selection_and_never_reaches_a_saved_file() {
     w.app.redo();
     w.finish_geometry();
     assert!(!w.app.quick_mask_on() && w.app.doc.selection_mask.is_some());
+}
+
+#[test]
+fn quick_mask_tint_changes_at_once_and_stays_out_of_undo_and_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Tint.dudel");
+    let mut w = shape_workspace();
+    w.app.inspector_override = Some(true);
+    w.app.brush.size = 20.0;
+    w.app.set_selection(Some(crate::selection::Selection {
+        left: 100,
+        top: 100,
+        right: 200,
+        bottom: 200,
+    }));
+    w.finish_geometry();
+    w.key(egui::Key::Q, Default::default());
+    w.finish_geometry();
+    let stroke: Vec<[f32; 2]> = (0..=10).map(|i| [300.0 + 10.0 * i as f32, 300.0]).collect();
+    w.pen_path(&stroke, true);
+    w.pen_lift([400.0, 300.0]);
+    w.finish_geometry();
+    w.app.save_to(path.clone(), None);
+    finish_jobs(&mut w.app);
+    w.settle();
+    let seen = |w: &Workspace, x: usize, y: usize| {
+        let doc = &w.app.doc;
+        doc.composite_rgba_pixel(y * doc.width + x).map(i32::from)
+    };
+    let mask = |w: &Workspace| -> Vec<u8> {
+        let doc = &w.app.doc;
+        let mask = &doc.layers.last().unwrap().mask.as_ref().unwrap().coverage;
+        (0..doc.width * doc.height)
+            .map(|i| mask.at(i % doc.width, i / doc.width))
+            .collect()
+    };
+    let [r, g, b, _] = seen(&w, 600, 500);
+    assert!(r > g + 60 && r > b + 60, "red until chosen: {r} {g} {b}");
+    let (steps, before) = (w.app.history.steps(), mask(&w));
+    assert!(!w.app.modified, "saved");
+
+    // The Blue swatch in the color panel.
+    w.click(w.filled(egui::Color32::from_rgb(40, 100, 255)));
+    w.settle();
+    let [r, g, b, _] = seen(&w, 600, 500);
+    assert!(b > r + 60 && b > g + 30, "blue at once: {r} {g} {b}");
+    assert_eq!(seen(&w, 150, 150)[..3], [255; 3], "selected stays clear");
+    assert!(mask(&w) == before, "the selection is the same");
+    assert_eq!(w.app.history.steps(), steps, "no undo step");
+    assert!(!w.app.modified, "a tint is not a change to the project");
+
+    // Undoing past entering quick mask and back keeps the new tint.
+    w.app.undo();
+    w.app.undo();
+    w.finish_geometry();
+    assert!(!w.app.quick_mask_on());
+    w.app.redo();
+    w.app.redo();
+    w.finish_geometry();
+    w.settle();
+    assert!(w.app.quick_mask_on() && mask(&w) == before);
+    let [r, _, b, _] = seen(&w, 600, 500);
+    assert!(b > r + 60, "{r} {b}");
+
+    // Files hold neither the layer nor its tint; the settings keep it.
+    w.app.save_to(path.clone(), None);
+    finish_jobs(&mut w.app);
+    let saved = crate::storage::load_project(&path).unwrap();
+    assert_eq!(saved.layers.len(), w.app.doc.layers.len() - 1);
+    let kept = w.app.encode_preferences().unwrap();
+    let mut next = Dudel::default();
+    assert_eq!(next.quick_mask_tint, crate::quick_mask::TINT);
+    next.apply_preferences(crate::preferences::Preferences::decode(&kept).unwrap());
+    assert_eq!(next.quick_mask_tint, [40, 100, 255]);
+    // Settings from before the choice are red.
+    let old = kept.replace("\"quick_mask_tint\":[40,100,255],", "");
+    assert_ne!(old, kept);
+    next.apply_preferences(crate::preferences::Preferences::decode(&old).unwrap());
+    assert_eq!(next.quick_mask_tint, crate::quick_mask::TINT);
+
+    w.key(egui::Key::Q, Default::default());
+    w.finish_geometry();
+    let mask = w.app.doc.selection_mask.clone().expect("a selection");
+    assert_eq!((mask.at(150, 150), mask.at(350, 300)), (255, 255));
+    assert_eq!(mask.at(600, 500), 0);
 }
 
 #[test]

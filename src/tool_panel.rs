@@ -424,7 +424,7 @@ impl Dudel {
                                     on || self.doc.animation.is_none(),
                                     egui::Button::new("Quick mask").selected(on),
                                 )
-                                .on_hover_text(self.command_hint(crate::commands::Action::QuickMask, "Paint the selection with any brush: red is not selected"))
+                                .on_hover_text(self.command_hint(crate::commands::Action::QuickMask, "Paint the selection with any brush: the tinted part is not selected"))
                                 .on_disabled_hover_text(crate::quick_mask::ANIMATION_BLOCKER)
                                 .clicked()
                             {

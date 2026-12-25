@@ -377,6 +377,21 @@ fn menu_item(ui: &mut egui::Ui, label: &str, shortcut: &str, enabled: bool) -> b
     clicked
 }
 
+/// A small square of `color` to choose it by, outlined when `chosen`.
+pub(crate) fn color_swatch(ui: &mut egui::Ui, color: [u8; 3], chosen: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+    ui.painter()
+        .rect_filled(rect.shrink(2.0), 3.0, color32(color));
+    let outline = if chosen {
+        ui.visuals().selection.stroke
+    } else {
+        ui.visuals().widgets.inactive.bg_stroke
+    };
+    ui.painter()
+        .rect_stroke(rect.shrink(1.0), 4.0, outline, egui::StrokeKind::Inside);
+    response
+}
+
 /// Overlapping main/secondary chips; clicking swaps them.
 pub(crate) fn color_chips(
     ui: &mut egui::Ui,

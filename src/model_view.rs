@@ -1296,16 +1296,7 @@ fn layout_colors_ui(view: &mut ModelView, ui: &mut egui::Ui) {
     for (name, [r, g, b]) in LAYOUT_COLORS {
         let color = egui::Color32::from_rgba_unmultiplied(r, g, b, current.a());
         let chosen = current == color;
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
-        ui.painter()
-            .rect_filled(rect.shrink(2.0), 3.0, egui::Color32::from_rgb(r, g, b));
-        let outline = if chosen {
-            ui.visuals().selection.stroke
-        } else {
-            ui.visuals().widgets.inactive.bg_stroke
-        };
-        ui.painter()
-            .rect_stroke(rect.shrink(1.0), 4.0, outline, egui::StrokeKind::Inside);
+        let response = crate::workspace::color_swatch(ui, [r, g, b], chosen);
         if response.on_hover_text(format!("{name} lines")).clicked() {
             view.layout_color = Some(color);
         }

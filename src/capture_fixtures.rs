@@ -956,6 +956,7 @@ pub(crate) fn prepare(
             bottom: h * 3 / 4,
         }));
         app.flush_render_queue();
+        app.quick_mask_tint = [40, 100, 255];
         app.enter_quick_mask();
         app.flush_render_queue();
     }

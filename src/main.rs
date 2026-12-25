@@ -299,6 +299,8 @@ struct Dudel {
     /// mask is open (also when undo brings it back).
     quick_masks: Vec<document::LayerId>,
     quick_mask_return: Option<quick_mask::Return>,
+    /// The color quick mask lays over what is not selected.
+    quick_mask_tint: [u8; 3],
     /// Where the Clone brush copies from in this project.
     clone_source: clone_source::CloneSource,
     /// Redraw/source invalidation uses `revision`; these tokens identify only
@@ -712,6 +714,7 @@ impl Default for Dudel {
             mask_focus: None,
             quick_masks: Vec::new(),
             quick_mask_return: None,
+            quick_mask_tint: quick_mask::TINT,
             clone_source: Default::default(),
             stroke_preview: None,
             geometry_preview: None,
@@ -1142,6 +1145,7 @@ impl Dudel {
         self.picker_skips_references = p.tools.picker_skips_references;
         self.picker_current_layer = p.tools.picker_current_layer;
         self.picker_average = p.tools.picker_average;
+        self.quick_mask_tint = p.tools.quick_mask_tint.unwrap_or(quick_mask::TINT);
         self.shapes = p.tools.shapes;
         if let Some(eraser) = p.tools.eraser.filter(|e| e.validate().is_ok()) {
             self.eraser_brush = eraser;
@@ -1217,6 +1221,8 @@ impl Dudel {
                 picker_skips_references: self.picker_skips_references,
                 picker_current_layer: self.picker_current_layer,
                 picker_average: self.picker_average,
+                quick_mask_tint: Some(self.quick_mask_tint)
+                    .filter(|tint| *tint != quick_mask::TINT),
                 shapes: self.shapes,
                 eraser: eraser.validate().is_ok().then(|| eraser.clone()),
             },
