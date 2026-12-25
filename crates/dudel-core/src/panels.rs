@@ -3,6 +3,7 @@
 //! in the paper's color, so art that runs past a panel's border is hidden.
 
 use crate::document::{Document, Layer, LayerId};
+use crate::layer_mask::{LayerMask, Mask};
 use std::sync::atomic::AtomicBool;
 
 /// Most rows on a page, and most panels in a row.
@@ -39,6 +40,9 @@ pub struct Layout {
     /// How far each gap between panels leans, row by row, likewise.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub panel_slants: Vec<Vec<f64>>,
+    /// Give each panel a folder whose mask hides art outside the panel.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub folders: bool,
 }
 
 /// Most a gap can lean either way, in degrees.
@@ -141,6 +145,7 @@ impl Default for Layout {
             widths: Vec::new(),
             row_slants: Vec::new(),
             panel_slants: Vec::new(),
+            folders: false,
         }
     }
 }
@@ -730,41 +735,7 @@ impl Layout {
     ) -> Result<Vec<u8>, String> {
         let [width, height] = canvas;
         let border = self.border.round();
-        // Each panel's edges as `[a, b, c]`: `a x + b y + c` is how far a
-        // point lies outside that edge.
-        let panels: Vec<[[f64; 3]; 4]> = self
-            .quads(canvas)
-            .iter()
-            .map(|quad| {
-                std::array::from_fn(|i| {
-                    let (p, q) = (quad[i], quad[(i + 1) % 4]);
-                    let run = [q[0] - p[0], q[1] - p[1]];
-                    let long = run[0].hypot(run[1]).max(1e-9);
-                    let out = [run[1] / long, -run[0] / long];
-                    [out[0], out[1], -(out[0] * p[0] + out[1] * p[1])]
-                })
-            })
-            .collect();
-        // The pixels of row `y` whose middles lie less than `reach` outside
-        // every edge of a panel.
-        let span = |panel: &[[f64; 3]; 4], y: f64, reach: f64| {
-            let (mut from, mut to) = (0.0, width as f64);
-            for [a, b, c] in panel {
-                let room = reach - (b * y + c);
-                if a.abs() < 1e-9 {
-                    if room <= 0.0 {
-                        return 0..0;
-                    }
-                } else if *a > 0.0 {
-                    to = f64::min(to, room / a);
-                } else {
-                    from = f64::max(from, room / a);
-                }
-            }
-            let first = (from - 0.5).ceil().clamp(0.0, width as f64) as usize;
-            let last = (to - 0.5).ceil().clamp(0.0, width as f64) as usize;
-            first..last.max(first)
-        };
+        let panels: Vec<Edges> = self.quads(canvas).iter().map(edges).collect();
         let mut rgba = vec![0u8; width * height * 4];
         // How much of each pixel panels and their borders take.
         let mut inside = vec![0.0f64; width];
@@ -777,17 +748,13 @@ impl Layout {
             edge.fill(0.0);
             let at = y as f64 + 0.5;
             for panel in &panels {
-                let open = span(panel, at, -border - 0.5);
-                for x in span(panel, at, 0.5) {
+                let open = span(panel, width, at, -border - 0.5);
+                for x in span(panel, width, at, 0.5) {
                     if open.contains(&x) {
                         inside[x] = 1.0;
                         continue;
                     }
-                    let middle = x as f64 + 0.5;
-                    let out = panel
-                        .iter()
-                        .map(|[a, b, c]| a * middle + b * at + c)
-                        .fold(f64::MIN, f64::max);
+                    let out = outside(panel, x as f64 + 0.5, at);
                     let whole = (0.5 - out).clamp(0.0, 1.0);
                     inside[x] += whole;
                     edge[x] += whole - (0.5 - out - border).clamp(0.0, 1.0);
@@ -812,7 +779,130 @@ impl Layout {
     }
 }
 
-/// Add a "Panels" layer with identity `id` at the top of the document.
+/// A panel's edges as `[a, b, c]`: `a x + b y + c` is how far a point lies
+/// outside that edge.
+type Edges = [[f64; 3]; 4];
+
+fn edges(quad: &Quad) -> Edges {
+    std::array::from_fn(|i| {
+        let (p, q) = (quad[i], quad[(i + 1) % 4]);
+        let run = [q[0] - p[0], q[1] - p[1]];
+        let long = run[0].hypot(run[1]).max(1e-9);
+        let out = [run[1] / long, -run[0] / long];
+        [out[0], out[1], -(out[0] * p[0] + out[1] * p[1])]
+    })
+}
+
+/// How far a point lies outside a panel; negative inside it.
+fn outside(panel: &Edges, x: f64, y: f64) -> f64 {
+    panel
+        .iter()
+        .map(|[a, b, c]| a * x + b * y + c)
+        .fold(f64::MIN, f64::max)
+}
+
+/// The pixels of row `y` whose middles lie less than `reach` outside every
+/// edge of a panel.
+fn span(panel: &Edges, width: usize, y: f64, reach: f64) -> std::ops::Range<usize> {
+    let (mut from, mut to) = (0.0, width as f64);
+    for [a, b, c] in panel {
+        let room = reach - (b * y + c);
+        if a.abs() < 1e-9 {
+            if room <= 0.0 {
+                return 0..0;
+            }
+        } else if *a > 0.0 {
+            to = f64::min(to, room / a);
+        } else {
+            from = f64::max(from, room / a);
+        }
+    }
+    let first = (from - 0.5).ceil().clamp(0.0, width as f64) as usize;
+    let last = (to - 0.5).ceil().clamp(0.0, width as f64) as usize;
+    first..last.max(first)
+}
+
+/// Coverage of one panel, `inset` pixels in from its edges.
+fn panel_mask(
+    quad: &Quad,
+    [width, height]: [usize; 2],
+    inset: f64,
+    cancel: Option<&AtomicBool>,
+) -> Result<Mask, String> {
+    /// Rows written at once.
+    const STRIP: usize = 128;
+    let mut mask = Mask::new(width, height, 0)?;
+    let panel = edges(quad);
+    let ends = |axis: usize, size: usize| {
+        let of = |pick: fn(f64, f64) -> f64, start: f64| {
+            let v = quad.iter().map(|p| p[axis]).fold(start, pick);
+            v.clamp(0.0, size as f64)
+        };
+        let (low, high) = (of(f64::min, f64::MAX), of(f64::max, f64::MIN));
+        // One more pixel each way holds the smooth edge.
+        let low = (low.floor() as usize).saturating_sub(1);
+        low..(high.ceil() as usize + 1).min(size)
+    };
+    let (across, down) = (ends(0, width), ends(1, height));
+    let mut top = down.start;
+    while top < down.end {
+        crate::fill::check_cancel(cancel)?;
+        let bottom = (top / STRIP * STRIP + STRIP).min(down.end);
+        let mut values = vec![0u8; across.len() * (bottom - top)];
+        for (y, row) in (top..bottom).zip(values.chunks_exact_mut(across.len())) {
+            let at = y as f64 + 0.5;
+            let full = span(&panel, width, at, -inset - 0.5);
+            for x in span(&panel, width, at, 0.5 - inset) {
+                let covered = if full.contains(&x) {
+                    1.0
+                } else {
+                    (0.5 - inset - outside(&panel, x as f64 + 0.5, at)).clamp(0.0, 1.0)
+                };
+                row[x - across.start] = (covered * 255.0).round() as u8;
+            }
+        }
+        mask.writer()
+            .write_region([across.start, top, across.end, bottom], &values);
+        top = bottom;
+    }
+    Ok(mask)
+}
+
+/// A folder for each panel, first panel on top, each holding an empty layer
+/// to draw on. Its mask ends under the middle of the border.
+fn panel_folders(
+    layout: &Layout,
+    canvas: [usize; 2],
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Layer>, String> {
+    let middle = (layout.border.round() / 2.0).floor();
+    let mut out = Vec::new();
+    for (n, quad) in layout.quads(canvas).iter().enumerate().rev() {
+        let mut coverage = panel_mask(quad, canvas, middle, cancel)?;
+        if coverage.painted_bounds().is_none() {
+            // Nothing but border: leave what room there is.
+            coverage = panel_mask(quad, canvas, 0.0, cancel)?;
+        }
+        let mut art = Layer::raster(format!("Panel {} art", n + 1), canvas[0], canvas[1]);
+        art.depth = 1;
+        let mut folder = Layer::new_folder(format!("Panel {}", n + 1));
+        // Only the first is open, or a full page would fill the layer list.
+        folder.collapsed = n > 0;
+        folder.mask = Some(LayerMask {
+            id: LayerId::new(),
+            enabled: true,
+            // Moving a folder's art must not move its panel.
+            linked: false,
+            coverage,
+        });
+        out.extend([art, folder]);
+    }
+    Ok(out)
+}
+
+/// Add a "Panels" layer with identity `id` at the top of the document, and
+/// the panels' folders under it when the layout asks for them. Selects the
+/// first panel's layer then, or else the borders.
 pub fn add(
     doc: &mut Document,
     layout: &Layout,
@@ -833,7 +923,16 @@ pub fn add(
     if count == 0 {
         return Err("The margins and gutters leave no room for panels".into());
     }
+    let folders = if layout.folders { count } else { 0 };
+    if !doc.has_room(1 + folders, 1 + 2 * folders) {
+        return Err("The document has no room for that many layers".into());
+    }
     let rgba = layout.render(canvas, cancel)?;
+    if layout.folders {
+        doc.layers.extend(panel_folders(layout, canvas, cancel)?);
+        // Documents with masks are version 2.
+        doc.version = 2;
+    }
     let taken = doc
         .layers
         .iter()
@@ -851,7 +950,8 @@ pub fn add(
     layer.id = id;
     layer.pixels = rgba.into();
     doc.layers.push(layer);
-    doc.active = doc.layers.len() - 1;
+    // From the top: the borders, the first panel's folder, its art.
+    doc.active = doc.layers.len() - if layout.folders { 3 } else { 1 };
     doc.validate_structure()?;
     Ok(count)
 }
@@ -953,6 +1053,91 @@ mod tests {
             add(&mut animated, &layout, LayerId::new(), None),
             Err(ANIMATION_BLOCKER.into())
         );
+    }
+
+    #[test]
+    fn panel_folders_keep_art_inside_their_panels() {
+        for lean in [false, true] {
+            let canvas = [200, 160];
+            let mut layout = Layout {
+                columns: vec![2, 1],
+                margin: 10.0,
+                gutter: [12.0, 12.0],
+                border: 4.0,
+                cover: None,
+                ..Layout::default()
+            };
+            if lean {
+                layout.set_slant(canvas, Gutter::Rows(0), 6.0);
+                layout.set_slant(canvas, Gutter::Panels { row: 0, after: 0 }, 12.0);
+            }
+            assert!(!serde_json::to_string(&layout).unwrap().contains("folders"));
+            let mut plain = Document::new(200, 160);
+            add(&mut plain, &layout, LayerId::new(), None).unwrap();
+            layout.folders = true;
+            let id = LayerId::new();
+            let mut doc = Document::new(200, 160);
+            assert_eq!(add(&mut doc, &layout, id, None), Ok(3));
+            doc.validate().unwrap();
+            let shown: Vec<_> = doc.layers[1..]
+                .iter()
+                .map(|l| (l.name.as_str(), l.depth, l.collapsed))
+                .collect();
+            assert_eq!(
+                shown,
+                [
+                    ("Panel 3 art", 1, false),
+                    ("Panel 3", 0, true),
+                    ("Panel 2 art", 1, false),
+                    ("Panel 2", 0, true),
+                    ("Panel 1 art", 1, false),
+                    ("Panel 1", 0, false),
+                    ("Panels", 0, false),
+                ]
+            );
+            assert_eq!(doc.layers[doc.active].name, "Panel 1 art");
+            assert_eq!(doc.layers.last().unwrap().id, id);
+            // Empty, the page looks the same as without folders.
+            assert_eq!(doc.composite(), plain.composite());
+            // Each panel's art covers the whole page, and shows only in it.
+            let paints = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];
+            for (n, paint) in paints.iter().enumerate() {
+                let art = doc.layers.len() - 3 - 2 * n;
+                doc.layers[art].pixels = paint.repeat(200 * 160).into();
+            }
+            let (drawn, before) = (doc.composite(), plain.composite());
+            let quads = layout.quads(canvas);
+            for y in 0..160 {
+                for x in 0..200 {
+                    let i = (y * 200 + x) * 4;
+                    let pixel = &drawn[i..i + 4];
+                    let far = |n: usize| outside(&edges(&quads[n]), x as f64 + 0.5, y as f64 + 0.5);
+                    let nearest = (0..3).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap();
+                    if far(nearest) < -4.5 {
+                        assert_eq!(pixel, paints[nearest], "{lean} {x} {y}");
+                    } else if far(nearest) > -1.5 {
+                        // The border's outer half and the gaps have none.
+                        assert_eq!(pixel, &before[i..i + 4], "{lean} {x} {y}");
+                    }
+                }
+            }
+        }
+        // Folders count toward the document's limits.
+        let mut full = Document::new(8, 8);
+        while full.has_room(4, 4) {
+            full.add_layer();
+        }
+        let layout = Layout {
+            columns: vec![4],
+            margin: 0.0,
+            gutter: [0.0; 2],
+            border: 0.0,
+            folders: true,
+            ..Layout::default()
+        };
+        let layers = full.layers.len();
+        assert!(add(&mut full, &layout, LayerId::new(), None).is_err());
+        assert_eq!(full.layers.len(), layers);
     }
 
     #[test]

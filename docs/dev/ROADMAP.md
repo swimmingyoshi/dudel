@@ -617,8 +617,13 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       that row.
 - [x] Slanted gaps (2026-12-25): drag a gap's end or set **Slant**, up to
       60°; straight layouts draw byte for byte as before.
+- [x] **Folder for each panel** (2026-12-25): an unlinked folder mask per
+      panel, ending under the middle of its border, with an empty "Panel N
+      art" layer inside (`Layout::folders`, off by default). Only the first
+      folder starts open, with its layer selected.
 - [ ] Not yet: splitting or merging a panel after it is
-      made, editable (vector) borders, and clipping each panel's art to it.
+      made, editable (vector) borders, and picking a panel's folder by
+      tapping the panel.
 
 ## 3D model import (2026-12-25)
 

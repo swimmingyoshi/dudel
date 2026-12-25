@@ -50,12 +50,17 @@ impl Dudel {
         }
         self.finish_layer_rename(true);
         self.close_input_gestures();
+        let added = if layout.folders {
+            "Added comic panels: art in a panel's folder stays inside it"
+        } else {
+            "Added comic panels: draw under the Panels layer"
+        };
         if self.dispatch_document_edit(
             crate::document_edits::Edit::Panels {
                 layer: crate::document::LayerId::new(),
                 layout,
             },
-            "Added comic panels: draw under the Panels layer",
+            added,
             "No panels added",
         ) {
             self.panels_dialog.open = false;
@@ -97,13 +102,17 @@ impl Dudel {
                         "The margins and gutters leave no room for panels",
                     );
                 } else {
+                    let how = if layout.folders {
+                        "borders on a new layer at the top, and a folder for each panel \
+                         under it. Draw in a panel's folder to stay inside its border."
+                    } else {
+                        "on a new layer at the top. Draw on the layers under it; the Magic \
+                         Wand selects a panel to paint inside."
+                    };
                     ui.label(
-                        egui::RichText::new(format!(
-                            "{count} panels on a new layer at the top. Draw on the layers \
-                             under it; the Magic Wand selects a panel to paint inside."
-                        ))
-                        .small()
-                        .weak(),
+                        egui::RichText::new(format!("{count} panels: {how}"))
+                            .small()
+                            .weak(),
                     );
                 }
                 ui.horizontal(|ui| {
@@ -185,6 +194,10 @@ fn layout_ui(ui: &mut egui::Ui, layout: &mut Layout, canvas: [usize; 2]) {
                     egui::color_picker::color_edit_button_srgb(ui, cover);
                 }
             });
+            ui.end_row();
+            ui.label("Panel art");
+            ui.checkbox(&mut layout.folders, "Folder for each panel")
+                .on_hover_text("Art in a panel's folder shows only inside that panel");
             ui.end_row();
         });
 }
@@ -505,6 +518,33 @@ mod tests {
         let lean = |y: f64| (200.0 + 60.0 * (150.0 - y) / 132.0) as usize;
         assert_eq!(at(lean(40.0), 40), [255; 4]);
         assert_eq!(at(lean(260.0), 260), [255; 4]);
+        app.undo();
+        crate::workflow_tests::finish_jobs(&mut app);
+        app.flush_render_queue();
+        assert_eq!(app.doc.layers.len(), layers);
+        // With folders, a stroke across the whole page stays in its panel.
+        let layout = app.panels_dialog.layout.as_mut().unwrap();
+        *layout = Layout::for_canvas(canvas);
+        layout.columns = vec![2];
+        layout.cover = None;
+        layout.folders = true;
+        app.add_panels();
+        crate::workflow_tests::finish_jobs(&mut app);
+        app.flush_render_queue();
+        assert_eq!(app.doc.layers.len(), layers + 5);
+        assert_eq!(app.doc.layers[app.doc.active].name, "Panel 1 art");
+        let before = app.doc.composite();
+        app.color = [255, 0, 0];
+        app.fill_canvas(300, 150);
+        crate::workflow_tests::finish_jobs(&mut app);
+        app.flush_render_queue();
+        let after = app.doc.composite();
+        let at = |image: &[u8], x: usize| -> [u8; 4] {
+            image[(150 * 400 + x) * 4..][..4].try_into().unwrap()
+        };
+        assert_eq!(at(&after, 100), [255, 0, 0, 255]);
+        assert_eq!(at(&after, 300), at(&before, 300));
+        app.undo();
         app.undo();
         crate::workflow_tests::finish_jobs(&mut app);
         app.flush_render_queue();

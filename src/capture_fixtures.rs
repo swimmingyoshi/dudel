@@ -46,6 +46,8 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-panels-flats",
     "--capture-panels-slanted",
     "--capture-panels-slanted-page",
+    "--capture-panels-folders",
+    "--capture-panels-folders-page",
     "--capture-flats-merge",
     "--capture-lag-report",
     "--capture-export",
@@ -1138,19 +1140,31 @@ pub(crate) fn prepare(
             | "--capture-panels-flats"
             | "--capture-panels-slanted"
             | "--capture-panels-slanted-page"
+            | "--capture-panels-folders"
+            | "--capture-panels-folders-page"
     ) {
         app.open_panels_dialog();
         if let Some(layout) = app.panels_dialog.layout.as_mut() {
             layout.heights = vec![1.0, 1.4, 1.0];
             layout.widths = vec![vec![1.6, 1.0], vec![], vec![1.0, 1.6]];
-            if mode.starts_with("--capture-panels-slanted") {
+            layout.folders = mode.starts_with("--capture-panels-folders");
+            if layout.folders || mode.starts_with("--capture-panels-slanted") {
                 layout.row_slants = vec![-5.0, 7.0];
                 layout.panel_slants = vec![vec![14.0], vec![], vec![-18.0]];
                 app.panels_dialog.chosen = Some(dudel_core::panels::Gutter::Rows(1));
             }
         }
-        if !matches!(mode, "--capture-panels" | "--capture-panels-slanted") {
+        if !matches!(
+            mode,
+            "--capture-panels" | "--capture-panels-slanted" | "--capture-panels-folders"
+        ) {
             app.add_panels();
+            app.flush_render_queue();
+        }
+        if mode == "--capture-panels-folders-page" {
+            // Paint over the whole page, kept to the first panel.
+            app.color = [236, 150, 90];
+            app.fill_canvas(4, 4);
             app.flush_render_queue();
         }
         if mode == "--capture-panels-flats" {

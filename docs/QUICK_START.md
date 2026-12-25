@@ -657,9 +657,12 @@ set the chosen gap's angle with **Slant**; **Straighten** makes every gap
 straight again. **Add panels** puts the
 borders on a new **Panels** layer at the top, so draw on the layers under it.
 With **Cover** on, the margins and gutters are painted (white unless you pick
-another color), hiding art that runs past a border. To paint inside one panel,
-select it with the Magic Wand on the Panels layer. Panels aren't available in
-animations.
+another color), hiding art that runs past a border.
+**Folder for each panel** also makes a folder for every panel, with a layer to
+draw on: whatever you put in a panel's folder shows only inside that panel, and
+the rest is hidden, not lost, so you can still move it into view. Without
+folders, select a panel with the Magic Wand on the Panels layer to paint inside
+it. Panels aren't available in animations.
 
 **Pen quick menu:** press the pen's side button (or right-click) on the canvas
 for a ring around the tip: your starred brushes on the outer band, recent colors
