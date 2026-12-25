@@ -1,8 +1,8 @@
 //! 3D models to draw from and to preview textures on: what is loaded from a
-//! GLB or OBJ file. Pictures of them come from `mesh_render`.
+//! model file (`mesh_import`). Pictures of them come from `mesh_render`.
 use std::{path::Path, sync::Arc};
 
-pub const EXTENSIONS: [&str; 2] = ["glb", "obj"];
+pub const EXTENSIONS: [&str; 6] = ["glb", "gltf", "obj", "fbx", "stl", "ply"];
 pub const MAX_FILE: u64 = 512 << 20;
 pub const MAX_TRIANGLES: usize = 2_000_000;
 const MAX_TEXTURE: u32 = 8192;
@@ -200,8 +200,15 @@ pub(crate) fn unit(a: [f32; 3]) -> [f32; 3] {
     [0.0, 1.0, 0.0]
 }
 
+/// A model from a file, and what of it could not be read.
+#[derive(Debug)]
+pub struct Loaded {
+    pub mesh: Mesh,
+    pub notes: Vec<String>,
+}
+
 impl Mesh {
-    pub fn load(path: &Path) -> Result<Self, String> {
+    pub fn load(path: &Path) -> Result<Loaded, String> {
         let name = crate::image_paste::file_name(path);
         let size = std::fs::metadata(path)
             .map_err(|e| format!("{name}: {e}"))?
@@ -210,14 +217,21 @@ impl Mesh {
             return Err(format!("{name} is larger than 512 MB"));
         }
         let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+        let mut files = crate::mesh_import::Files::new(path.parent());
         match crate::image_paste::extension(path).as_deref() {
-            Some("glb") => crate::mesh_import::glb(&bytes),
-            Some("obj") => crate::mesh_import::obj(&bytes, path.parent()),
-            Some("gltf") => Err("export it as one .glb file instead of .gltf".to_owned()),
-            Some("fbx") => Err("FBX is not supported yet; export it as .glb or .obj".to_owned()),
-            _ => Err("not a GLB or OBJ model".to_owned()),
+            Some("glb") => crate::mesh_import::glb(&bytes, &mut files),
+            Some("gltf") => crate::mesh_import::gltf(&bytes, &mut files),
+            Some("obj") => crate::mesh_import::obj(&bytes, &mut files),
+            Some("fbx") => crate::mesh_import::fbx(&bytes, &mut files),
+            Some("stl") => crate::mesh_import::stl(&bytes),
+            Some("ply") => crate::mesh_import::ply(&bytes, &mut files),
+            _ => Err("not a 3D model; .glb, .gltf, .obj, .fbx, .stl and .ply open".to_owned()),
         }
         .and_then(Mesh::checked)
+        .map(|mesh| Loaded {
+            mesh,
+            notes: files.notes,
+        })
         .map_err(|e| format!("{name}: {e}"))
     }
 
@@ -227,6 +241,9 @@ impl Mesh {
         }
         if self.triangles.len() > MAX_TRIANGLES {
             return Err(format!("it has more than {MAX_TRIANGLES} triangles"));
+        }
+        if self.vertices.len() > 3 * MAX_TRIANGLES {
+            return Err("it has too many points".into());
         }
         if self.materials.is_empty() {
             self.materials.push(Material::plain("Surface"));
@@ -435,9 +452,30 @@ mod tests {
     }
 
     #[test]
-    fn other_formats_say_what_to_do() {
+    fn every_format_opens_by_its_name_and_others_say_what_does() {
         let dir = tempfile::tempdir().unwrap();
-        for (name, says) in [("a.fbx", ".glb"), ("a.gltf", ".glb"), ("a.txt", "GLB")] {
+        let stl = "solid a\nfacet\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n";
+        for (name, text) in [
+            (
+                "a.OBJ",
+                "mtllib gone.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+            ),
+            ("a.stl", stl),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            let loaded = Mesh::load(&path).unwrap();
+            assert_eq!(loaded.mesh.triangles.len(), 1);
+            assert_eq!(loaded.notes.len(), usize::from(name == "a.OBJ"));
+        }
+        for (name, says) in [
+            ("a.glb", "glTF"),
+            ("a.gltf", "damaged"),
+            ("a.fbx", "FBX"),
+            ("a.stl", "STL"),
+            ("a.ply", "damaged"),
+            ("a.txt", ".glb"),
+        ] {
             let path = dir.path().join(name);
             std::fs::write(&path, "x").unwrap();
             let error = Mesh::load(&path).unwrap_err();

@@ -235,7 +235,7 @@ pub(crate) struct ModelView {
     focus: Option<u16>,
     /// Do not dim the other parts while one is painted.
     no_highlight: bool,
-    load: Option<(String, Handle<Result<Mesh, String>>)>,
+    load: Option<(String, Handle<Result<mesh::Loaded, String>>)>,
     draw: Option<Handle<Result<Drawn, String>>>,
     layout: Option<Layout>,
     layout_job: Option<Handle<Layout>>,
@@ -260,6 +260,8 @@ pub(crate) struct ModelView {
     shading_guides: bool,
     ruler: Option<Ruler>,
     error: Option<String>,
+    /// What of the model could not be read from its file.
+    notes: Vec<String>,
     /// Screenshots wait for the workers.
     wait: bool,
     /// Where the texture layout lies on the canvas.
@@ -1769,7 +1771,7 @@ impl Dudel {
         self.model_view.load = Some((name, background::spawn(move || Mesh::load(&path))));
     }
 
-    fn ask_for_model(&mut self) {
+    pub(crate) fn ask_for_model(&mut self) {
         let dialog = self.dialog_in(
             crate::locations::Kind::Projects,
             rfd::AsyncFileDialog::new().add_filter("3D models", &mesh::EXTENSIONS),
@@ -1788,8 +1790,9 @@ impl Dudel {
             && let Some((name, job)) = view.load.take()
         {
             match joined(job.join()) {
-                Ok(mesh) => {
-                    view.show(name.clone(), mesh);
+                Ok(loaded) => {
+                    view.show(name.clone(), loaded.mesh);
+                    view.notes = loaded.notes;
                     // Ready to keep in the project, and to place as a layer.
                     if let Some(mesh) = view.model.as_ref().map(|m| m.mesh.clone()) {
                         view.storing = Some((
@@ -2551,7 +2554,7 @@ impl Dudel {
                 ui.horizontal(|ui| {
                     asked.open = ui
                         .button("Open model…")
-                        .on_hover_text("A .glb or .obj file")
+                        .on_hover_text("A .glb, .gltf, .obj, .fbx, .stl or .ply file")
                         .clicked();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let more =
@@ -2581,10 +2584,20 @@ impl Dudel {
                 if let Some(error) = &view.error {
                     ui.colored_label(ui.visuals().warn_fg_color, error);
                 }
+                if !view.notes.is_empty() {
+                    let mut seen = false;
+                    ui.horizontal_top(|ui| {
+                        seen = ui.small_button("OK").clicked();
+                        ui.add(egui::Label::new(view.notes.join("\n")).wrap());
+                    });
+                    if seen {
+                        view.notes.clear();
+                    }
+                }
                 let Some(model) = &view.model else {
                     ui.add_space(4.0);
                     ui.label("Open a 3D model to draw from it, or to see this canvas on it as its texture while you paint.");
-                    ui.weak("Models stay separate from the project. You can also drop a .glb or .obj file on the window.");
+                    ui.weak("Models stay separate from the project. You can also drop a .glb, .gltf, .obj, .fbx, .stl or .ply file on the window.");
                     return;
                 };
                 let mesh = model.mesh.clone();
@@ -4274,6 +4287,31 @@ mod tests {
             crate::image_paste::classify("a.GLB".into()),
             crate::image_paste::Dropped::Model("a.GLB".into())
         );
+    }
+
+    #[test]
+    fn opening_a_model_as_a_document_shows_it_in_its_window_with_its_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plain.obj");
+        let text = "mtllib gone.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        std::fs::write(&path, text).unwrap();
+        let mut app = Dudel::default();
+        app.model_view.wait = true;
+        let tabs = app.tabs.list.len();
+        app.open_path(path);
+        let ctx = egui::Context::default();
+        frame(&mut app, &ctx);
+        assert!(app.model_view.open && app.load_job.is_none());
+        assert_eq!(app.tabs.list.len(), tabs);
+        assert_eq!(app.model_view.model.as_ref().unwrap().name, "plain.obj");
+        assert_eq!(app.model_view.notes.len(), 1);
+        // The next model starts without them.
+        app.model_view.show("ball.glb".into(), mesh::sphere(8));
+        assert!(app.model_view.notes.is_empty());
+        for name in ["a.stl", "a.PLY", "a.fbx", "a.gltf", "a.obj"] {
+            let dropped = crate::image_paste::classify(name.into());
+            assert_eq!(dropped, crate::image_paste::Dropped::Model(name.into()));
+        }
     }
 
     #[test]

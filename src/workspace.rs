@@ -476,6 +476,10 @@ impl Dudel {
                 if menu_item(ui, "Images as layers…", "", self.doc.has_room(1, 1)) {
                     self.import_png_layer();
                 }
+                let shortcut = self.shortcuts.label(crate::commands::Action::ImportModel);
+                if menu_item(ui, "3D model…", &shortcut, true) {
+                    self.ask_for_model();
+                }
                 ui.separator();
                 if menu_item(ui, "Project package (.zip)…", "", true) {
                     self.import_package();

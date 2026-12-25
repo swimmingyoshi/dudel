@@ -1059,7 +1059,8 @@ impl Dudel {
                 .add_filter("Dudel project", &["dudel"])
                 .add_filter("CSP raster canvas", &["clip"])
                 .add_filter("Photoshop document", &["psd", "psb"])
-                .add_filter("Aseprite sprite", &["aseprite", "ase"]),
+                .add_filter("Aseprite sprite", &["aseprite", "ase"])
+                .add_filter("3D model", &crate::mesh::EXTENSIONS),
         );
         if self.experimental_indexed_storage {
             dialog = dialog.add_filter("Experimental indexed project", &["didx"]);
@@ -1067,6 +1068,11 @@ impl Dudel {
         self.ask_open_file(dialog, Self::open_path);
     }
     fn open_path(&mut self, path: PathBuf) {
+        // Models are looked at beside the canvas, not opened as one.
+        if let image_paste::Dropped::Model(path) = image_paste::classify(path.clone()) {
+            self.open_model(path);
+            return;
+        }
         // A project that is already open is shown rather than opened twice.
         if let Some(index) = self.tab_with_path(&path) {
             self.request_tab(index);

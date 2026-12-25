@@ -118,8 +118,7 @@ pub(crate) fn classify(path: PathBuf) -> Dropped {
         Some("grd" | "ggr") => Dropped::Gradients(path),
         Some("dudelpalette") => Dropped::Palette(path),
         Some("dudeltheme") => Dropped::Theme(path),
-        // The last two open the window, which says what to use instead.
-        Some("glb" | "obj" | "gltf" | "fbx") => Dropped::Model(path),
+        Some(extension) if crate::mesh::EXTENSIONS.contains(&extension) => Dropped::Model(path),
         _ => Dropped::Unsupported(path),
     }
 }
