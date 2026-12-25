@@ -1,5 +1,9 @@
-//! Gradients from other apps: Photoshop `.grd` (Photoshop 6 and later) and
-//! GIMP `.ggr`, read into the gradient library's presets.
+//! Gradients from other apps: Photoshop `.grd` and GIMP `.ggr`, read into
+//! the gradient library's presets.
+//!
+//! Photoshop's noise gradients are skipped: the file keeps a random seed and
+//! color ranges, and the colors come from Photoshop's own generator, which is
+//! not published. Any other generator would give a different gradient.
 
 use crate::library::GradientPreset;
 use crate::psd_vector::{Descriptor, Gradient, Value};
@@ -56,9 +60,12 @@ fn grd(bytes: &[u8]) -> Result<Imported, String> {
         .get(4..6)
         .map(|v| u16::from_be_bytes([v[0], v[1]]))
         .ok_or("This Photoshop gradient file is cut short")?;
+    if version == 3 {
+        return grd3(&bytes[6..]);
+    }
     if version != 5 {
         return Err(format!(
-            "This Photoshop gradient file is version {version}; only Photoshop 6 and later (version 5) can be read"
+            "This Photoshop gradient file is version {version}; only versions 3 and 5 can be read"
         ));
     }
     let root = crate::psd_vector::versioned(&bytes[6..])?;
@@ -90,6 +97,150 @@ fn grd(bytes: &[u8]) -> Result<Imported, String> {
     }
     imported.skipped += items.len().saturating_sub(MAX_GRADIENTS);
     Ok(imported)
+}
+
+/// The older layout, from Photoshop 5 and earlier and Paint Shop Pro: a
+/// count, then for each gradient a name, its color stops and its opacity
+/// stops, laid out as in a gradient map adjustment (`grdm`).
+///
+/// A few settings follow each gradient. Their size is not certain, so the
+/// next gradient is looked for close behind, at the usual place first; the
+/// many fixed ranges in a gradient make a false match unlikely.
+fn grd3(bytes: &[u8]) -> Result<Imported, String> {
+    const CUT: &str = "This Photoshop gradient file is cut short";
+    const USUAL: usize = 6;
+    const FURTHEST: usize = 64;
+    let count = bytes
+        .get(..2)
+        .map(|v| usize::from(u16::from_be_bytes([v[0], v[1]])))
+        .ok_or(CUT)?;
+    let mut rest = &bytes[2..];
+    let mut imported = Imported::default();
+    for n in 0..count.min(MAX_GRADIENTS) {
+        let found = if n == 0 {
+            grd3_gradient(rest)
+        } else {
+            std::iter::once(USUAL)
+                .chain((0..=FURTHEST).filter(|gap| *gap != USUAL))
+                .find_map(|gap| grd3_gradient(rest.get(gap..)?))
+        };
+        // Past one that cannot be read, the others cannot be found.
+        let Some(found) = found else {
+            break;
+        };
+        rest = found.rest;
+        imported.approximated += usize::from(found.editor_colors);
+        imported.gradients.push(found.preset);
+    }
+    if count > 0 && imported.gradients.is_empty() {
+        return Err("This Photoshop gradient file is damaged or cut short".into());
+    }
+    imported.skipped = count - imported.gradients.len();
+    Ok(imported)
+}
+
+/// One version 3 gradient and the bytes after it.
+struct Grd3<'a> {
+    preset: GradientPreset,
+    editor_colors: bool,
+    rest: &'a [u8],
+}
+
+/// None unless every value is one a gradient can have.
+fn grd3_gradient(bytes: &[u8]) -> Option<Grd3<'_>> {
+    let mut rest = bytes;
+    let mut take = |n: usize| {
+        let (taken, after) = rest.split_at_checked(n)?;
+        rest = after;
+        Some(taken)
+    };
+    let u16_at = |v: &[u8], at: usize| u16::from_be_bytes([v[at], v[at + 1]]);
+    let place = |v: &[u8]| {
+        let [at, midpoint] =
+            [0, 4].map(|n| u32::from_be_bytes([v[n], v[n + 1], v[n + 2], v[n + 3]]));
+        (at <= 4096 && midpoint <= 100).then(|| {
+            (
+                f64::from(at) / 4096.0,
+                (f64::from(midpoint) / 100.0).clamp(0.05, 0.95),
+            )
+        })
+    };
+    let length = usize::from(take(1)?[0]);
+    let name = take(length)?;
+    if name.iter().any(|c| *c < 32 && *c != 0) {
+        return None;
+    }
+    let name: String = match std::str::from_utf8(name) {
+        Ok(name) => name.into(),
+        Err(_) => name.iter().map(|c| char::from(*c)).collect(),
+    };
+    let count = usize::from(u16_at(take(2)?, 0));
+    if !(1..=1024).contains(&count) {
+        return None;
+    }
+    let mut editor_colors = false;
+    let mut colors = Vec::new();
+    for _ in 0..count {
+        let stop = take(20)?;
+        let (at, midpoint) = place(stop)?;
+        let color = match u16_at(stop, 18) {
+            0 => grd3_color(u16_at(stop, 8), [10, 12, 14, 16].map(|n| u16_at(stop, n)))?,
+            // The editor's foreground and background.
+            kind @ (1 | 2) => {
+                editor_colors = true;
+                [if kind == 1 { 0.0 } else { 255.0 }; 3]
+            }
+            _ => return None,
+        };
+        colors.push((at, color, midpoint));
+    }
+    let count = usize::from(u16_at(take(2)?, 0));
+    if count > 1024 {
+        return None;
+    }
+    let mut opacities = Vec::new();
+    for _ in 0..count {
+        let stop = take(10)?;
+        let (at, midpoint) = place(stop)?;
+        let opacity = u16_at(stop, 8);
+        if opacity > 255 {
+            return None;
+        }
+        opacities.push((at, f64::from(opacity) / 255.0, midpoint));
+    }
+    if opacities.is_empty() {
+        opacities.push((0.0, 1.0, 0.5));
+    }
+    colors.sort_by(|a, b| a.0.total_cmp(&b.0));
+    opacities.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Some(Grd3 {
+        preset: GradientPreset {
+            name: display_name(name.trim_end_matches('\0')),
+            ramp: Gradient::from_stops(colors, opacities).ok()?,
+        },
+        editor_colors,
+        rest,
+    })
+}
+
+/// A color as Photoshop's older files store it: a model, then four values.
+fn grd3_color(model: u16, values: [u16; 4]) -> Option<[f64; 3]> {
+    let part = values.map(|v| f64::from(v) / 65535.0);
+    Some(match model {
+        0 => [part[0], part[1], part[2]].map(|v| v * 255.0),
+        1 => rgb([part[0], part[1], part[2]]),
+        // The most ink is 0.
+        2 => [part[0], part[1], part[2]].map(|v| v * part[3] * 255.0),
+        // Lightness to 10000, and the signed color axes in hundredths.
+        7 => crate::adjustment::lab_d50_to_srgb([
+            f32::from(values[0]) / 100.0,
+            f32::from(values[1] as i16) / 100.0,
+            f32::from(values[2] as i16) / 100.0,
+        ])
+        .map(|v| f64::from(v).clamp(0.0, 255.0)),
+        8 => [255.0 * (1.0 - f64::from(values[0]) / 10000.0).clamp(0.0, 1.0); 3],
+        _ => return None,
+    })
 }
 
 /// Photoshop's own presets are named like `$$$/Gradients/Name=Shown name`.
@@ -464,10 +615,138 @@ mod tests {
         assert_eq!(imported.gradients[1].ramp.color_stops()[0].1, [0, 0, 0]);
         // Old, cut-short and foreign files are refused.
         let mut old = file.clone();
-        old[5] = 3;
-        assert!(read(&old, "x").unwrap_err().contains("version 3"));
+        old[5] = 4;
+        assert!(read(&old, "x").unwrap_err().contains("version 4"));
         assert!(read(&file[..40], "x").is_err());
         assert!(read(b"PK\x03\x04", "x").is_err());
+    }
+
+    /// One version 3 color stop: place, midpoint, model, values and kind.
+    type Stop3 = (u32, u32, u16, [u16; 4], u16);
+
+    /// A name, color stops, and opacity stops (place, midpoint, opacity).
+    type Gradient3<'a> = (&'a [u8], &'a [Stop3], &'a [(u32, u32, u16)]);
+
+    fn grd3_file(gap: usize, gradients: &[Gradient3]) -> Vec<u8> {
+        let mut out = b"8BGR".to_vec();
+        out.extend(3u16.to_be_bytes());
+        out.extend((gradients.len() as u16).to_be_bytes());
+        for (name, colors, opacities) in gradients {
+            out.push(name.len() as u8);
+            out.extend(*name);
+            out.extend((colors.len() as u16).to_be_bytes());
+            for (at, midpoint, model, values, kind) in *colors {
+                out.extend(at.to_be_bytes());
+                out.extend(midpoint.to_be_bytes());
+                out.extend(model.to_be_bytes());
+                out.extend(values.iter().flat_map(|v| v.to_be_bytes()));
+                out.extend(kind.to_be_bytes());
+            }
+            out.extend((opacities.len() as u16).to_be_bytes());
+            for (at, midpoint, opacity) in *opacities {
+                out.extend(at.to_be_bytes());
+                out.extend(midpoint.to_be_bytes());
+                out.extend(opacity.to_be_bytes());
+            }
+            out.extend(std::iter::repeat_n(0, gap));
+        }
+        out
+    }
+
+    #[test]
+    fn older_photoshop_gradients_keep_names_stops_colors_and_fades() {
+        const MAX: u16 = u16::MAX;
+        let files = |gap| {
+            grd3_file(
+                gap,
+                &[
+                    (
+                        b"Sunset",
+                        &[
+                            (0, 50, 0, [MAX, 0, 0, 0], 0),
+                            (1024, 25, 0, [0, 0x8080, 0, 0], 0),
+                            (4096, 50, 0, [0, 0, MAX, 0], 0),
+                        ],
+                        &[(0, 50, 255), (4096, 50, 0)],
+                    ),
+                    (
+                        b"Mod\xe8les",
+                        &[
+                            // HSB green, CMYK white and black, gray, Lab white.
+                            (0, 50, 1, [21845, MAX, MAX, 0], 0),
+                            (1000, 50, 2, [MAX, MAX, MAX, MAX], 0),
+                            (2000, 50, 2, [MAX, MAX, MAX, 0], 0),
+                            (3000, 50, 8, [5000, 0, 0, 0], 0),
+                            (4096, 50, 7, [10000, 0, 0, 0], 0),
+                        ],
+                        &[],
+                    ),
+                    (
+                        b"",
+                        &[(0, 50, 0, [9; 4], 1), (4096, 50, 0, [9; 4], 2)],
+                        &[(0, 50, 128)],
+                    ),
+                ],
+            )
+        };
+        for gap in [6, 0, 2, 4, 40] {
+            let imported = read(&files(gap), "Old").unwrap();
+            let names: Vec<_> = imported.gradients.iter().map(|g| g.name.as_str()).collect();
+            assert_eq!(names, ["Sunset", "Modèles", "Old"], "gap {gap}");
+            assert_eq!((imported.skipped, imported.approximated), (0, 1));
+            let sunset = &imported.gradients[0].ramp;
+            assert_eq!(
+                sunset.color_stops(),
+                [(0.0, [255, 0, 0]), (0.25, [0, 128, 0]), (1.0, [0, 0, 255])]
+            );
+            assert_eq!(sunset.opacity_stops(), [(0.0, 1.0), (1.0, 0.0)]);
+            // The second stop's midpoint is a quarter into its segment.
+            let quarter = sunset.sample(0.0625)[0];
+            assert!((126..=129).contains(&quarter), "{quarter}");
+            let models: Vec<_> = imported.gradients[1]
+                .ramp
+                .color_stops()
+                .iter()
+                .map(|s| s.1)
+                .collect();
+            assert_eq!(models[..2], [[0, 255, 0], [255; 3]]);
+            assert_eq!(models[2..4], [[0; 3], [128; 3]]);
+            assert!(models[4].iter().all(|v| *v > 252), "{:?}", models[4]);
+            let editor = &imported.gradients[2].ramp;
+            assert_eq!(editor.color_stops(), [(0.0, [0; 3]), (1.0, [255; 3])]);
+        }
+    }
+
+    #[test]
+    fn damaged_older_gradients_keep_what_can_be_read_and_never_panic() {
+        let color = |at| (at, 50, 0, [500; 4], 0);
+        let stops = [color(0), color(4096)];
+        let file = grd3_file(
+            6,
+            &[
+                (b"One", &stops, &[(0, 50, 255)]),
+                (b"Two", &stops, &[(0, 50, 255)]),
+            ],
+        );
+        for cut in 0..file.len() {
+            let _ = read(&file[..cut], "x");
+        }
+        for i in 0..file.len() {
+            for flip in [0xFF, 0x80, 0x01] {
+                let mut bad = file.clone();
+                bad[i] ^= flip;
+                let _ = read(&bad, "x");
+            }
+        }
+        // Cut inside the second: the first still comes in.
+        let imported = read(&file[..file.len() - 20], "x").unwrap();
+        assert_eq!((imported.gradients.len(), imported.skipped), (1, 1));
+        // A count beyond the file, an empty list, and an endless stop count.
+        let mut more = file.clone();
+        more[6..8].copy_from_slice(&[0xFF, 0xFF]);
+        assert_eq!(read(&more, "x").unwrap().skipped, 65533);
+        assert!(read(&grd3_file(6, &[]), "x").is_err());
+        assert!(read(b"8BGR\0\x03\0\x01\x01A\xff\xff", "x").is_err());
     }
 
     /// Every gradient file in `DUDEL_GRADIENT_DIR`, read and described.

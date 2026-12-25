@@ -988,18 +988,19 @@ pub fn templates() -> Vec<Template> {
     ]
 }
 
+/// Puts a graph together node by node.
 #[derive(Default)]
-struct Builder {
-    nodes: Vec<Node>,
-    links: Vec<Link>,
+pub(crate) struct Builder {
+    pub(crate) nodes: Vec<Node>,
+    pub(crate) links: Vec<Link>,
 }
 impl Builder {
-    fn node(&mut self, kind: NodeKind) -> NodeId {
+    pub(crate) fn node(&mut self, kind: NodeKind) -> NodeId {
         let id = NodeId(self.nodes.len() as u32 + 1);
         self.nodes.push(Node { id, kind });
         id
     }
-    fn link(&mut self, from: NodeId, to: NodeId, port: u8) {
+    pub(crate) fn link(&mut self, from: NodeId, to: NodeId, port: u8) {
         self.links.push(Link {
             from,
             to,
@@ -1007,15 +1008,31 @@ impl Builder {
             from_port: 0,
         });
     }
-    fn combine(&mut self, kind: NodeKind, a: NodeId, b: NodeId) -> NodeId {
+    pub(crate) fn combine(&mut self, kind: NodeKind, a: NodeId, b: NodeId) -> NodeId {
         let node = self.node(kind);
         self.link(a, node, 0);
         self.link(b, node, 1);
         node
     }
+    /// `from`, over 0 to 1, spread over `low` to `high`.
+    pub(crate) fn range(&mut self, from: NodeId, low: f32, high: f32) -> NodeId {
+        let node = self.node(NodeKind::Remap {
+            in_low: 0.0,
+            in_high: 1.0,
+            out_low: low,
+            out_high: high,
+        });
+        self.link(from, node, 0);
+        node
+    }
+    /// An output node of `kind` driven by `from`.
+    pub(crate) fn output(&mut self, from: NodeId, kind: NodeKind) {
+        let node = self.node(kind);
+        self.link(from, node, 0);
+    }
     /// Curves multiplied together, then the minimum applied, the way
     /// `Dynamics::evaluate` does it.
-    fn dynamics(&mut self, dynamics: &crate::dynamics::Dynamics) -> NodeId {
+    pub(crate) fn dynamics(&mut self, dynamics: &crate::dynamics::Dynamics) -> NodeId {
         use crate::dynamics::{Input, MinimumMode};
         let mut product: Option<NodeId> = None;
         for effector in &dynamics.inputs {

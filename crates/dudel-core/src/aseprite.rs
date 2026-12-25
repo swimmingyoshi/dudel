@@ -6,8 +6,10 @@
 //! holding that frame's cels as layers, in the file's layer tree, and its
 //! duration becomes a hold at one frame rate for the whole file. Linked
 //! cels share their pixels. Indexed and grayscale pixels become RGBA.
-//! Tilemap layers, slices and user data are left out, and tags are listed
-//! in the import details.
+//! Tilemap layers become the pixels they show. Cels that Aseprite draws out
+//! of their layer's order (its z-index) keep that place in their frame.
+//! Slices and user data are left out, and tags are listed in the import
+//! details.
 use crate::blend::BlendMode;
 use crate::document::{Document, Layer, MAX_DEPTH, MAX_ENTRIES, MAX_RASTER_LAYERS, MAX_SIDE};
 use crate::import_report::Imported;
@@ -17,6 +19,9 @@ const HEADER_MAGIC: u16 = 0xA5E0;
 const FRAME_MAGIC: u16 = 0xF1FA;
 /// More frames than this is refused rather than read for minutes.
 const MAX_FRAMES: usize = 4096;
+/// Most bytes all the file's tilemaps may take as pixels: a small file can
+/// ask for a few tiles over and over.
+const MAX_TILEMAP_BYTES: usize = 1 << 30;
 
 /// Read an Aseprite file from disk.
 pub fn import(path: &std::path::Path, cancel: &impl Fn() -> bool) -> Result<Imported, String> {
@@ -42,7 +47,8 @@ struct AseLayer {
     /// there.
     background: bool,
     group: bool,
-    tilemap: bool,
+    /// The tiles a tilemap layer uses, by id.
+    tileset: Option<u32>,
     level: u16,
     blend: BlendMode,
     opacity: f32,
@@ -53,10 +59,22 @@ struct Cel {
     x: i32,
     y: i32,
     opacity: f32,
+    /// How many layers up (or down) the cel is drawn from its own.
+    z: i16,
     width: usize,
     height: usize,
     /// Straight RGBA, `width` by `height`.
     rgba: std::sync::Arc<Vec<u8>>,
+}
+
+/// Tiles stored in the file, one below the other, in its color depth.
+struct Tileset {
+    width: usize,
+    height: usize,
+    count: usize,
+    /// Tile 0 is the empty tile.
+    empty_first: bool,
+    raw: Vec<u8>,
 }
 
 /// Read an Aseprite file's bytes.
@@ -101,9 +119,18 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
     let mut tags = Vec::new();
     // Tags as frame spans: from, to, direction and repeat count.
     let mut spans: Vec<(u16, u16, u8, u16)> = Vec::new();
-    let mut skipped_tilemap_cels = false;
-    // Cels drawn out of their layer's order (Aseprite's z-index).
-    let mut reordered = false;
+    let mut tilesets: std::collections::HashMap<u32, Tileset> = Default::default();
+    let mut tileset_pixels = 0usize;
+    let mut tilemap_bytes = 0usize;
+    // Tilemap cels whose tiles the file does not hold, and cels of a kind
+    // newer than this reader.
+    let mut missing_tiles = false;
+    let mut unknown_cels = false;
+    let per = match depth {
+        Depth::Rgba => 4,
+        Depth::Gray => 2,
+        Depth::Indexed => 1,
+    };
     for _ in 0..frame_count {
         if cancel() {
             return Err("Load canceled".into());
@@ -151,12 +178,13 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
                     let opacity = c.u8()?;
                     c.skip(3)?;
                     let name = c.string()?;
+                    let tileset = (layer_type == 2).then(|| c.u32()).transpose()?;
                     layers.push(AseLayer {
                         name,
                         visible: flags & 1 != 0,
                         background: flags & 8 != 0,
                         group: layer_type == 1,
-                        tilemap: layer_type == 2,
+                        tileset,
                         level,
                         blend,
                         opacity: if layer_opacity_valid {
@@ -176,7 +204,7 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
                     let y = i32::from(c.i16()?);
                     let opacity = f32::from(c.u8()?) / 255.0;
                     let cel_type = c.u16()?;
-                    reordered |= c.i16()? != 0;
+                    let z = c.i16()?;
                     c.skip(5)?;
                     if index >= cels.len() {
                         continue;
@@ -191,11 +219,6 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
                             if w > MAX_SIDE || h > MAX_SIDE || w * h > crate::document::MAX_PIXELS {
                                 return Err(damaged());
                             }
-                            let per = match depth {
-                                Depth::Rgba => 4,
-                                Depth::Gray => 2,
-                                Depth::Indexed => 1,
-                            };
                             let expected = w * h * per;
                             let raw = if cel_type == 0 {
                                 c.take(expected)?.to_vec()
@@ -208,6 +231,7 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
                                 x,
                                 y,
                                 opacity,
+                                z,
                                 width: w,
                                 height: h,
                                 rgba: rgba.into(),
@@ -223,15 +247,84 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
                                     x,
                                     y,
                                     opacity,
+                                    z,
                                     ..cel
                                 })
                         }
+                        3 => {
+                            let tiles = Tiles::read(&mut c)?;
+                            let set = layers
+                                .get(index)
+                                .and_then(|l| l.tileset)
+                                .and_then(|id| tilesets.get(&id));
+                            if let Some(set) = set {
+                                let drawn = tiles.draw(set, [x, y], [width, height], per);
+                                tilemap_bytes += drawn.raw.len() / per * 4;
+                                if tilemap_bytes > MAX_TILEMAP_BYTES {
+                                    return Err(
+                                        "The Aseprite file's tilemaps are too large as pixels"
+                                            .into(),
+                                    );
+                                }
+                                let mut rgba =
+                                    to_rgba(&drawn.raw, depth, &palette, Some(transparent));
+                                for (pixel, covered) in rgba.chunks_exact_mut(4).zip(&drawn.covered)
+                                {
+                                    if !covered {
+                                        pixel.fill(0);
+                                    }
+                                }
+                                Some(Cel {
+                                    x: drawn.x,
+                                    y: drawn.y,
+                                    opacity,
+                                    z,
+                                    width: drawn.width,
+                                    height: drawn.height,
+                                    rgba: rgba.into(),
+                                })
+                            } else {
+                                missing_tiles = true;
+                                None
+                            }
+                        }
                         _ => {
-                            skipped_tilemap_cels = true;
+                            unknown_cels = true;
                             None
                         }
                     };
                     cels[index] = cel;
+                }
+                0x2023 => {
+                    let id = c.u32()?;
+                    let flags = c.u32()?;
+                    let count = c.u32()? as usize;
+                    let w = usize::from(c.u16()?);
+                    let h = usize::from(c.u16()?);
+                    c.skip(2 + 14)?;
+                    c.string()?;
+                    if flags & 1 != 0 {
+                        c.skip(8)?;
+                    }
+                    // Tiles kept in another file are not read.
+                    if flags & 2 != 0 && count > 0 {
+                        let pixels = (w * h).checked_mul(count).ok_or_else(damaged)?;
+                        tileset_pixels = tileset_pixels.saturating_add(pixels);
+                        if pixels == 0 || tileset_pixels > crate::document::MAX_PIXELS {
+                            return Err(damaged());
+                        }
+                        let size = c.u32()? as usize;
+                        tilesets.insert(
+                            id,
+                            Tileset {
+                                width: w,
+                                height: h,
+                                count,
+                                empty_first: flags & 4 != 0,
+                                raw: inflate(c.take(size)?, pixels * per)?,
+                            },
+                        );
+                    }
                 }
                 0x2019 => {
                     let size = c.u32()? as usize;
@@ -301,15 +394,16 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
     if layers.is_empty() {
         return Err("The Aseprite file has no layers".into());
     }
-    if layers.iter().any(|l| l.tilemap) || skipped_tilemap_cels {
-        notes.push("Tilemap layers were left out: Dudel has no tilemaps".into());
+    if layers.iter().any(|l| l.tileset.is_some()) {
+        details.push("Tilemap layers became pixels: Dudel has no tilemaps".into());
     }
-    if reordered {
+    if missing_tiles {
         notes.push(
-            "Some cels were moved in front of or behind other layers in Aseprite (z-index); \
-             here they keep their layer's place"
-                .into(),
+            "Some tilemap layers are empty: their tiles are in another file or missing".into(),
         );
+    }
+    if unknown_cels {
+        notes.push("Some cels of a kind Dudel does not know were left out".into());
     }
     if depth != Depth::Rgba {
         details.push(
@@ -345,20 +439,25 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
         }
     }
     let animated = frames.len() > 1;
+    // Groups are drawn on their own first, so a cel moves only inside its
+    // group; otherwise it can move past any layer.
+    let separate_groups = flags & 2 != 0;
+    let (mut reordered, mut split) = (false, false);
     let mut doc = Document::new(width, height);
     doc.layers.clear();
     let (fps, holds) = timing(&durations);
     for (f, cels) in frames.iter().enumerate() {
         let base = u8::from(animated);
         let before = doc.layers.len();
-        emit(
+        let order = drawing_order(&layers, &parents, cels, separate_groups, animated);
+        reordered |= !order.is_sorted();
+        split |= emit(
             &mut doc.layers,
             &layers,
             &parents,
-            None,
+            &order,
             cels,
             base,
-            animated,
             [width, height],
         );
         if animated {
@@ -377,6 +476,16 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
         if rasters > MAX_RASTER_LAYERS || doc.layers.len() > MAX_ENTRIES {
             return Err(too_many());
         }
+    }
+    if reordered {
+        details.push(
+            "Cels moved in front of or behind other layers in Aseprite (z-index) are in that \
+             place here, so layers may be in a different order from frame to frame"
+                .into(),
+        );
+    }
+    if split {
+        details.push("Groups were split where such a cel lies between their layers".into());
     }
     if animated {
         // One tag over every frame says how the whole animation plays.
@@ -418,79 +527,253 @@ pub fn read(bytes: &[u8], cancel: &impl Fn() -> bool) -> Result<Imported, String
     })
 }
 
-/// Append `parent`'s children, bottom first, each group after its
-/// contents as Dudel keeps folders. In an animation, layers with no cel in
-/// this frame and groups left empty are skipped.
-#[allow(clippy::too_many_arguments)]
+/// The frame's layers from the bottom up, without groups except those with
+/// nothing inside. `skip_empty`, for animations, leaves out layers with no
+/// cel in this frame and empty groups.
+///
+/// A cel's place is its layer's plus its z-index; where two are the same,
+/// the lower z-index goes below (Aseprite's file format notes).
+fn drawing_order(
+    layers: &[AseLayer],
+    parents: &[Option<usize>],
+    cels: &[Option<Cel>],
+    separate_groups: bool,
+    skip_empty: bool,
+) -> Vec<usize> {
+    let z = |i: usize| {
+        cels.get(i)
+            .and_then(Option::as_ref)
+            .map_or(0, |cel| i64::from(cel.z))
+    };
+    let shown = |i: usize| !skip_empty || cels.get(i).is_some_and(Option::is_some);
+    if !separate_groups {
+        let mut holds = vec![false; layers.len()];
+        for parent in parents.iter().flatten() {
+            holds[*parent] = true;
+        }
+        let mut order: Vec<usize> = (0..layers.len())
+            .filter(|&i| !holds[i] && shown(i) && !(skip_empty && layers[i].group))
+            .collect();
+        order.sort_by_key(|&i| (i as i64 + z(i), z(i)));
+        return order;
+    }
+    let mut inside: Vec<Vec<usize>> = vec![Vec::new(); layers.len() + 1];
+    for (i, parent) in parents.iter().enumerate() {
+        inside[parent.map_or(0, |p| p + 1)].push(i);
+    }
+    // Entries still to visit, the next one last.
+    let sorted = |list: &[usize]| {
+        let mut places: Vec<(i64, i64, usize)> = list
+            .iter()
+            .enumerate()
+            .map(|(at, &i)| (at as i64 + z(i), z(i), i))
+            .collect();
+        places.sort_unstable();
+        places.into_iter().rev().map(|(_, _, i)| i)
+    };
+    let mut order = Vec::new();
+    let mut next: Vec<usize> = sorted(&inside[0]).collect();
+    while let Some(i) = next.pop() {
+        if !inside[i + 1].is_empty() {
+            next.extend(sorted(&inside[i + 1]));
+        } else if shown(i) && !(skip_empty && layers[i].group) {
+            order.push(i);
+        }
+    }
+    order
+}
+
+/// Append the layers in `order`, bottom first, each group after its
+/// contents as Dudel keeps folders. True when a group had to be split
+/// because another layer lies between its own.
 fn emit(
     out: &mut Vec<Layer>,
     layers: &[AseLayer],
     parents: &[Option<usize>],
-    parent: Option<usize>,
+    order: &[usize],
     cels: &[Option<Cel>],
-    depth: u8,
-    skip_empty: bool,
-    [width, height]: [usize; 2],
-) {
-    for (i, layer) in layers.iter().enumerate() {
-        if parents[i] != parent || layer.tilemap {
-            continue;
+    base: u8,
+    size: [usize; 2],
+) -> bool {
+    let folder = |open: &[usize]| {
+        let layer = &layers[open[open.len() - 1]];
+        let mut folder = Layer::new_folder(layer.name.clone());
+        folder.depth = base + (open.len() - 1) as u8;
+        folder.visible = layer.visible;
+        folder.opacity = layer.opacity;
+        folder.blend = layer.blend;
+        folder
+    };
+    let mut split = false;
+    let mut closed = vec![false; layers.len()];
+    let mut open: Vec<usize> = Vec::new();
+    for &i in order {
+        let mut path = Vec::new();
+        let mut at = if layers[i].group { Some(i) } else { parents[i] };
+        while let Some(group) = at {
+            path.push(group);
+            at = parents[group];
         }
-        if layer.group {
-            let before = out.len();
-            emit(
-                out,
-                layers,
-                parents,
-                Some(i),
-                cels,
-                depth + 1,
-                skip_empty,
-                [width, height],
-            );
-            if skip_empty && out.len() == before {
+        path.reverse();
+        let shared = open.iter().zip(&path).take_while(|(a, b)| a == b).count();
+        while open.len() > shared {
+            out.push(folder(&open));
+            closed[open[open.len() - 1]] = true;
+            open.pop();
+        }
+        split |= path[shared..].iter().any(|&group| closed[group]);
+        open = path;
+        if !layers[i].group {
+            let cel = cels.get(i).and_then(Option::as_ref);
+            out.push(raster(&layers[i], cel, base + open.len() as u8, size));
+        }
+    }
+    while !open.is_empty() {
+        out.push(folder(&open));
+        open.pop();
+    }
+    split
+}
+
+/// A layer holding its cel's pixels, those inside the canvas.
+fn raster(layer: &AseLayer, cel: Option<&Cel>, depth: u8, [width, height]: [usize; 2]) -> Layer {
+    let mut target = Layer::raster(layer.name.clone(), width, height);
+    target.depth = depth;
+    target.visible = layer.visible;
+    target.blend = layer.blend;
+    target.opacity = layer.opacity * cel.map_or(1.0, |c| c.opacity);
+    if let Some(cel) = cel {
+        let mut writer = target.pixels.writer();
+        for y in 0..cel.height {
+            let ty = cel.y + y as i32;
+            if ty < 0 || ty as usize >= height {
                 continue;
             }
-            let mut folder = Layer::new_folder(layer.name.clone());
-            folder.depth = depth;
-            folder.visible = layer.visible;
-            folder.opacity = layer.opacity;
-            folder.blend = layer.blend;
-            out.push(folder);
-            continue;
-        }
-        let cel = cels.get(i).cloned().flatten();
-        if skip_empty && cel.is_none() {
-            continue;
-        }
-        let mut target = Layer::raster(layer.name.clone(), width, height);
-        target.depth = depth;
-        target.visible = layer.visible;
-        target.blend = layer.blend;
-        target.opacity = layer.opacity * cel.as_ref().map_or(1.0, |c| c.opacity);
-        if let Some(cel) = cel {
-            let mut writer = target.pixels.writer();
-            for y in 0..cel.height {
-                let ty = cel.y + y as i32;
-                if ty < 0 || ty as usize >= height {
+            for x in 0..cel.width {
+                let tx = cel.x + x as i32;
+                if tx < 0 || tx as usize >= width {
                     continue;
                 }
-                for x in 0..cel.width {
-                    let tx = cel.x + x as i32;
-                    if tx < 0 || tx as usize >= width {
-                        continue;
-                    }
-                    let p = &cel.rgba[(y * cel.width + x) * 4..][..4];
-                    if p[3] == 0 {
-                        continue;
-                    }
-                    writer
-                        .rgba_mut(ty as usize * width + tx as usize)
-                        .copy_from_slice(p);
+                let p = &cel.rgba[(y * cel.width + x) * 4..][..4];
+                if p[3] == 0 {
+                    continue;
                 }
+                writer
+                    .rgba_mut(ty as usize * width + tx as usize)
+                    .copy_from_slice(p);
             }
         }
-        out.push(target);
+    }
+    target
+}
+
+/// A tilemap cel: which tile goes where, and how it is turned.
+struct Tiles {
+    width: usize,
+    height: usize,
+    /// Bits of a tile value holding its id, and the flips: left to right,
+    /// top to bottom, and across the diagonal.
+    id: u32,
+    flips: [u32; 3],
+    tiles: Vec<u32>,
+}
+
+/// The part of a tilemap inside the canvas, in the file's color depth.
+struct Drawn {
+    x: i32,
+    y: i32,
+    width: usize,
+    height: usize,
+    raw: Vec<u8>,
+    /// Which pixels a tile covers.
+    covered: Vec<bool>,
+}
+
+impl Tiles {
+    fn read(c: &mut Reader) -> Result<Self, String> {
+        let width = usize::from(c.u16()?);
+        let height = usize::from(c.u16()?);
+        let bytes = match c.u16()? {
+            8 => 1,
+            16 => 2,
+            32 => 4,
+            _ => return Err(damaged()),
+        };
+        let id = c.u32()?;
+        let flips = [c.u32()?, c.u32()?, c.u32()?];
+        c.skip(10)?;
+        if width > MAX_SIDE || height > MAX_SIDE || width * height > crate::document::MAX_PIXELS {
+            return Err(damaged());
+        }
+        let tiles = inflate(c.rest(), width * height * bytes)?
+            .chunks_exact(bytes)
+            .map(|v| {
+                v.iter()
+                    .rev()
+                    .fold(0, |value, byte| value << 8 | u32::from(*byte))
+            })
+            .collect();
+        Ok(Self {
+            width,
+            height,
+            id,
+            flips,
+            tiles,
+        })
+    }
+
+    /// The tiles as pixels, `per` bytes each, with the cel at `at`.
+    fn draw(&self, set: &Tileset, at: [i32; 2], canvas: [usize; 2], per: usize) -> Drawn {
+        // Where the tilemap and the canvas overlap, in tilemap pixels.
+        let span = |at: i32, tiles: usize, tile: usize, canvas: usize| {
+            let start = usize::try_from(-i64::from(at)).unwrap_or(0);
+            let end = usize::try_from(canvas as i64 - i64::from(at))
+                .unwrap_or(0)
+                .min(tiles * tile);
+            start..end.max(start)
+        };
+        let across = span(at[0], self.width, set.width, canvas[0]);
+        let down = span(at[1], self.height, set.height, canvas[1]);
+        let (width, height) = (across.len(), down.len());
+        let mut raw = vec![0; width * height * per];
+        let mut covered = vec![false; width * height];
+        for (row, y) in down.clone().enumerate() {
+            for (column, x) in across.clone().enumerate() {
+                let value = self.tiles[y / set.height * self.width + x / set.width];
+                let tile = (value & self.id) as usize;
+                // The older empty tile is all ones, past any tileset's end.
+                if (set.empty_first && tile == 0) || value == u32::MAX || tile >= set.count {
+                    continue;
+                }
+                let (mut u, mut v) = (x % set.width, y % set.height);
+                let [flip_x, flip_y, flip_diagonal] = self.flips.map(|bit| value & bit != 0);
+                if flip_x {
+                    u = set.width - 1 - u;
+                }
+                if flip_y {
+                    v = set.height - 1 - v;
+                }
+                if flip_diagonal {
+                    std::mem::swap(&mut u, &mut v);
+                    // Only square tiles fit turned.
+                    if u >= set.width || v >= set.height {
+                        continue;
+                    }
+                }
+                let from = ((tile * set.height + v) * set.width + u) * per;
+                let to = row * width + column;
+                raw[to * per..][..per].copy_from_slice(&set.raw[from..][..per]);
+                covered[to] = true;
+            }
+        }
+        Drawn {
+            x: at[0].max(0),
+            y: at[1].max(0),
+            width,
+            height,
+            raw,
+            covered,
+        }
     }
 }
 
@@ -921,6 +1204,402 @@ mod tests {
             let _ = read(&bad, &|| false);
         }
         assert!(read(&file, &|| true).is_err());
+    }
+
+    /// A chunk with its 16-bit z-index set, for the cel builders above.
+    fn at_z(mut cel: Vec<u8>, z: i16) -> Vec<u8> {
+        cel[6 + 9..][..2].copy_from_slice(&z.to_le_bytes());
+        cel
+    }
+
+    fn sprite(size: u16, frames: Vec<(u16, Vec<Vec<u8>>)>) -> File {
+        File {
+            width: size,
+            height: size,
+            depth: 32,
+            frames,
+        }
+    }
+
+    fn names(doc: &Document) -> Vec<&str> {
+        doc.layers.iter().map(|l| l.name.as_str()).collect()
+    }
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    #[test]
+    fn cels_with_a_z_index_take_their_place_in_each_frame() {
+        let dot = |layer, color: [u8; 4]| cel(layer, 0, 0, 1, 1, &color, false);
+        let file = sprite(
+            1,
+            vec![
+                (
+                    100,
+                    vec![
+                        layer("Back", false, 0, true, 0, 255),
+                        layer("Arm", false, 0, true, 0, 255),
+                        layer("Body", false, 0, true, 0, 255),
+                        dot(0, RED),
+                        dot(1, GREEN),
+                        dot(2, BLUE),
+                    ],
+                ),
+                // The arm in front of the body, one up: a tie the higher
+                // z-index wins.
+                (100, vec![dot(0, RED), at_z(dot(1, GREEN), 1), dot(2, BLUE)]),
+                // The body behind everything, on a linked cel's own z-index.
+                (
+                    100,
+                    vec![linked(0, 0), linked(1, 0), at_z(linked(2, 0), -2)],
+                ),
+            ],
+        );
+        let imported = read(&file.bytes(), &|| false).unwrap();
+        let doc = &imported.document;
+        assert_eq!(
+            names(doc),
+            [
+                "Back", "Arm", "Body", "Frame 1", "Back", "Body", "Arm", "Frame 2", "Body", "Back",
+                "Arm", "Frame 3"
+            ]
+        );
+        assert!(imported.notes.is_empty(), "{:?}", imported.notes);
+        assert!(imported.details.iter().any(|d| d.contains("z-index")));
+        assert!(!imported.details.iter().any(|d| d.contains("split")));
+        // A z-index that changes nothing is not mentioned.
+        let still = sprite(
+            1,
+            vec![(
+                100,
+                vec![
+                    layer("A", false, 0, true, 0, 255),
+                    layer("B", false, 0, true, 0, 255),
+                    dot(0, RED),
+                    at_z(dot(1, BLUE), 5),
+                ],
+            )],
+        );
+        let imported = read(&still.bytes(), &|| false).unwrap();
+        assert_eq!(names(&imported.document), ["A", "B"]);
+        assert!(!imported.details.iter().any(|d| d.contains("z-index")));
+    }
+
+    #[test]
+    fn a_cel_moved_between_a_groups_layers_splits_it_unless_groups_draw_alone() {
+        let dot = |layer, color: [u8; 4]| cel(layer, 0, 0, 1, 1, &color, false);
+        // Sky, a group holding Low and High, an empty group; Sky goes up two
+        // places, to between Low and High.
+        let mut bytes = sprite(
+            1,
+            vec![(
+                100,
+                vec![
+                    layer("Sky", false, 0, true, 0, 255),
+                    layer("Group", true, 0, true, 0, 255),
+                    layer("Low", false, 1, true, 0, 255),
+                    layer("High", false, 1, true, 0, 255),
+                    layer("Nothing", true, 0, true, 0, 255),
+                    at_z(dot(0, RED), 2),
+                    dot(2, GREEN),
+                    dot(3, BLUE),
+                ],
+            )],
+        )
+        .bytes();
+        let imported = read(&bytes, &|| false).unwrap();
+        let doc = &imported.document;
+        assert_eq!(
+            names(doc),
+            ["Low", "Group", "Sky", "High", "Group", "Nothing"]
+        );
+        assert_eq!(
+            doc.layers.iter().map(|l| l.depth).collect::<Vec<_>>(),
+            [1, 0, 0, 1, 0, 0]
+        );
+        assert!(imported.details.iter().any(|d| d.contains("split")));
+        // Groups drawn on their own (header flag 2) stay whole: Sky passes
+        // the group and the empty one.
+        bytes[14] |= 2;
+        let imported = read(&bytes, &|| false).unwrap();
+        assert_eq!(
+            names(&imported.document),
+            ["Low", "High", "Group", "Nothing", "Sky"]
+        );
+        assert!(!imported.details.iter().any(|d| d.contains("split")));
+    }
+
+    fn tileset(id: u32, flags: u32, count: u32, [w, h]: [u16; 2], pixels: &[u8]) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend(id.to_le_bytes());
+        b.extend(flags.to_le_bytes());
+        b.extend(count.to_le_bytes());
+        b.extend(w.to_le_bytes());
+        b.extend(h.to_le_bytes());
+        b.extend(1i16.to_le_bytes());
+        b.extend([0; 14]);
+        string(&mut b, "Tiles");
+        if flags & 1 != 0 {
+            b.extend([0; 8]);
+        }
+        if flags & 2 != 0 {
+            let z = deflate(pixels);
+            b.extend((z.len() as u32).to_le_bytes());
+            b.extend(z);
+        }
+        chunk(0x2023, &b)
+    }
+    fn deflate(data: &[u8]) -> Vec<u8> {
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(data).unwrap();
+        z.finish().unwrap()
+    }
+    fn tilemap_layer(name: &str, tileset: u32) -> Vec<u8> {
+        let mut b = Vec::new();
+        for v in [1u16, 2, 0, 0, 0, 0] {
+            b.extend(v.to_le_bytes());
+        }
+        b.extend([255, 0, 0, 0]);
+        string(&mut b, name);
+        b.extend(tileset.to_le_bytes());
+        chunk(0x2004, &b)
+    }
+    const FLIP_X: u32 = 0x8000_0000;
+    const FLIP_Y: u32 = 0x4000_0000;
+    const FLIP_DIAGONAL: u32 = 0x2000_0000;
+    fn tilemap(layer: u16, x: i16, y: i16, [w, h]: [u16; 2], tiles: &[u32]) -> Vec<u8> {
+        let mut b = cel_header(layer, x, y, 255, 3);
+        b.extend(w.to_le_bytes());
+        b.extend(h.to_le_bytes());
+        b.extend(32u16.to_le_bytes());
+        for mask in [0x1FFF_FFFF, FLIP_X, FLIP_Y, FLIP_DIAGONAL] {
+            b.extend(mask.to_le_bytes());
+        }
+        b.extend([0; 10]);
+        let raw: Vec<u8> = tiles.iter().flat_map(|t| t.to_le_bytes()).collect();
+        b.extend(deflate(&raw));
+        chunk(0x2005, &b)
+    }
+
+    /// Tile 0 empty; tile 1 with a different color in each corner.
+    fn corner_tiles() -> Vec<u8> {
+        let white = [255; 4];
+        [[0; 4]; 4]
+            .into_iter()
+            .chain([RED, GREEN, BLUE, white])
+            .flatten()
+            .collect()
+    }
+
+    #[test]
+    fn tilemaps_become_pixels_with_tiles_flipped_and_turned() {
+        let white = [255; 4];
+        let none = [0; 4];
+        let file = sprite(
+            8,
+            vec![
+                (
+                    100,
+                    vec![
+                        tileset(7, 2 | 4, 2, [2, 2], &corner_tiles()),
+                        tilemap_layer("Ground", 7),
+                        tilemap(
+                            0,
+                            0,
+                            0,
+                            [4, 2],
+                            &[
+                                1,
+                                1 | FLIP_X,
+                                1 | FLIP_Y,
+                                1 | FLIP_DIAGONAL,
+                                0,
+                                1 | FLIP_X | FLIP_DIAGONAL,
+                                9,
+                                u32::MAX,
+                            ],
+                        ),
+                    ],
+                ),
+                // Partly off the canvas, then the first frame's linked.
+                (100, vec![tilemap(0, -1, 7, [1, 1], &[1])]),
+                (100, vec![linked(0, 0)]),
+            ],
+        );
+        let imported = read(&file.bytes(), &|| false).unwrap();
+        let doc = &imported.document;
+        assert_eq!(
+            names(doc),
+            [
+                "Ground", "Frame 1", "Ground", "Frame 2", "Ground", "Frame 3"
+            ]
+        );
+        let tile = |layer: usize, x: usize, y: usize| {
+            [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(u, v)| pixel(doc, layer, x + u, y + v))
+        };
+        for layer in [0, 4] {
+            assert_eq!(tile(layer, 0, 0), [RED, GREEN, BLUE, white]);
+            assert_eq!(tile(layer, 2, 0), [GREEN, RED, white, BLUE]);
+            assert_eq!(tile(layer, 4, 0), [BLUE, white, RED, GREEN]);
+            assert_eq!(tile(layer, 6, 0), [RED, BLUE, GREEN, white]);
+            // Across the diagonal, then left to right: a quarter turn.
+            assert_eq!(tile(layer, 2, 2), [BLUE, RED, white, GREEN]);
+            // The empty tile, one past the set, and the old empty tile.
+            for x in [0, 4, 6] {
+                assert_eq!(tile(layer, x, 2), [none; 4]);
+            }
+        }
+        assert_eq!(pixel(doc, 2, 0, 7), GREEN);
+        assert_eq!(pixel(doc, 2, 1, 7), none);
+        assert!(imported.notes.is_empty(), "{:?}", imported.notes);
+        assert!(imported.details.iter().any(|d| d.contains("Tilemap")));
+        // Tiles in another file: the layer says why it is empty.
+        let elsewhere = sprite(
+            2,
+            vec![(
+                100,
+                vec![
+                    tileset(0, 1, 2, [2, 2], &[]),
+                    tilemap_layer("Far", 0),
+                    tilemap(0, 0, 0, [1, 1], &[1]),
+                ],
+            )],
+        );
+        let imported = read(&elsewhere.bytes(), &|| false).unwrap();
+        assert_eq!(names(&imported.document), ["Far"]);
+        assert!(imported.notes.iter().any(|n| n.contains("another file")));
+    }
+
+    #[test]
+    fn indexed_tiles_use_the_palette_and_its_transparent_color() {
+        let mut palette = Vec::new();
+        for v in [2u32, 0, 1, 0, 0] {
+            palette.extend(v.to_le_bytes());
+        }
+        for color in [[9, 9, 9, 255], [255, 128, 0, 255]] {
+            palette.extend(0u16.to_le_bytes());
+            palette.extend(color);
+        }
+        let file = File {
+            width: 2,
+            height: 1,
+            depth: 8,
+            frames: vec![(
+                100,
+                vec![
+                    chunk(0x2019, &palette),
+                    // No empty tile: tile 0 is a tile like any other.
+                    tileset(0, 2, 1, [2, 1], &[1, 0]),
+                    tilemap_layer("Map", 0),
+                    tilemap(0, 0, 0, [1, 1], &[0]),
+                ],
+            )],
+        };
+        let doc = read(&file.bytes(), &|| false).unwrap().document;
+        assert_eq!(pixel(&doc, 0, 0, 0), [255, 128, 0, 255]);
+        assert_eq!(pixel(&doc, 0, 1, 0)[3], 0);
+    }
+
+    #[test]
+    fn damaged_tilemaps_are_refused_without_panicking() {
+        let file = sprite(
+            4,
+            vec![(
+                100,
+                vec![
+                    tileset(0, 2 | 4, 2, [2, 2], &corner_tiles()),
+                    tilemap_layer("Map", 0),
+                    at_z(tilemap(0, 0, 0, [2, 2], &[1, 1 | FLIP_DIAGONAL, 0, 1]), 3),
+                ],
+            )],
+        )
+        .bytes();
+        for cut in 0..file.len() {
+            assert!(read(&file[..cut], &|| false).is_err(), "cut at {cut}");
+        }
+        for i in 0..file.len() {
+            for flip in [0xFF, 0x80, 0x01] {
+                let mut bad = file.clone();
+                bad[i] ^= flip;
+                let _ = read(&bad, &|| false);
+            }
+        }
+        // Sizes no file backs are refused before anything is reserved.
+        for (count, size) in [(u32::MAX, [u16::MAX; 2]), (1, [0, 2]), (70_000, [512, 512])] {
+            let huge = sprite(
+                4,
+                vec![(
+                    100,
+                    vec![
+                        tileset(0, 2, count, size, &[0; 16]),
+                        layer("A", false, 0, true, 0, 255),
+                    ],
+                )],
+            );
+            assert!(read(&huge.bytes(), &|| false).is_err());
+        }
+        // Tall narrow tiles cannot be turned; they leave a gap.
+        let narrow = sprite(
+            4,
+            vec![(
+                100,
+                vec![
+                    tileset(0, 2, 1, [1, 4], &RED.repeat(4)),
+                    tilemap_layer("Map", 0),
+                    tilemap(0, 0, 0, [1, 1], &[FLIP_DIAGONAL]),
+                ],
+            )],
+        );
+        let doc = read(&narrow.bytes(), &|| false).unwrap().document;
+        assert_eq!(pixel(&doc, 0, 0, 0), RED);
+        assert_eq!(pixel(&doc, 0, 0, 1)[3], 0);
+    }
+
+    #[test]
+    fn frames_with_their_own_layer_order_look_the_same_after_export() {
+        let dot = |layer, color: [u8; 4]| cel(layer, 0, 0, 2, 2, &color.repeat(4), false);
+        let file = sprite(
+            2,
+            vec![
+                (
+                    100,
+                    vec![
+                        layer("Back", false, 0, true, 0, 255),
+                        layer("Arm", false, 0, true, 0, 255),
+                        layer("Body", false, 0, true, 0, 255),
+                        dot(0, RED),
+                        dot(1, GREEN),
+                        dot(2, BLUE),
+                    ],
+                ),
+                (100, vec![dot(0, RED), at_z(dot(1, GREEN), 1), dot(2, BLUE)]),
+            ],
+        );
+        let doc = read(&file.bytes(), &|| false).unwrap().document;
+        // Only the last frame shows when all are visible; check each.
+        let shown = |doc: &Document| {
+            let animation = doc.animation.as_ref().unwrap();
+            crate::animation::frames(doc, animation)
+                .iter()
+                .enumerate()
+                .map(|(n, _)| {
+                    let mut one = doc.clone();
+                    let mut frame = 0;
+                    for layer in &mut one.layers {
+                        if layer.depth == 0 {
+                            layer.visible = frame == n;
+                            frame += 1;
+                        }
+                    }
+                    one.composite_transparent()[..4].to_vec()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&doc), [BLUE.to_vec(), GREEN.to_vec()]);
+        let bytes = crate::aseprite_export::encode(&doc, &Default::default()).unwrap();
+        let again = read(&bytes, &|| false).unwrap().document;
+        assert_eq!(shown(&again), shown(&doc));
     }
 
     /// Read every Aseprite file in DUDEL_ASE_DIR and describe it.

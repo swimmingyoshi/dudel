@@ -20,8 +20,8 @@ const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 /// Photoshop brush sets with many large tips run to tens of megabytes.
 const ABR_LIMIT: u64 = 256 * 1024 * 1024;
 
-/// A Photoshop `.abr` file's brushes as a pack to review: tips, names and
-/// basic shape settings; Photoshop's dynamics are left behind.
+/// A Photoshop `.abr` file's brushes as a pack to review, with what came
+/// over and what did not.
 fn photoshop_pack(path: &std::path::Path) -> Result<BrushPack, String> {
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > ABR_LIMIT {
@@ -31,17 +31,48 @@ fn photoshop_pack(path: &std::path::Path) -> Result<BrushPack, String> {
     let stem = path
         .file_stem()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-    let brushes = dudel_core::abr::brushes(&bytes, &stem)?;
-    let mut pack = BrushPack::new(brushes);
+    let imported = dudel_core::abr::brushes(&bytes, &stem)?;
+    let description = photoshop_summary(&imported);
+    let mut pack = BrushPack::new(imported.brushes);
     pack.info = Some(PackInfo {
-        description: "Imported from a Photoshop brush file: tip shapes, size, spacing, \
-                      angle and roundness. Photoshop's dynamics, textures and dual \
-                      brushes are not brought over."
-            .into(),
+        description,
         ..Default::default()
     });
     pack.validate()?;
     Ok(pack)
+}
+
+/// What the review says of a Photoshop file, counting the brushes each
+/// missing setting affects when there are several.
+fn photoshop_summary(imported: &dudel_core::abr::Imported) -> String {
+    let several = imported.brushes.len() > 1;
+    let list = |items: &[(&'static str, usize)]| {
+        items
+            .iter()
+            .map(|(what, n)| {
+                if several {
+                    format!("{what} ({n})")
+                } else {
+                    (*what).to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut text = String::from(
+        "Imported from a Photoshop brush file: tips, shape settings, and the pressure and \
+         jitter settings Dudel has.",
+    );
+    if !imported.changed.is_empty() {
+        text += &format!("\nDifferent here: {}.", list(&imported.changed));
+    }
+    if !imported.left_out.is_empty() {
+        text += &format!("\nNot brought over: {}.", list(&imported.left_out));
+    }
+    if several && !(imported.changed.is_empty() && imported.left_out.is_empty()) {
+        text += "\nThe numbers count brushes.";
+    }
+    text
 }
 
 /// The Export brush form.
@@ -448,6 +479,38 @@ mod tests {
             crate::image_paste::classify("a.abr".into()),
             crate::image_paste::Dropped::Brushes(_)
         ));
+    }
+
+    #[test]
+    fn a_photoshop_review_lists_what_changed_and_what_stayed_behind() {
+        let imported = |count, left_out, changed| dudel_core::abr::Imported {
+            brushes: vec![Brush::default(); count],
+            left_out,
+            changed,
+        };
+        let text = photoshop_summary(&imported(1, vec![], vec![]));
+        assert!(text.contains("Photoshop") && !text.contains('\n'));
+        let text = photoshop_summary(&imported(1, vec![("texture", 1), ("noise", 1)], vec![]));
+        assert!(
+            text.ends_with("\nNot brought over: texture, noise."),
+            "{text}"
+        );
+        let text = photoshop_summary(&imported(
+            3,
+            vec![("dual brush", 2)],
+            vec![("scatter stops at 200%", 1)],
+        ));
+        assert!(text.contains("\nDifferent here: scatter stops at 200% (1)."));
+        assert!(text.contains("\nNot brought over: dual brush (2)."));
+        assert!(text.ends_with("The numbers count brushes."));
+        // Every setting named at once still fits the review.
+        let many = vec![("angle by pressure, fade, wheel or starting direction", 512); 10];
+        let mut pack = BrushPack::new(vec![Brush::default()]);
+        pack.info = Some(PackInfo {
+            description: photoshop_summary(&imported(512, many, vec![])),
+            ..Default::default()
+        });
+        pack.validate().unwrap();
     }
 
     #[test]
