@@ -2710,6 +2710,14 @@ impl Dudel {
         self.brush.size = 48.0;
     }
 
+    /// A model whose files were not all found.
+    pub(crate) fn model_notes_capture_fixture(&mut self) {
+        self.model_capture_fixture();
+        self.model_view.notes = vec![
+            "Missing material file \u{201c}robot.mtl\u{201d}".into(),
+            "Missing texture \u{201c}robot_color.png\u{201d}".into(),
+        ];
+    }
     pub(crate) fn model_arrange_capture_fixture(&mut self) {
         self.model_capture_fixture();
         self.model_view.show_layout = true;

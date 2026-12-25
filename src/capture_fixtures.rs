@@ -78,6 +78,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-mirror-pair",
     "--capture-model",
     "--capture-model-palette",
+    "--capture-model-notes",
     "--capture-model-arrange",
     "--capture-model-paint",
     "--capture-model-side",
@@ -890,6 +891,9 @@ pub(crate) fn prepare(
     }
     if mode == "--capture-model" {
         app.model_capture_fixture();
+    }
+    if mode == "--capture-model-notes" {
+        app.model_notes_capture_fixture();
     }
     if mode == "--capture-model-arrange" {
         app.model_arrange_capture_fixture();
