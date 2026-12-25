@@ -5855,6 +5855,45 @@ fn first_time_setup_walks_its_pages_and_ends_in_the_welcome_window() {
     assert_eq!(ui.app.interface.layout, Layout::Classic);
 }
 
+#[test]
+fn the_welcome_window_fits_and_opens_the_wet_sheet_in_every_style() {
+    use crate::ui::style::{Interface, Layout};
+    for layout in Layout::ALL {
+        // The smallest window, with as many recent projects as are offered.
+        let mut ui = Workspace::sized([960.0, 640.0]);
+        ui.app.interface = Interface::preset(layout);
+        ui.app.recent = (0..5)
+            .map(|i| format!("gone/Project {i}.dudel").into())
+            .collect();
+        ui.app.welcome_open = true;
+        ui.settle();
+        ui.settle();
+        let window = ui
+            .ctx
+            .memory(|m| m.area_rect(egui::Id::new("Welcome to Dudel")))
+            .expect("the window is open");
+        assert!(
+            window.min.y >= 0.0 && window.max.y <= 640.0 && window.height() < 640.0,
+            "{}: {window:?}",
+            layout.name()
+        );
+        ui.text("Show this window when Dudel starts");
+        ui.click(ui.text("Try wet paint"));
+        assert!(!ui.app.welcome_open && !ui.app.doc.wet.is_empty());
+        ui.settle();
+        let hinted = |ui: &Workspace| {
+            crate::wet_sheet::HINT.into_iter().any(|hint| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ui.text(hint))).is_ok()
+            })
+        };
+        assert!(hinted(&ui), "{}: no hint on the sheet", layout.name());
+        // The hint goes once something is changed.
+        ui.app.modified = true;
+        ui.settle();
+        assert!(!hinted(&ui), "{}: the hint stayed", layout.name());
+    }
+}
+
 impl Workspace {
     /// Press at `from`, move to `to` in steps, release: a mouse drag.
     fn mouse_drag(&mut self, from: egui::Pos2, to: egui::Pos2) {

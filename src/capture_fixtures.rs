@@ -129,6 +129,8 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-updates",
     "--capture-view-menu",
     "--capture-welcome",
+    "--capture-wet-sheet",
+    "--capture-wet-sheet-stroke",
     "--capture-whats-new",
     "--capture-workflow",
 ];
@@ -893,6 +895,12 @@ pub(crate) fn prepare(
         app.first_run.start();
         app.first_run.page = page;
         app.setup.can_install = true;
+    }
+    if mode == "--capture-wet-sheet" || mode == "--capture-wet-sheet-stroke" {
+        app.apply_action(document_actions::Action::WetSheet);
+        if mode == "--capture-wet-sheet-stroke" {
+            app.wet_sheet_stroke_capture_fixture();
+        }
     }
     if mode == "--capture-model" {
         app.model_capture_fixture();

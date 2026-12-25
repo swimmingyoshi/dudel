@@ -189,6 +189,7 @@ mod video;
 mod wayland_pen;
 mod welcome;
 mod wet;
+mod wet_sheet;
 mod whats_new;
 mod widget_guard;
 mod window_chrome;
@@ -303,6 +304,8 @@ struct Dudel {
     quick_mask_tint: [u8; 3],
     /// Where the Clone brush copies from in this project.
     clone_source: clone_source::CloneSource,
+    /// The open project began as the wet-paint sheet.
+    wet_sheet: bool,
     /// Redraw/source invalidation uses `revision`; these tokens identify only
     /// committed content, so rolling back a contact can recognize a saved state.
     stroke_preview: Option<render_controller::StrokePreview>,
@@ -716,6 +719,7 @@ impl Default for Dudel {
             quick_mask_return: None,
             quick_mask_tint: quick_mask::TINT,
             clone_source: Default::default(),
+            wet_sheet: false,
             stroke_preview: None,
             geometry_preview: None,
             content_revision: 0,

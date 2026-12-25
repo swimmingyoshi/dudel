@@ -138,6 +138,7 @@ project_session! {
     quick_masks: Vec<crate::document::LayerId>,
     quick_mask_return: Option<crate::quick_mask::Return>,
     clone_source: crate::clone_source::CloneSource,
+    wet_sheet: bool,
     stroke_preview: Option<crate::render_controller::StrokePreview>,
     geometry_preview: Option<crate::render_controller::GeometryPreview>,
     render_queue: crate::render_queue::Queue,
