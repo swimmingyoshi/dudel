@@ -426,6 +426,15 @@ pub(crate) fn settings_ui(ui: &mut egui::Ui, settings: &mut Settings, histogram:
             slider(ui, "Blue", &mut values[2], -200.0..=200.0);
             slider(ui, "Constant", &mut values[3], -200.0..=200.0);
         }
+        Settings::ColorLookup(lookup) => {
+            let side = lookup.side();
+            if !lookup.name.is_empty() {
+                ui.label(&lookup.name);
+            }
+            ui.label(format!(
+                "Colors come from a {side} × {side} × {side} table. There is nothing to set."
+            ));
+        }
         Settings::SelectiveColor { colors, absolute } => {
             let group = picker(
                 ui,

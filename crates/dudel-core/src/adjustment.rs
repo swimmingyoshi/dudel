@@ -115,6 +115,9 @@ pub enum Settings {
         colors: [[f32; 4]; 9],
         absolute: bool,
     },
+    /// Every color replaced through a 3D table. Builds before this kind
+    /// refuse the project instead of dropping the layer.
+    ColorLookup(crate::color_lookup::ColorLookup),
 }
 
 fn srgb_gamma() -> f32 {
@@ -370,6 +373,7 @@ impl Settings {
             Settings::PhotoFilter { .. } => "Photo Filter",
             Settings::ChannelMixer { .. } => "Channel Mixer",
             Settings::SelectiveColor { .. } => "Selective Color",
+            Settings::ColorLookup(_) => "Color Lookup",
         }
     }
 }
@@ -453,6 +457,7 @@ impl Adjustment {
                 }
             }
             Settings::SelectiveColor { colors, absolute } => selective_color(c, colors, *absolute),
+            Settings::ColorLookup(lookup) => lookup.apply(c),
             _ => c,
         }
     }
@@ -467,7 +472,11 @@ impl Settings {
     fn validate(&self) -> Result<(), String> {
         let finite = |values: &[f32]| values.iter().all(|v| v.is_finite());
         let ok = match self {
-            Settings::Invert | Settings::Posterize { .. } | Settings::Threshold { .. } => true,
+            // A color table is checked when it is built.
+            Settings::Invert
+            | Settings::Posterize { .. }
+            | Settings::Threshold { .. }
+            | Settings::ColorLookup(_) => true,
             Settings::Levels { channels } => {
                 channels.len() <= 4
                     && channels.iter().flatten().all(|c| {
@@ -1324,7 +1333,8 @@ pub fn from_psd(key: &[u8], data: &[u8], gray: bool) -> Result<Option<Settings>,
             Settings::SelectiveColor { colors, absolute }
         }
         b"grdm" => gradient_map(data).ok_or_else(damaged)??,
-        b"clrL" => return Err("color lookup".into()),
+        b"clrL" if gray => return Err("color lookup on grayscale".into()),
+        b"clrL" => Settings::ColorLookup(crate::color_lookup::from_psd(data)?),
         _ => return Ok(None),
     }))
 }
@@ -1597,6 +1607,10 @@ pub fn to_psd(settings: &Settings) -> Vec<([u8; 4], Vec<u8>)> {
             colors.iter().flatten().for_each(|v| short(&mut out, *v));
             b"selc"
         }
+        Settings::ColorLookup(lookup) => {
+            out = crate::color_lookup::to_psd(lookup);
+            b"clrL"
+        }
     };
     vec![(*key, pad(out))]
 }
@@ -1675,6 +1689,27 @@ pub fn lab_d50_to_srgb([l, a, b]: [f32; 3]) -> [f32; 3] {
         f(fy),
         0.8249 * f(fy - b / 200.0),
     ])
+}
+/// The inverse of `lab_d50_to_srgb`, for channels in 0..=1.
+pub fn srgb_to_lab_d50(rgb: [f32; 3]) -> [f32; 3] {
+    let [r, g, b] = rgb.map(|v| {
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let f = |t: f32| {
+        if t > (6.0f32 / 29.0).powi(3) {
+            t.cbrt()
+        } else {
+            t / (3.0 * (6.0f32 / 29.0).powi(2)) + 4.0 / 29.0
+        }
+    };
+    let x = f((0.436_074_7 * r + 0.385_064_9 * g + 0.143_080_4 * b) / 0.9642);
+    let y = f(0.222_504_5 * r + 0.716_878_6 * g + 0.060_616_9 * b);
+    let z = f((0.013_932_2 * r + 0.097_104_5 * g + 0.714_173_3 * b) / 0.8249);
+    [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
 }
 /// D50 XYZ (white Y 1) through the Bradford adaptation to sRGB 0..=255.
 fn xyz_d50_to_srgb([x, y, z]: [f32; 3]) -> [f32; 3] {
@@ -2359,6 +2394,51 @@ mod tests {
             panic!()
         };
         assert_eq!(read, settings);
+    }
+
+    #[test]
+    fn hue_ranges_from_a_file_fade_out_over_their_falloff() {
+        // Reds with moved bounds: full from 350 to 10, none past 330 and 40.
+        let mut hue2 = vec![0, 2, 0, 0];
+        for v in [0i16, 25, 0, 0, 0, 0] {
+            hue2.extend(v.to_be_bytes());
+        }
+        for (slot, bounds) in HUE_RANGES.iter().enumerate() {
+            let reds = slot == 0;
+            let bounds = if reds {
+                [330, 350, 10, 40]
+            } else {
+                bounds.map(|v| v as i16)
+            };
+            for v in bounds
+                .into_iter()
+                .chain([0, if reds { -100 } else { 0 }, 0])
+            {
+                hue2.extend(v.to_be_bytes());
+            }
+        }
+        let settings = from_psd(b"hue2", &hue2, false).unwrap().unwrap();
+        let saturation = |hue: f32| {
+            let c = from_hsl([hue / 360.0, 0.8, 0.5]).map(|v| v * 255.0);
+            let out = Adjustment::new(settings.clone()).apply(c);
+            to_hsl(out.map(|v| v / 255.0))[1]
+        };
+        for (hue, left) in [
+            (0.0, 0.0),
+            (350.0, 0.0),
+            (10.0, 0.0),
+            (25.0, 0.4),
+            (340.0, 0.4),
+            (40.0, 0.8),
+            (330.0, 0.8),
+            (180.0, 0.8),
+        ] {
+            let got = saturation(hue);
+            assert!((got - left).abs() < 0.01, "{hue}: {got}");
+        }
+        for end in 0..hue2.len() {
+            assert!(from_psd(b"hue2", &hue2[..end], false).is_err(), "{end}");
+        }
     }
 
     #[test]

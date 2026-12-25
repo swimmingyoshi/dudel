@@ -198,7 +198,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "export.psd",
         "Export Photoshop document…",
         "",
-        "file psd editable layers",
+        "file psd psb editable layers",
         Action::ExportPsd
     ),
     command!(

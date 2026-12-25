@@ -30,6 +30,7 @@ pub mod clip_text;
 pub mod clip_timeline;
 pub mod clip_vector;
 pub mod color;
+pub mod color_lookup;
 pub mod composite_cursor;
 pub mod dab_bands;
 pub mod dab_rows;
