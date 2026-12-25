@@ -11,7 +11,7 @@ pub const MAX_SIDE: usize = 65;
 /// Most entries per axis read from a file.
 const MAX_FILE_SIDE: usize = 129;
 /// Most base64 text the tables of one file may take in a project, whose
-/// metadata holds 16 MiB in all.
+/// metadata holds 64 MiB in all.
 pub const MAX_SAVED: usize = 8 << 20;
 
 #[derive(Clone)]
@@ -980,6 +980,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Copying a layer copies its table, and the project must still save.
+    #[test]
+    fn a_project_holds_many_copies_of_the_largest_table() {
+        // Noise packs worst.
+        let mut state = 1u32;
+        let grid = (0..MAX_SIDE.pow(3))
+            .map(|_| {
+                std::array::from_fn(|_| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (state >> 16) as u16
+                })
+            })
+            .collect();
+        let lookup = ColorLookup::new("Noise", MAX_SIDE, grid).unwrap();
+        assert!(lookup.saved_len() * 12 > 16 << 20);
+        let mut doc = crate::document::Document::new(2, 1);
+        for n in 0..12 {
+            let mut layer = crate::document::Layer::raster(format!("Look {n}"), 2, 1);
+            layer.adjustment = Some(crate::adjustment::Adjustment::new(
+                crate::adjustment::Settings::ColorLookup(lookup.clone()),
+            ));
+            doc.layers.push(layer);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("looks.dudel");
+        crate::storage::save_project(&path, &doc).unwrap();
+        let back = crate::storage::load_project(&path).unwrap();
+        assert_eq!(back.layers.len(), 13);
+        assert_eq!(back.layers[12].adjustment, doc.layers[12].adjustment);
     }
 
     #[test]
