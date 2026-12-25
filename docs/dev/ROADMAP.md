@@ -383,8 +383,9 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       noise gradients are skipped. GIMP curved, sine, sphere and hue-wheel
       segments are cut into up to 16 straight pieces each (fewer in long
       gradients, within the 1024-stop limit); step segments make a hard edge.
-- [ ] Not yet: Photoshop's older version 3 `.grd` files, noise gradients,
-      and gradient files from Krita (`.svg`) or Procreate.
+- [x] Photoshop's older version 3 `.grd` files (2026-12-25), not yet
+      checked against a real one.
+- [ ] Not yet: noise gradients (skipped on purpose), and gradient files from Krita (`.svg`) or Procreate.
 
 ## Clone brush (2026-12-18)
 
@@ -428,9 +429,14 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       (`libs/brush/tests/data/brushes_by_mar_ka_d338ela.abr`: 36 brushes
       plus one unlisted tip, all decoded cleanly); the ignored test
       `reads_a_real_photoshop_brush_file` reads any file in `DUDEL_ABR`.
-- [ ] Not yet: Photoshop's dynamics (size and angle jitter, scattering,
-      pressure controls), dual brushes and textures; tips larger than
-      128 px; Clip Studio `.sut` and Procreate `.brushset`.
+- [x] Dynamics (2026-12-25): size, opacity and flow by pressure and jitter,
+      angle by direction, tilt or rotation, scatter and color jitter, as
+      brush settings where they fit and a brush graph where not. The review
+      names what is left out. Angles are negated, since Dudel's turn
+      clockwise. Krita's test file reads sensibly but has no color
+      settings; angle direction not compared with Photoshop itself.
+- [ ] Not yet: dual brushes, textures, dab count, roundness and flip
+      jitter; tips larger than 128 px; Clip Studio `.sut` and Procreate `.brushset`.
 
 ## Aseprite import (2026-12-20)
 
@@ -457,8 +463,9 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       test `real_sprites_survive_a_round_trip` imports, exports and
       re-imports every sprite in `DUDEL_ASE_DIR`; all 20 of Aseprite's test
       sprites match frame for frame. Not opened in Aseprite itself.
-- [ ] Not yet: tags as named ranges, tilemaps, slices, cel z-index, and
-      keeping a layer shared across frames as one background layer instead
+- [x] Tilemap layers as pixels and cel z-index order per frame
+      (2026-12-25); export adds layers when a frame has its own order.
+- [ ] Not yet: tags as named ranges, slices, and keeping a layer shared across frames as one background layer instead
       of a copy per frame on import.
 
 ## Recent colors and current-layer picking (2026-12-20)
@@ -498,7 +505,9 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
 - [x] The References window's **+ Add image…** opens PNG, JPEG, WebP, BMP
       and GIF through `image_paste::decode`, like Layer > Add reference
       image…; it was PNG only.
-- [ ] Not yet: custom guide ratios and a guide that follows a crop.
+- [x] **Custom grid** of 1 to 12 columns and rows (2026-12-25).
+- [ ] Not yet: guides at custom ratios other than an even grid, and a guide
+      that follows a crop.
 
 ## Flats from line art (2026-12-20)
 
@@ -523,8 +532,10 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       flats go under the lowest shown layer with a dark, half-opaque pixel,
       since opaque flats above lower lines would hide them. Not in
       animations.
-- [ ] Not yet: merging flats by clicking two areas, and choosing which
-      layers count as lines.
+- [x] Merging flats (2026-12-25): with Fill on a layer named "Flats…",
+      drag from one flat to another (`Edit::MergeFlats`). Fills on such
+      layers happen on lift.
+- [ ] Not yet: choosing which layers count as lines.
 
 ## Report lag (2026-12-20)
 
@@ -581,7 +592,12 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       wedge narrowing along a quadratic curve (16 steps a side); a thought's
       bubbles sit on the curve. The Text tool's middle handle drags it
       (`Outline::bend_handle`, `bend_to`), and the options have **Bend**.
-- [ ] Not yet: joined balloons.
+- [x] Joined balloons (2026-12-25): **Join at blank lines** gives each
+      paragraph its own balloon in one outline (`Outline::joined`), all in
+      one text layer. 0.8.5 opens these but drops the join when the text
+      is edited.
+- [ ] Not yet: joining balloons on separate text layers, which needs one
+      layer redrawn when the other changes.
 
 ## Comic panels (2026-12-21)
 
@@ -599,8 +615,23 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       so older layouts read as even); `Layout::drag` keeps each side at
       least a tenth of an even share. Changing a row's panel count evens
       that row.
-- [ ] Not yet: slanted gutters, splitting or merging a panel after it is
+- [x] Slanted gaps (2026-12-25): drag a gap's end or set **Slant**, up to
+      60°; straight layouts draw byte for byte as before.
+- [ ] Not yet: splitting or merging a panel after it is
       made, editable (vector) borders, and clipping each panel's art to it.
+
+## 3D model import (2026-12-25)
+
+- [x] **File > Import > 3D model…** (command `file.import_model`) and File >
+      Open; `.gltf` with separate files, binary FBX 7.x, STL and PLY beside
+      GLB and OBJ (`crates/dudel-core/src/mesh_import/`). OBJ gained point
+      colors, parts by name, smoothing groups and tolerant texture paths.
+      Files a model names are read only from its own folder and below.
+      Missing ones are listed in the 3D window. Mirrored GLB nodes are lit
+      from the right side.
+- [ ] Not yet: bones, poses and animation, ASCII FBX, Draco and meshopt,
+      choosing which way is up for STL and PLY. Not tried: files from Maya,
+      3ds Max or ZBrush.
 
 ## Later
 

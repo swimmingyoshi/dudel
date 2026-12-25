@@ -28,8 +28,13 @@ when you ask.
 
 ## Draw from a 3D model
 
-Open **View > 3D model**, or drop a `.glb` or `.obj` file on the window. A
-model with a texture layout first asks what it is for: **Draw from it** or
+Choose **File > Import > 3D model…**, or drop a `.glb`, `.gltf`, `.obj`,
+`.fbx`, `.stl` or `.ply` file on the window. **View > 3D model** opens the
+window without a model. Keep a model's material, `.bin` and texture files in
+the same folder: whatever is missing is listed in the window, and the model
+still opens where it can. (A missing `.bin` stops a `.gltf` from opening.)
+
+A model with a texture layout first asks what it is for: **Draw from it** or
 **Paint its texture**. Either can be changed at any time with the bar over
 the picture:
 
@@ -337,7 +342,9 @@ flats from line art**. Every area the lines close off gets its own soft color
 on a new **Flats** layer under the lines, running under the lines so no seam
 shows. The background around the drawing stays empty. Then, on the Flats
 layer, bucket-fill a flat with the reference set to **Active layer** to give
-it its real color.
+it its real color. To merge two flats, drag from one to the other with the Fill
+tool: the second takes the first one's color. This works on layers whose name
+starts with "Flats", where a fill happens when the pen lifts.
 **Close gaps** in the Fill options also closes small breaks in the lines here.
 With a selection, only what it covers gets flats, so you can flat one comic
 panel or one figure at a time. Draw the selection in the empty space around the
@@ -367,7 +374,8 @@ gradient, ready to edit. **Save as preset…** keeps the gradient shown in the b
 beside them; right-click one of yours to delete it. Your gradients are saved
 in preset files (File > Export > Presets and templates), so you can share them.
 **Import gradients…** (or dropping the file on the window) brings in Photoshop
-`.grd` and GIMP `.ggr` gradients as your own swatches and shows the first one.
+`.grd` (old and current versions) and GIMP `.ggr` gradients as your own swatches
+and shows the first one.
 
 Use **Ctrl+Shift+N** to add a layer above the current layer: for example, separate
 sketch, ink and color. Select layers in the Layers panel; double-click a name to
@@ -413,8 +421,9 @@ several frames opens as an animation: each frame becomes a folder holding that
 frame's layers, and each frame's duration becomes its hold at one frame rate
 for the whole sprite. Layer names, groups, visibility, opacity and blend modes
 come along; linked cels share their pixels. Indexed and grayscale sprites become
-RGB. Tags, slices and tilemap layers are not brought over; the Import details
-window lists what was left out. Save the result as a Dudel project.
+RGB. Tilemap layers become pixels, and cels moved with z-index keep their place
+in each frame. Tags and slices are not brought over; the Import details window
+lists the tags. Save the result as a Dudel project.
 
 **File > Export > Export Aseprite sprite…** writes the picture or animation
 back out as an `.aseprite` file. Layers, folders, names, visibility, locks,
@@ -426,8 +435,9 @@ Ping-pong and play-once animations get a tag that says so. Aseprite has no
 masks, layer effects, clipping or adjustment layers: those are drawn into the
 layer's pixels (an adjustment layer is merged with what lies below it in its
 folder), and blend modes Aseprite lacks get the nearest one. Vector, text and
-3D layers are written as pixels. Hidden frames are left out. A note at the end
-of the export says which layers were changed.
+3D layers are written as pixels. A frame with its own layer order adds extra
+layers. Hidden frames are left out. A note at the end of the export says which
+layers were changed.
 
 The blend list has 26 modes in the usual groups (darken, lighten, contrast,
 comparative and color component modes). Hover it and scroll, or press Up/Down,
@@ -628,7 +638,9 @@ angle, and set how far it reaches. While the text is open, a blue dot marks
 the tail's tip: drag it with the Text tool to point the tail anywhere. A white
 dot in the tail's middle bends it: drag it sideways to curve the tail, or set
 **Bend** in the options (0% is straight). A thought's bubbles follow the
-curve. A click anywhere on a balloon takes its text, with the Pointer or the
+curve. Turn on **Join at blank lines**, then leave a line empty to start another
+balloon joined to the one above; spaces before a paragraph move its balloon
+sideways. A click anywhere on a balloon takes its text, with the Pointer or the
 Text tool. The
 balloon is part of the text layer, so it
 grows as you type and moves, turns and scales with the text. New text gets the
@@ -638,9 +650,11 @@ same balloon until you turn it off.
 panels. Set how many rows, how many panels each row holds, the margin around
 the page, the gutters between panels and between rows, and the border's width
 and color; a small preview shows the page as you go. Drag a gap between
-panels in the preview to make the panels beside it wider or narrower, or a gap
-between rows to make rows taller or shorter; **Even sizes** sets them all back
-to the same size. **Add panels** puts the
+panels by its middle in the preview to make the panels beside it wider or
+narrower, or a gap between rows to make rows taller or shorter; **Even sizes**
+sets them all back to the same size. Drag one of a gap's ends to slant it, or
+set the chosen gap's angle with **Slant**; **Straighten** makes every gap
+straight again. **Add panels** puts the
 borders on a new **Panels** layer at the top, so draw on the layers under it.
 With **Cover** on, the margins and gutters are painted (white unless you pick
 another color), hiding art that runs past a border. To paint inside one panel,
@@ -913,9 +927,10 @@ brush drawing a sample stroke with its author, license and description before
 **Photoshop brushes** (`.abr`) open the same way too: **Library > Import
 brush…** or drop the file on the window. Each brush comes in with its tip
 shape, name, size, spacing, angle and roundness, ready to review before it is
-added. Tips are scaled to Dudel's 128 px tip size, so very detailed tips lose
-fine detail. Photoshop's dynamics (pressure, scattering, color jitter),
-textures and dual brushes are not brought over; set those in Brush settings.
+added. From current files, pen pressure, jitter, scatter and color settings come
+over too where Dudel has the same; some brushes arrive with a brush graph. The
+review lists what was left out, such as textures and dual brushes. Tips are
+scaled to Dudel's 128 px tip size, so very detailed tips lose fine detail.
 **Library > Add built-in brushes** adds any built-in preset your library is
 missing, such as the Smudge and Blur presets.
 
@@ -1128,10 +1143,10 @@ These helpers wait until you use them. Turn off any you do not want in
   see; while the pen is down the colors show.
 - **Composition guide** (**View > Composition guide**): Rule of thirds,
   Golden ratio, Golden spiral (**Turn the spiral** winds it into another
-  corner), Diagonals or Center lines over the canvas, with their own
-  opacity. **Show composition guide** in command search turns it on and off;
-  give it a shortcut in the shortcut editor. Only the view shows it; exports
-  never do.
+  corner), Diagonals, Center lines or a **Custom grid** of 1 to 12 columns
+  and rows over the canvas, with their own opacity. **Show composition
+  guide** in command search turns it on and off; give it a shortcut in the
+  shortcut editor. Only the view shows it; exports never do.
 - **History scrubber** (**Edit**, **Ctrl+Shift+H**): drag the slider back
   through your undo steps and forward again. Painting after going back
   replaces the steps ahead.
