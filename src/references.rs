@@ -22,13 +22,21 @@ impl Reference {
             pixels,
         }
     }
-    /// The color at `uv`, 0 to 1 across the image; None where it is clear.
-    fn color(&self, uv: egui::Vec2) -> Option<[u8; 3]> {
+    /// The color at `uv`, 0 to 1 across the image, averaged over the pixels
+    /// `radius` each way, each counted as much as it covers; None where they
+    /// are all clear.
+    fn color(&self, uv: egui::Vec2, radius: usize) -> Option<[u8; 3]> {
         let [w, h] = self.pixels.size;
         let x = ((uv.x.max(0.0) * w as f32) as usize).min(w - 1);
         let y = ((uv.y.max(0.0) * h as f32) as usize).min(h - 1);
-        let [r, g, b, a] = self.pixels[(x, y)].to_srgba_unmultiplied();
-        (a > 0).then_some([r, g, b])
+        let across = x.saturating_sub(radius)..(x + radius + 1).min(w);
+        crate::reference_stack::covered_average(
+            (y.saturating_sub(radius)..(y + radius + 1).min(h)).flat_map(|y| {
+                across
+                    .clone()
+                    .map(move |x| self.pixels[(x, y)].to_srgba_unmultiplied())
+            }),
+        )
     }
 }
 pub struct References {
@@ -181,6 +189,7 @@ impl Dudel {
                     self.references.fit = false;
                 }
             });
+            let radius = self.picker_average.radius();
             let reference = &self.references.images[self.references.active];
             let texture = &reference.texture;
             let natural = texture.size_vec2();
@@ -205,7 +214,7 @@ impl Dudel {
                         .clicked()
                         .then(|| response.interact_pointer_pos())
                         .flatten()?;
-                    reference.color((at - response.rect.min) / response.rect.size())
+                    reference.color((at - response.rect.min) / response.rect.size(), radius)
                 })
                 .inner;
             if let Some(color) = picked {
@@ -225,10 +234,14 @@ mod tests {
             &[255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 0],
         );
         let reference = Reference::new(&egui::Context::default(), "Study".into(), image);
-        assert_eq!(reference.color(egui::vec2(0.0, 0.0)), Some([255, 0, 0]));
-        assert_eq!(reference.color(egui::vec2(0.9, 0.1)), Some([0, 255, 0]));
-        assert_eq!(reference.color(egui::vec2(0.1, 1.0)), Some([0, 0, 255]));
-        assert_eq!(reference.color(egui::vec2(1.0, 1.0)), None);
+        assert_eq!(reference.color(egui::vec2(0.0, 0.0), 0), Some([255, 0, 0]));
+        assert_eq!(reference.color(egui::vec2(0.9, 0.1), 0), Some([0, 255, 0]));
+        assert_eq!(reference.color(egui::vec2(0.1, 1.0), 0), Some([0, 0, 255]));
+        assert_eq!(reference.color(egui::vec2(1.0, 1.0), 0), None);
+        // Averaged, the clear pixel adds nothing, whichever is clicked.
+        for uv in [egui::vec2(0.0, 0.0), egui::vec2(1.0, 1.0)] {
+            assert_eq!(reference.color(uv, 1), Some([85, 85, 85]));
+        }
     }
     #[test]
     fn reference_decode_bounds_display_size_and_preserves_source() {

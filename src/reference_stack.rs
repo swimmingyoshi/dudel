@@ -177,17 +177,32 @@ impl crate::reference_layers::State {
             .any(|board| board.visible && Scene::new(board).color_at(at)[3] > 0)
             .then(|| self.stacked_document(doc, true))
     }
-    /// The topmost reference image's color at a point beside the canvas.
-    fn pick_margin_color(&mut self, doc: &Document, at: egui::Pos2) -> Option<[u8; 3]> {
+    /// The topmost reference image's color at a point beside the canvas,
+    /// averaged over its own pixels `radius` each way.
+    fn pick_margin_color(
+        &mut self,
+        doc: &Document,
+        at: egui::Pos2,
+        radius: usize,
+    ) -> Option<[u8; 3]> {
         self.bind_positions(doc);
-        self.hit_order.iter().rev().find_map(|id| {
-            let board = &self.layers[self.index(Some(*id))?];
-            if !board.visible || self.margin_opacity(board, doc, |_| false) == 0.0 {
-                return None;
-            }
-            let [r, g, b, a] = Scene::new(board).color_at(at);
-            (a > 0).then_some([r, g, b])
-        })
+        let scenes: Vec<Scene> = self
+            .hit_order
+            .iter()
+            .rev()
+            .filter_map(|id| {
+                let board = &self.layers[self.index(Some(*id))?];
+                let shown = board.visible && self.margin_opacity(board, doc, |_| false) > 0.0;
+                shown.then(|| Scene::new(board))
+            })
+            .collect();
+        // What shows at the point itself comes before the neighbors of a
+        // see-through one above it.
+        scenes
+            .iter()
+            .find(|scene| scene.color_at(at)[3] > 0)
+            .and_then(|scene| scene.average_at(at, radius))
+            .or_else(|| scenes.iter().find_map(|scene| scene.average_at(at, radius)))
     }
     pub(crate) fn saved_positions(&mut self, doc: &Document) {
         self.bind_positions(doc);
@@ -212,7 +227,11 @@ impl Dudel {
         let size = egui::vec2(self.doc.width as f32, self.doc.height as f32);
         if at.x < 0.0 || at.y < 0.0 || at.x >= size.x || at.y >= size.y {
             return references
-                .then(|| self.reference_layers.pick_margin_color(&self.doc, at))
+                .then(|| {
+                    let radius = self.picker_average.radius();
+                    self.reference_layers
+                        .pick_margin_color(&self.doc, at, radius)
+                })
                 .flatten();
         }
         let scene = references
@@ -469,21 +488,6 @@ fn clip_polygon(
         previous = point;
     }
     out
-}
-
-/// The color of straight RGBA pixels, each counted as much as it covers:
-/// None where all of them are see-through.
-fn covered_average(pixels: impl Iterator<Item = [u8; 4]>) -> Option<[u8; 3]> {
-    let mut sum = [0.0f64; 3];
-    let mut cover = 0.0;
-    for [r, g, b, a] in pixels {
-        let a = f64::from(a);
-        for (total, c) in sum.iter_mut().zip([r, g, b]) {
-            *total += f64::from(c) * a;
-        }
-        cover += a;
-    }
-    (cover > 0.0).then(|| sum.map(|v| (v / cover).round().clamp(0.0, 255.0) as u8))
 }
 
 #[cfg(test)]

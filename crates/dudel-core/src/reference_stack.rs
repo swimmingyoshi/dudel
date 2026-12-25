@@ -95,6 +95,50 @@ pub struct Sample {
     pub flip: bool,
     pub opacity: f32,
 }
+impl Sample {
+    /// The image's pixel under a document point, before any flip.
+    fn pixel_at(&self, p: emath::Pos2) -> Option<[usize; 2]> {
+        let (dx, dy) = (p.x - self.center[0], p.y - self.center[1]);
+        let [w, h] = [self.image.width, self.image.height];
+        let x = dx * self.x[0] + dy * self.x[1] + w as f32 / 2.0;
+        let y = dx * self.y[0] + dy * self.y[1] + h as f32 / 2.0;
+        (x >= 0.0 && y >= 0.0 && x < w as f32 && y < h as f32).then_some([x as usize, y as usize])
+    }
+    /// Where the middle of a pixel from `pixel_at` is in the document.
+    fn middle_of(&self, [x, y]: [usize; 2]) -> emath::Pos2 {
+        let u = x as f32 + 0.5 - self.image.width as f32 / 2.0;
+        let v = y as f32 + 0.5 - self.image.height as f32 / 2.0;
+        let turned = self.x[0] * self.y[1] - self.x[1] * self.y[0];
+        emath::pos2(
+            self.center[0] + (self.y[1] * u - self.x[1] * v) / turned,
+            self.center[1] + (self.x[0] * v - self.y[0] * u) / turned,
+        )
+    }
+    fn alpha(&self, [x, y]: [usize; 2]) -> u8 {
+        let x = if self.flip {
+            self.image.width - 1 - x
+        } else {
+            x
+        };
+        self.image.rgba[(y * self.image.width + x) * 4 + 3]
+    }
+}
+
+/// The color of straight RGBA pixels, each counted as much as it covers:
+/// None where all of them are see-through.
+pub fn covered_average(pixels: impl Iterator<Item = [u8; 4]>) -> Option<[u8; 3]> {
+    let mut sum = [0.0f64; 3];
+    let mut cover = 0.0;
+    for [r, g, b, a] in pixels {
+        let a = f64::from(a);
+        for (total, c) in sum.iter_mut().zip([r, g, b]) {
+            *total += f64::from(c) * a;
+        }
+        cover += a;
+    }
+    (cover > 0.0).then(|| sum.map(|v| (v / cover).round().clamp(0.0, 255.0) as u8))
+}
+
 pub struct Scene {
     pub images: Vec<Sample>,
     pub key: usize,
@@ -148,6 +192,35 @@ impl Scene {
     }
     pub fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
         self.color_at(emath::pos2(x as f32 + 0.5, y as f32 + 0.5))
+    }
+    /// The board's average color around a document point: over the square of
+    /// the image's own pixels `radius` each way from the one there, each
+    /// counted as much as it covers. 0 is the color at the point itself.
+    /// None where the board shows nothing.
+    pub fn average_at(&self, p: emath::Pos2, radius: usize) -> Option<[u8; 3]> {
+        if radius == 0 {
+            return covered_average(std::iter::once(self.color_at(p)));
+        }
+        let under = |shown: bool| {
+            self.images
+                .iter()
+                .rev()
+                .filter(|sample| sample.opacity > 0.0)
+                .find_map(|sample| {
+                    let at = sample.pixel_at(p)?;
+                    (!shown || sample.alpha(at) > 0).then_some((sample, at))
+                })
+        };
+        // The topmost image that shows there; else one whose see-through
+        // part it is, as its neighbors may show.
+        let (sample, [x, y]) = under(true).or_else(|| under(false))?;
+        let [w, h] = [sample.image.width, sample.image.height];
+        covered_average(
+            (y.saturating_sub(radius)..(y + radius + 1).min(h)).flat_map(|y| {
+                (x.saturating_sub(radius)..(x + radius + 1).min(w))
+                    .map(move |x| self.color_at(sample.middle_of([x, y])))
+            }),
+        )
     }
     /// The board's color at a document point, which may lie off the canvas.
     pub fn color_at(&self, p: emath::Pos2) -> [u8; 4] {

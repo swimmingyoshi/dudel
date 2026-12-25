@@ -2025,6 +2025,71 @@ mod tests {
     }
 
     #[test]
+    fn the_average_reads_a_reference_beside_the_canvas_in_its_own_pixels() {
+        use crate::preferences::PickerAverage;
+        // Dithered black and white with a column of clear red at the left.
+        let mut rgba = Vec::new();
+        for y in 0..9 {
+            for x in 0..9 {
+                let v = if (x + y) % 2 == 0 { 0 } else { 255 };
+                rgba.extend(if x == 0 {
+                    [255, 0, 0, 0]
+                } else {
+                    [v, v, v, 255]
+                });
+            }
+        }
+        for (scale, rotation, flip) in [
+            (4.0, 0.0, false),
+            (0.25, 0.0, false),
+            (3.0, 30.0, false),
+            (0.5, 215.0, true),
+        ] {
+            let mut app = Dudel {
+                doc: crate::document::Document::new(32, 32),
+                ..Default::default()
+            };
+            let image = Image {
+                width: 9,
+                height: 9,
+                rgba: rgba.clone(),
+            };
+            app.insert_reference("Dither".into(), image);
+            let board = &mut app.reference_layers.layers[0];
+            board.center = [-60.0, 16.0];
+            board.scale = scale;
+            board.rotation = rotation;
+            board.flip = flip;
+            // Faint on screen; its own color is read at full strength.
+            board.opacity = 0.3;
+            // Where the middle of an image pixel is beside the canvas.
+            let at = |x: usize, y: usize| {
+                let x = if flip { 8 - x } else { x };
+                let (sin, cos) = f32::to_radians(rotation).sin_cos();
+                let [u, v] = [x, y].map(|v| (v as f32 - 4.0) * scale);
+                pos2(-60.0 + u * cos - v * sin, 16.0 + u * sin + v * cos)
+            };
+            let mut pick = |average, x, y| {
+                app.picker_average = average;
+                app.pick_visible_color(at(x, y))
+            };
+            let note = format!("{scale} {rotation} {flip}");
+            use PickerAverage::*;
+            assert_eq!(pick(Point, 4, 4), Some([0; 3]), "{note}");
+            // As on the canvas: five black of nine, thirteen of twenty-five.
+            assert_eq!(pick(ThreeByThree, 4, 4), Some([113; 3]), "{note}");
+            assert_eq!(pick(FiveByFive, 4, 4), Some([122; 3]), "{note}");
+            // Next to the clear column: only the six pixels that show count.
+            assert_eq!(pick(ThreeByThree, 1, 4), Some([128; 3]), "{note}");
+            // On the clear column itself, its neighbors are read.
+            assert_eq!(pick(Point, 0, 4), None, "{note}");
+            assert_eq!(pick(ThreeByThree, 0, 4), Some([85; 3]), "{note}");
+            // In a corner, only the part on the image: two black, two white.
+            assert_eq!(pick(ThreeByThree, 8, 8), Some([128; 3]), "{note}");
+        }
+    }
+
+    #[test]
     fn deleted_references_and_images_come_back_with_undo() {
         let (mut app, _) = app_with_reference();
         let id = app.reference_layers.layers[0].id;
