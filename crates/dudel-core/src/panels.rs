@@ -116,7 +116,7 @@ impl Line {
 pub type Quad = [[f64; 2]; 4];
 
 /// The most of 1 that `fits`, found by halving; 0 always does.
-fn furthest(fits: impl Fn(f64) -> bool) -> f64 {
+pub(crate) fn furthest(fits: impl Fn(f64) -> bool) -> f64 {
     if fits(1.0) {
         return 1.0;
     }

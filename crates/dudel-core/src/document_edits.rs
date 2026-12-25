@@ -119,7 +119,13 @@ pub enum Edit {
         layer: crate::document::LayerId,
         layout: crate::panels::Layout,
     },
-    /// Cut the comic panel under a line, or merge the panels at its ends.
+    /// The page's comic panel borders in another width and color.
+    StylePanels {
+        border: f64,
+        color: [u8; 3],
+    },
+    /// Cut the comic panel under a line, merge the panels at its ends, or
+    /// move the border at its start.
     EditPanels {
         change: crate::panel_page::Change,
         from: [f64; 2],
@@ -510,7 +516,9 @@ impl Edit {
             | Self::InvertSelection => Some("Selection"),
             Self::QuickMask(_) => Some("Quick mask"),
             Self::Flats { .. } => Some("Flats"),
-            Self::Panels { .. } | Self::EditPanels { .. } => Some("Comic panels"),
+            Self::Panels { .. } | Self::EditPanels { .. } | Self::StylePanels { .. } => {
+                Some("Comic panels")
+            }
             Self::Transform(_) | Self::TransformTarget { .. } if masked => Some("Transform"),
             // Drawing a model at canvas size takes a moment on a large
             // canvas: never on the frame that asked for it.
@@ -745,6 +753,9 @@ impl Edit {
             }
             Self::Panels { layer, layout } => {
                 crate::panels::add(&mut doc, layout, *layer, cancel)?;
+            }
+            Self::StylePanels { border, color } => {
+                outcome.changed = crate::panel_page::restyle(&mut doc, *border, *color, cancel)?;
             }
             Self::EditPanels { change, from, to } => {
                 crate::panel_page::apply(&mut doc, *change, *from, *to, cancel)?;

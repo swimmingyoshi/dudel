@@ -22,6 +22,8 @@ type Point = [f64; 2];
 pub enum Change {
     Cut,
     Merge,
+    /// Move a border, with the panels across its gap.
+    Move,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -70,6 +72,15 @@ fn clip(corners: &[Point], [a, b, c]: [f64; 3]) -> Vec<Point> {
         }
     }
     out
+}
+
+/// Whether two panels share more than a sliver.
+fn overlap(a: &[Point], b: &[Point]) -> bool {
+    // What is left of b inside a.
+    let shared = edges(a).iter().fold(b.to_vec(), |rest, side| {
+        clip(&rest, [side[0], side[1], side[2] + 0.5])
+    });
+    shared.len() > 2 && doubled_area(&shared) > 2.0
 }
 
 /// The smallest convex outline around points, clockwise, without corners
@@ -200,9 +211,7 @@ impl Page {
             clip(panel, [-square[0], -square[1], second]),
         ];
         for piece in &halves {
-            let [x, y] = center(piece);
-            let room = -outside(&edges(piece), x, y);
-            if piece.len() < 3 || room < self.border.round() + LEAST_ROOM {
+            if !self.roomy(piece) {
                 return Err("That cut leaves a panel too small to draw in".into());
             }
         }
@@ -216,16 +225,11 @@ impl Page {
     pub fn merged(&self, a: usize, b: usize) -> Result<Vec<Point>, String> {
         let points = [&self.panels[a][..], &self.panels[b][..]].concat();
         let whole = hull(points);
-        let shape = edges(&whole);
         for (i, other) in self.panels.iter().enumerate() {
             if i == a || i == b {
                 continue;
             }
-            // What is left of the other panel inside the new outline.
-            let shared = shape.iter().fold(other.clone(), |rest, side| {
-                clip(&rest, [side[0], side[1], side[2] + 0.5])
-            });
-            if shared.len() > 2 && doubled_area(&shared) > 2.0 {
+            if overlap(&whole, other) {
                 return Err(
                     "Those panels don't line up: together they would cover another panel".into(),
                 );
@@ -235,6 +239,139 @@ impl Page {
             return Err("The merged panel would have too many corners".into());
         }
         Ok(whole)
+    }
+
+    /// Whether a panel has room to draw in inside its border.
+    fn roomy(&self, panel: &[Point]) -> bool {
+        let [x, y] = center(panel);
+        panel.len() > 2 && -outside(&edges(panel), x, y) >= self.border.round() + LEAST_ROOM
+    }
+
+    /// The sides, as panel and side, that move together with the one nearest
+    /// to a point: those facing it across the gap, and those facing them.
+    fn sides_at(&self, at: Point) -> Option<Vec<(usize, usize)>> {
+        let gap = self.gutter[0].max(self.gutter[1]);
+        let reach = gap + self.canvas[0].max(self.canvas[1]) as f64 * 0.02;
+        let shapes = self.edges();
+        let ends = |(panel, side): (usize, usize)| {
+            let corners = &self.panels[panel];
+            [corners[side], corners[(side + 1) % corners.len()]]
+        };
+        let away = |side| {
+            let [p, q] = ends(side);
+            let run = [q[0] - p[0], q[1] - p[1]];
+            let long = (run[0] * run[0] + run[1] * run[1]).max(1e-9);
+            let t = ((at[0] - p[0]) * run[0] + (at[1] - p[1]) * run[1]) / long;
+            let t = t.clamp(0.0, 1.0);
+            (p[0] + run[0] * t - at[0]).hypot(p[1] + run[1] * t - at[1])
+        };
+        let all: Vec<(usize, usize)> = (0..self.panels.len())
+            .flat_map(|p| (0..self.panels[p].len()).map(move |s| (p, s)))
+            .collect();
+        let first = *all
+            .iter()
+            .min_by(|a, b| away(**a).total_cmp(&away(**b)))
+            .filter(|side| away(**side) <= reach)?;
+        let faces = |a: (usize, usize), b: (usize, usize)| {
+            let (m, n) = (shapes[a.0][a.1], shapes[b.0][b.1]);
+            // Opposite ways, a gap apart, and beside each other.
+            let apart = m[2] + n[2];
+            if m[0] * n[0] + m[1] * n[1] > -0.9999 || !(-1.0..=gap + 2.0).contains(&apart) {
+                return false;
+            }
+            let along = |p: Point| p[1] * m[0] - p[0] * m[1];
+            let [[p, q], [u, v]] = [ends(a), ends(b)].map(|e| e.map(along));
+            p.max(q).min(u.max(v)) - p.min(q).max(u.min(v)) > 1.0
+        };
+        let mut group = vec![first];
+        let mut next = 0;
+        while next < group.len() {
+            for &side in &all {
+                if !group.contains(&side) && faces(group[next], side) {
+                    group.push(side);
+                }
+            }
+            next += 1;
+        }
+        Some(group)
+    }
+
+    /// A panel with one side `by` further out along its own direction, or
+    /// None when that turns it inside out or drops a corner.
+    fn shifted(&self, panel: usize, side: usize, by: f64) -> Option<Vec<Point>> {
+        let corners = &self.panels[panel];
+        let shape = edges(corners);
+        let count = corners.len();
+        let meet = |m: [f64; 3], n: [f64; 3]| {
+            let cross = m[0] * n[1] - m[1] * n[0];
+            (cross.abs() > 1e-6).then(|| {
+                [
+                    (m[1] * n[2] - n[1] * m[2]) / cross,
+                    (n[0] * m[2] - m[0] * n[2]) / cross,
+                ]
+            })
+        };
+        let mut line = shape[side];
+        line[2] -= by;
+        let mut out = corners.clone();
+        out[side] = meet(shape[(side + count - 1) % count], line)?;
+        out[(side + 1) % count] = meet(line, shape[(side + 1) % count])?;
+        let keeps_its_way = (0..count).all(|i| {
+            let j = (i + 1) % count;
+            let was = [corners[j][0] - corners[i][0], corners[j][1] - corners[i][1]];
+            let now = [out[j][0] - out[i][0], out[j][1] - out[i][1]];
+            was[0] * now[0] + was[1] * now[1] > 0.0
+        });
+        keeps_its_way.then_some(out)
+    }
+
+    /// The panels a dragged border changes, each with its new outline. The
+    /// border stops where a panel would get too small, meet another or leave
+    /// the page.
+    pub fn moved(&self, from: Point, to: Point) -> Result<Vec<(usize, Vec<Point>)>, String> {
+        let nothing = "Drag a border, or the gap between panels, to move it";
+        let group = self.sides_at(from).ok_or(nothing)?;
+        let (panel, side) = group[0];
+        let [a, b, _] = edges(&self.panels[panel])[side];
+        let straight = a.abs() < 1e-9 || b.abs() < 1e-9;
+        let whole = |v: f64| if straight { v.trunc() } else { v };
+        let far = (to[0] - from[0]) * a + (to[1] - from[1]) * b;
+        let place = |by: f64| -> Option<Vec<(usize, Vec<Point>)>> {
+            let mut out = Vec::with_capacity(group.len());
+            for &(p, s) in &group {
+                let way = edges(&self.panels[p])[s];
+                let with = way[0] * a + way[1] * b > 0.0;
+                out.push((p, self.shifted(p, s, if with { by } else { -by })?));
+            }
+            let size = self.canvas.map(|v| v as f64);
+            let fits = out.iter().all(|(i, panel)| {
+                self.roomy(panel)
+                    && panel.iter().all(|p| {
+                        // A panel may already reach past the page.
+                        let old = &self.panels[*i];
+                        (0..2).all(|k| {
+                            let low = old.iter().map(|q| q[k]).fold(0.0, f64::min);
+                            let high = old.iter().map(|q| q[k]).fold(size[k], f64::max);
+                            (low - 1e-6..=high + 1e-6).contains(&p[k])
+                        })
+                    })
+                    && self.panels.iter().enumerate().all(|(j, other)| {
+                        let other = out.iter().find(|(k, _)| *k == j).map_or(other, |o| &o.1);
+                        j == *i || !overlap(panel, other)
+                    })
+            });
+            fits.then_some(out)
+        };
+        let share = crate::panels::furthest(|t| place(whole(far * t)).is_some());
+        let by = whole(far * share);
+        if by.abs() < 0.5 {
+            return Err(if far.abs() < 1.0 {
+                nothing.into()
+            } else {
+                "That border can't move further this way".into()
+            });
+        }
+        place(by).ok_or_else(|| nothing.into())
     }
 
     fn draw(&self, rect: [usize; 4], cancel: Option<&AtomicBool>) -> Result<Vec<u8>, String> {
@@ -287,28 +424,38 @@ fn repaint(
     rect: [usize; 4],
     cancel: Option<&AtomicBool>,
 ) -> Result<(), String> {
+    /// Rows repainted at once, so a large page never needs whole copies.
+    const BAND: usize = 256;
     let before = layer.panels.as_ref().ok_or("The panels are gone")?;
     let width = after.canvas[0];
-    let old = before.draw(rect, cancel)?;
-    let new = after.draw(rect, cancel)?;
-    let mut now = layer.pixels.region(width, rect);
+    let mut pixels = layer.pixels.clone();
     // A borders layer that was moved or transformed no longer matches.
     let (mut drawn, mut kept) = (0usize, 0usize);
-    let pixels = |bytes: &[u8]| -> usize { bytes.len() / 4 };
-    for i in 0..pixels(&old) {
-        let at = i * 4..i * 4 + 4;
-        if old[at.clone()][3] != 0 {
-            drawn += 1;
-            kept += usize::from(now[at.clone()] == old[at.clone()]);
+    let [left, top, right, bottom] = rect;
+    for y in (top..bottom).step_by(BAND) {
+        let band = [left, y, right, (y + BAND).min(bottom)];
+        let old = before.draw(band, cancel)?;
+        let new = after.draw(band, cancel)?;
+        let mut now = pixels.region(width, band);
+        for ((now, old), new) in now
+            .chunks_exact_mut(4)
+            .zip(old.chunks_exact(4))
+            .zip(new.chunks_exact(4))
+        {
+            if old[3] != 0 {
+                drawn += 1;
+                kept += usize::from(now == old);
+            }
+            if old != new {
+                now.copy_from_slice(new);
+            }
         }
-        if old[at.clone()] != new[at.clone()] {
-            now[at.clone()].copy_from_slice(&new[at]);
-        }
+        pixels.writer().write_region(width, band, &now);
     }
     if kept * 10 < drawn * 9 {
         return Err("The borders were moved or painted over since the panels were added".into());
     }
-    layer.pixels.writer().write_region(width, rect, &now);
+    layer.pixels = pixels;
     layer.panels = Some(Box::new(after));
     Ok(())
 }
@@ -504,8 +651,54 @@ fn merge_folders(doc: &mut Document, into: LayerId, from: LayerId) {
     }
 }
 
-/// Cut the panel under the line, or merge the panels at its two ends, on the
-/// page's borders layer and in the panels' folders.
+/// Give the page's borders another width and color.
+pub fn restyle(
+    doc: &mut Document,
+    border: f64,
+    color: [u8; 3],
+    cancel: Option<&AtomicBool>,
+) -> Result<bool, String> {
+    if let Some(blocker) = blocker(doc) {
+        return Err(blocker.into());
+    }
+    let layer = page_layer(doc).ok_or("The page has no panels")?;
+    let page = *doc.layers[layer]
+        .panels
+        .clone()
+        .ok_or("The page has no panels")?;
+    let after = Page {
+        border,
+        color,
+        ..page.clone()
+    };
+    if after == page {
+        return Ok(false);
+    }
+    if !after.usable() || !after.panels.iter().all(|p| after.roomy(p)) {
+        return Err("Borders that wide leave a panel no room to draw in".into());
+    }
+    let insets = [page.border, border].map(mask_inset);
+    if insets[0] != insets[1] {
+        let mut folders = Vec::new();
+        for panel in &page.panels {
+            let old = panel_mask(panel, page.canvas, insets[0], cancel)?;
+            if let Some(folder) = folder_of(doc, &old, cancel)? {
+                folders.push((folder, panel_mask(panel, page.canvas, insets[1], cancel)?));
+            }
+        }
+        for (folder, mask) in folders {
+            if let Some(own) = &mut doc.layers[folder].mask {
+                own.coverage = mask;
+            }
+        }
+    }
+    let rect = [0, 0, page.canvas[0], page.canvas[1]];
+    repaint(&mut doc.layers[layer], after, rect, cancel)?;
+    Ok(true)
+}
+
+/// Cut the panel under the line, merge the panels at its two ends, or move the
+/// border at its start, on the page's borders layer and in the panels' folders.
 pub fn apply(
     doc: &mut Document,
     change: Change,
@@ -578,6 +771,25 @@ pub fn apply(
             );
             let layer = doc.layers.iter_mut().find(|l| l.id == borders);
             repaint(layer.ok_or("The panels are gone")?, after, rect, cancel)?;
+        }
+        Change::Move => {
+            let moved = page.moved(from, to)?;
+            let mut touched = Vec::new();
+            // Find every folder first: a mask that moved could match another.
+            let mut folders = Vec::new();
+            for (index, panel) in &moved {
+                let old = mask(&page.panels[*index])?;
+                folders.push((folder_of(doc, &old, cancel)?, mask(panel)?));
+                touched.extend([page.panels[*index].clone(), panel.clone()]);
+                after.panels[*index] = panel.clone();
+            }
+            for (folder, mask) in folders {
+                if let Some(own) = folder.and_then(|i| doc.layers[i].mask.as_mut()) {
+                    own.coverage = mask;
+                }
+            }
+            let rect = bounds(touched.iter(), canvas);
+            repaint(&mut doc.layers[layer], after, rect, cancel)?;
         }
     }
     let find = |id| doc.layers.iter().position(|l| l.id == id);
@@ -843,5 +1055,102 @@ mod tests {
         // Other layers and older pages carry no record.
         let plain = serde_json::to_string(&Layer::default()).unwrap();
         assert!(!plain.contains("panels"));
+    }
+
+    #[test]
+    fn a_dragged_gap_moves_every_panel_beside_it_and_stops_in_time() {
+        let mut doc = page_with(&layout(&[2, 1]));
+        let was = page(&doc).panels.clone();
+        // The gap between the rows: both upper panels and the lower one.
+        let row = [60.0, (was[0][2][1] + was[2][0][1]) / 2.0];
+        apply(&mut doc, Change::Move, row, [90.0, row[1] + 20.4], None).unwrap();
+        doc.validate().unwrap();
+        let now = page(&doc).panels.clone();
+        for (i, side) in [(0, 2), (1, 2), (2, 0)] {
+            assert_eq!(now[i][side][1], was[i][side][1] + 20.0, "{i}");
+        }
+        assert_eq!((now[0][0], now[2][2]), (was[0][0], was[2][2]));
+        // The borders and the folders' masks are those of a fresh page.
+        let drawn = page(&doc).draw([0, 0, 240, 200], None).unwrap();
+        assert!(doc.layers.last().unwrap().pixels == drawn);
+        for panel in &now {
+            let mask = panel_mask(panel, [240, 200], 2.0, None).unwrap();
+            assert!(folder_of(&doc, &mask, None).unwrap().is_some());
+        }
+        // The gap in the upper row leaves the lower panel alone.
+        let gap = [(now[0][1][0] + now[1][0][0]) / 2.0, 40.0];
+        apply(&mut doc, Change::Move, gap, [gap[0] - 15.0, 90.0], None).unwrap();
+        assert_eq!(page(&doc).panels[2], now[2]);
+        assert_eq!(page(&doc).panels[1][0][0], now[1][0][0] - 15.0);
+        // Dragged off the page, it stops while the panel still has room.
+        apply(&mut doc, Change::Move, row, [60.0, 900.0], None).unwrap();
+        doc.validate().unwrap();
+        assert!(page(&doc).panels.iter().all(|p| page(&doc).roomy(p)));
+        let stuck = apply(&mut doc, Change::Move, [120.0, 190.0], [120.0, 100.0], None);
+        assert!(stuck.unwrap_err().contains("further"));
+        let page = page(&doc);
+        assert!(
+            page.moved([50.0, 50.0], [50.0, 90.0]).is_err(),
+            "not on a border"
+        );
+    }
+
+    #[test]
+    fn slanted_gaps_move_without_changing_their_width() {
+        let mut slanted = layout(&[2, 2]);
+        slanted.set_slant([240, 200], Gutter::Rows(0), 6.0);
+        slanted.set_slant([240, 200], Gutter::Panels { row: 0, after: 0 }, 12.0);
+        let mut doc = page_with(&slanted);
+        let was = page(&doc).panels.clone();
+        // Beside the left two panels, away from where all four meet.
+        let middle = center(&[was[0][2], was[0][3], was[2][0], was[2][1]]);
+        apply(
+            &mut doc,
+            Change::Move,
+            middle,
+            [middle[0], middle[1] - 12.0],
+            None,
+        )
+        .unwrap();
+        doc.validate().unwrap();
+        let now = &page(&doc).panels;
+        let apart = |p: &[Vec<Point>], a: usize, b: usize| {
+            let shape = edges(&p[a]);
+            p[b].iter()
+                .map(|c| outside(&shape, c[0], c[1]))
+                .fold(f64::MAX, f64::min)
+        };
+        for (a, b) in [(0, 2), (0, 1)] {
+            assert!(
+                (apart(now, a, b) - apart(&was, a, b)).abs() < 1e-6,
+                "{a} {b}"
+            );
+        }
+        assert!(now[0] != was[0] && now[2] != was[2]);
+        // Only the panels facing each other across that stretch move.
+        assert_eq!([&now[1], &now[3]], [&was[1], &was[3]]);
+    }
+
+    #[test]
+    fn borders_take_another_width_and_color_with_their_masks() {
+        let mut doc = page_with(&layout(&[2, 1]));
+        fill(doc.layers.last_mut().unwrap(), [30, 30, 40, 40], RED);
+        let (border, color) = (page(&doc).border, page(&doc).color);
+        assert_eq!(restyle(&mut doc, border, color, None), Ok(false));
+        assert_eq!(restyle(&mut doc, 9.0, [0, 0, 200], None), Ok(true));
+        doc.validate().unwrap();
+        let mut expected = page_with(&Layout {
+            border: 9.0,
+            color: [0, 0, 200],
+            ..layout(&[2, 1])
+        });
+        fill(expected.layers.last_mut().unwrap(), [30, 30, 40, 40], RED);
+        assert!(doc.layers.last().unwrap().pixels == expected.layers.last().unwrap().pixels);
+        for (a, b) in doc.layers.iter().zip(&expected.layers) {
+            let [a, b] = [a, b].map(|l| l.mask.as_ref().map(|m| &m.coverage));
+            assert!(a.zip(b).is_none_or(|(a, b)| a.equivalent(b, None).unwrap()));
+        }
+        let error = restyle(&mut doc, 80.0, [0; 3], None).unwrap_err();
+        assert!(error.contains("no room"), "{error}");
     }
 }

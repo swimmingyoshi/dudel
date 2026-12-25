@@ -29,9 +29,9 @@ Needs a before-and-after comparison, so strokes keep their look
 
 Ready to build:
 
-- [ ] Comic panels: move a border or gap on a finished page, and change the
+- [x] Comic panels: move a border or gap on a finished page, and change the
       border's width and color.
-- [ ] A small prepared wet-paint sheet on the Welcome window.
+- [x] A small prepared wet-paint sheet on the Welcome window.
 - [ ] A recorded speed baseline, so a slowdown shows in a diff.
 
 Since 0.8.5, for the next release: 3D model import, Photoshop brush
@@ -388,9 +388,10 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
 - [x] Saves, exports, packages and recovery snapshots strip the layer,
       and the document goes back to the plain format when no other layer
       has a mask.
+- [x] Tint color: five presets or any color, remembered with the tool
+      settings (2026-12-25). Changing it is no undo step.
 - [ ] Not yet: animations (an extra top-level layer would be a frame),
-      a choice of tint color, and Photoshop's reversed convention
-      (black masks) as an option.
+      and Photoshop's reversed convention (black masks) as an option.
 
 ## Timeline frame order (2026-12-18)
 
@@ -415,7 +416,9 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       gradients, within the 1024-stop limit); step segments make a hard edge.
 - [x] Photoshop's older version 3 `.grd` files (2026-12-25), not yet
       checked against a real one.
-- [ ] Not yet: noise gradients (skipped on purpose), and gradient files from Krita (`.svg`) or Procreate.
+- [x] Krita `.svg` gradients (2026-12-25, `gradient_svg.rs`, read with
+      `quick-xml`), not yet tried with a file saved by Krita itself.
+- [ ] Not yet: noise gradients (skipped on purpose), and Procreate's.
 
 ## Clone brush (2026-12-18)
 
@@ -513,8 +516,9 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       the canvas, composited once. Current layer weights each pixel by its
       coverage, so see-through neighbors don't wash the color out. Saved
       with the tool settings; applies to Alt+click and the side button too.
-- [ ] Not yet: averaging reference images beside the canvas (read at one
-      point), and larger sizes such as 11×11.
+- [x] The average on reference images too, beside the canvas and in the
+      References window, in the image's own pixels (2026-12-25).
+- [ ] Not yet: larger sizes such as 11×11.
 
 ## Timeline thumbnails (2026-12-20)
 
@@ -663,9 +667,13 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       outline covers no other panel. Only pixels the change touches are
       repainted, so drawing on the borders survives. A panel's folder is
       found by its mask; art crossing a cut is copied to both halves.
-- [ ] Not yet: changing panels after the canvas was resized or the borders
-      were moved, pages made before the record existed, moving a border or
-      gap on the page, and changing border width or color afterwards.
+- [x] **Move borders and restyle them** (2026-12-25): a third Pointer drag
+      moves a side with every side facing it across the gap, keeping the
+      gap's width, and stops where a panel gets too small, meets another or
+      leaves the page. Border width and color change with one Apply
+      (`Edit::StylePanels`). Folder masks follow both.
+- [ ] Not yet: changing panels after the canvas was resized or the whole
+      borders layer was moved, and pages made before the record existed.
 
 ## 3D model import (2026-12-25)
 
@@ -676,9 +684,20 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       Files a model names are read only from its own folder and below.
       Missing ones are listed in the 3D window. Mirrored GLB nodes are lit
       from the right side.
-- [ ] Not yet: bones, poses and animation, ASCII FBX, Draco and meshopt,
-      choosing which way is up for STL and PLY. Not tried: files from Maya,
+- [x] **Way up** for STL and PLY: Z up as before, or Y up, kept with 3D
+      layers and the project.
+- [ ] Not yet: turning 3D layers that are already placed, bones, poses and
+      animation, ASCII FBX, Draco and meshopt. Not tried: files from Maya,
       3ds Max or ZBrush.
+
+## Small additions (2026-12-25)
+
+- [x] **Try wet paint** in the welcome window and command search: a small
+      canvas with washes painted in code (`src/wet_sheet.rs`), still wet,
+      with the Watercolor wash brush selected. It counts as unchanged until
+      something is painted.
+- [x] Linux: `install.sh` makes Dudel the program for `.dudel` files.
+- [ ] Try that double-click on real Linux desktops.
 
 ## Later
 

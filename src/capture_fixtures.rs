@@ -50,6 +50,7 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-panels-folders-page",
     "--capture-panels-cut",
     "--capture-panels-merge",
+    "--capture-panels-move",
     "--capture-flats-merge",
     "--capture-lag-report",
     "--capture-export",
@@ -1159,13 +1160,17 @@ pub(crate) fn prepare(
             | "--capture-panels-folders-page"
             | "--capture-panels-cut"
             | "--capture-panels-merge"
+            | "--capture-panels-move"
     ) {
         app.open_panels_dialog();
         if let Some(layout) = app.panels_dialog.layout.as_mut() {
             layout.heights = vec![1.0, 1.4, 1.0];
             layout.widths = vec![vec![1.6, 1.0], vec![], vec![1.0, 1.6]];
             layout.folders = mode.starts_with("--capture-panels-folders")
-                || matches!(mode, "--capture-panels-cut" | "--capture-panels-merge");
+                || matches!(
+                    mode,
+                    "--capture-panels-cut" | "--capture-panels-merge" | "--capture-panels-move"
+                );
             if layout.folders || mode.starts_with("--capture-panels-slanted") {
                 layout.row_slants = vec![-5.0, 7.0];
                 layout.panel_slants = vec![vec![14.0], vec![], vec![-18.0]];
@@ -1185,7 +1190,10 @@ pub(crate) fn prepare(
             app.fill_canvas(4, 4);
             app.flush_render_queue();
         }
-        if matches!(mode, "--capture-panels-cut" | "--capture-panels-merge") {
+        if matches!(
+            mode,
+            "--capture-panels-cut" | "--capture-panels-merge" | "--capture-panels-move"
+        ) {
             // A slanted cut made in the middle panel, and a drag under way.
             use dudel_core::panel_page::Change;
             let [w, h] = [app.doc.width as f32, app.doc.height as f32];
@@ -1196,6 +1204,9 @@ pub(crate) fn prepare(
             app.flush_render_queue();
             let (from, to) = if mode == "--capture-panels-cut" {
                 (at(0.04, 0.5), at(0.42, 0.52))
+            } else if mode == "--capture-panels-move" {
+                app.toggle_panel_mode(Change::Move);
+                (at(0.5, 0.35), at(0.5, 0.45))
             } else {
                 app.toggle_panel_mode(Change::Merge);
                 (at(0.25, 0.5), at(0.75, 0.5))

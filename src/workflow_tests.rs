@@ -5540,6 +5540,47 @@ fn pointer_drags_cut_and_merge_comic_panels_until_escape() {
 }
 
 #[test]
+fn pointer_moves_a_panel_border_and_the_panel_restyles_them() {
+    let mut w = Workspace::text_tool();
+    w.app.doc = crate::document::Document::new(300, 200);
+    let layout = dudel_core::panels::Layout {
+        columns: vec![2],
+        margin: 10.0,
+        gutter: [20.0, 20.0],
+        border: 2.0,
+        ..Default::default()
+    };
+    let id = crate::document::LayerId::new();
+    dudel_core::panels::add(&mut w.app.doc, &layout, id, None).unwrap();
+    w.app.fit_view();
+    w.settle();
+    let page = |w: &Workspace| dudel_core::panel_page::current(&w.app.doc).unwrap().clone();
+    let was = page(&w);
+    w.app.execute_command(crate::commands::Action::MovePanels);
+    w.pen_drag([150.0, 100.0], [180.0, 100.0]);
+    finish_jobs(&mut w.app);
+    w.app.flush_render_queue();
+    w.settle();
+    let now = page(&w);
+    let moved = now.panels[0][1][0] - was.panels[0][1][0];
+    assert!((moved - 30.0).abs() <= 1.0, "{moved} {}", w.app.status);
+    assert_eq!(now.panels[1][0][0] - was.panels[1][0][0], moved);
+    w.app.undo();
+    w.app.flush_render_queue();
+    assert_eq!(page(&w), was);
+    // Another width and color are one undo step too.
+    w.app.restyle_panels(6.0, [200, 0, 0]);
+    finish_jobs(&mut w.app);
+    w.app.flush_render_queue();
+    let styled = page(&w);
+    assert_eq!((styled.border, styled.color), (6.0, [200, 0, 0]));
+    assert_eq!(styled.panels, was.panels);
+    w.app.undo();
+    w.app.flush_render_queue();
+    assert_eq!(page(&w), was);
+}
+
+#[test]
 fn ime_composition_shows_on_the_canvas_and_commits() {
     let mut w = Workspace::text_tool();
     w.press_text_tool([40.0, 40.0], [40.0, 40.0]);

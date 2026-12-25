@@ -53,6 +53,7 @@ pub(crate) enum Action {
     ComicPanels,
     CutPanel,
     MergePanels,
+    MovePanels,
     Transform,
     FlipView,
     FlipArtwork,
@@ -655,6 +656,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         Action::MergePanels
     ),
     command!(
+        "layer.panel_move",
+        "Move a comic panel border",
+        "",
+        "resize drag gutter gap comic manga page panels frames borders",
+        Action::MovePanels
+    ),
+    command!(
         "layer.flatten",
         "Flatten image",
         "",
@@ -843,7 +851,9 @@ impl Dudel {
             Action::MakeFlats => self.flats_blocker(dudel_core::flats::Lines::Layer),
             Action::MakeFlatsVisible => self.flats_blocker(dudel_core::flats::Lines::Visible),
             Action::ComicPanels => self.panels_blocker(),
-            Action::CutPanel | Action::MergePanels => dudel_core::panel_page::blocker(&self.doc),
+            Action::CutPanel | Action::MergePanels | Action::MovePanels => {
+                dudel_core::panel_page::blocker(&self.doc)
+            }
             Action::QuickMask if self.doc.animation.is_some() && !self.quick_mask_on() => {
                 Some(crate::quick_mask::ANIMATION_BLOCKER)
             }
@@ -947,6 +957,7 @@ impl Dudel {
             Action::ComicPanels => self.open_panels_dialog(),
             Action::CutPanel => self.toggle_panel_mode(dudel_core::panel_page::Change::Cut),
             Action::MergePanels => self.toggle_panel_mode(dudel_core::panel_page::Change::Merge),
+            Action::MovePanels => self.toggle_panel_mode(dudel_core::panel_page::Change::Move),
             Action::Transform => self.toggle_free_transform(),
             Action::FlipView => self.toggle_flip(),
             Action::FlipArtwork => {

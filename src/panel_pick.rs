@@ -1,6 +1,6 @@
 //! The Pointer picks a comic panel: a tap inside one selects a layer in its
-//! folder, so moving between panels needs no trip to the layer list. Its Cut
-//! and Merge modes change the panels of a finished page.
+//! folder, so moving between panels needs no trip to the layer list. Its Cut,
+//! Merge and Move modes change the panels of a finished page.
 use crate::document::LayerId;
 use crate::{Dudel, egui, tools::Tool};
 use dudel_core::panel_page::{self, Change};
@@ -22,6 +22,8 @@ pub(crate) struct PanelPick {
     mode: Option<Change>,
     /// That drag, in canvas pixels.
     drag: Option<[egui::Pos2; 2]>,
+    /// The border width and color being chosen, with those they started from.
+    style: Option<[(f64, [u8; 3]); 2]>,
 }
 
 impl Dudel {
@@ -74,6 +76,7 @@ impl Dudel {
         self.status = match change {
             Change::Cut => "Drag a line across a panel to cut it in two; Esc when done",
             Change::Merge => "Drag from one panel into the next to merge them; Esc when done",
+            Change::Move => "Drag a border, or the gap between panels, to move it; Esc when done",
         }
         .into();
     }
@@ -94,7 +97,7 @@ impl Dudel {
         }
         on
     }
-    /// Follow a drag that cuts or merges panels; true when it took the input.
+    /// Follow a drag that changes panels; true when it took the input.
     pub(crate) fn panel_edit_packet(
         &mut self,
         at: egui::Pos2,
@@ -125,6 +128,7 @@ impl Dudel {
             match change {
                 Change::Cut => "Cut the panel in two",
                 Change::Merge => "Merged the panels",
+                Change::Move => "Moved the border",
             },
             "Panels unchanged",
         );
@@ -145,6 +149,10 @@ impl Dudel {
                 (Some(a), Some(b)) if a != b => page.merged(a, b).ok().map(|whole| vec![whole]),
                 _ => None,
             },
+            Change::Move => page
+                .moved(a, b)
+                .ok()
+                .map(|moved| moved.into_iter().map(|(_, panel)| panel).collect()),
         };
         let accent = painter.ctx().style().visuals.selection.bg_fill;
         for panel in result.iter().flatten() {
@@ -197,6 +205,11 @@ impl Dudel {
                     "Merge",
                     "Drag from one panel into the next to make them one",
                 ),
+                (
+                    Change::Move,
+                    "Move",
+                    "Drag a border, or the gap between panels, to move it",
+                ),
             ] {
                 let button = egui::Button::new(name).selected(mode == Some(change));
                 let response = ui
@@ -215,8 +228,54 @@ impl Dudel {
             Some(Change::Merge) => {
                 ui.weak("Drag from one panel into the next. Esc when done.");
             }
+            Some(Change::Move) => {
+                ui.weak("Drag a border or a gap. Esc when done.");
+            }
             None => {}
         }
+        ui.add_enabled_ui(blocker.is_none(), |ui| self.panel_style_ui(ui));
+    }
+    /// The borders' width and color. Nothing changes until Apply, so trying
+    /// colors leaves one undo step.
+    fn panel_style_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(page) = panel_page::current(&self.doc) else {
+            return;
+        };
+        let now = (page.border, page.color);
+        let most = page.canvas[0].max(page.canvas[1]) as f64 / 10.0;
+        // Start over when the page changed under the choice, as after an undo.
+        let mut style = self
+            .panel_pick
+            .style
+            .filter(|[_, from]| *from == now)
+            .map_or(now, |[style, _]| style);
+        let mut apply = false;
+        ui.horizontal(|ui| {
+            ui.label("Border");
+            ui.add(
+                egui::DragValue::new(&mut style.0)
+                    .range(0.0..=most.max(now.0))
+                    .max_decimals(0)
+                    .suffix(" px"),
+            );
+            egui::color_picker::color_edit_button_srgb(ui, &mut style.1);
+            apply = ui
+                .add_enabled(style != now, egui::Button::new("Apply"))
+                .clicked();
+        });
+        self.panel_pick.style = (style != now).then_some([style, now]);
+        if apply {
+            self.restyle_panels(style.0, style.1);
+        }
+    }
+    pub(crate) fn restyle_panels(&mut self, border: f64, color: [u8; 3]) {
+        self.finish_layer_rename(true);
+        self.close_input_gestures();
+        self.dispatch_document_edit(
+            crate::document_edits::Edit::StylePanels { border, color },
+            "Changed the panel borders",
+            "Panel borders unchanged",
+        );
     }
     /// Select a layer in the folder of the panel at a canvas point.
     fn pick_panel(&mut self, at: [usize; 2]) {

@@ -710,6 +710,7 @@ impl Dudel {
             if dudel_core::panel_page::page_layer(&self.doc).is_some() {
                 self.command_menu_item(ui, crate::commands::Action::CutPanel);
                 self.command_menu_item(ui, crate::commands::Action::MergePanels);
+                self.command_menu_item(ui, crate::commands::Action::MovePanels);
             }
             if menu_item(
                 ui,

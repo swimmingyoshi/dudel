@@ -14,6 +14,12 @@ recent projects, with the keys worth learning first. Untick *Show this window
 when Dudel starts* to skip it; **Help > Welcome screen** brings it back. The
 **Help** menu also links to this guide and to the problem report form.
 
+**Try wet paint** in the welcome window (or press Ctrl+K and type "wet") opens a
+sheet of watercolor that is still wet, with a wet brush selected. Pick a bright
+color and stroke through the washes to see them mix. The paint stays wet for
+about 12 strokes; **Canvas > Drying > Dry now** dries it at once. Closing the
+sheet without painting on it asks nothing.
+
 The Windows x64 build links the C runtime into the application; a separate Visual
 C++ redistributable is not required.
 
@@ -33,6 +39,9 @@ Choose **File > Import > 3D model…**, or drop a `.glb`, `.gltf`, `.obj`,
 window without a model. Keep a model's material, `.bin` and texture files in
 the same folder: whatever is missing is listed in the window, and the model
 still opens where it can. (A missing `.bin` stops a `.gltf` from opening.)
+
+STL and PLY files don't say which way is up. If such a model lies down, switch
+**Way up** in the window, then place it.
 
 A model with a texture layout first asks what it is for: **Draw from it** or
 **Paint its texture**. Either can be changed at any time with the bar over
@@ -374,8 +383,9 @@ gradient, ready to edit. **Save as preset…** keeps the gradient shown in the b
 beside them; right-click one of yours to delete it. Your gradients are saved
 in preset files (File > Export > Presets and templates), so you can share them.
 **Import gradients…** (or dropping the file on the window) brings in Photoshop
-`.grd` (old and current versions) and GIMP `.ggr` gradients as your own swatches
-and shows the first one.
+`.grd` (old and current versions), GIMP `.ggr` and Krita `.svg` gradients as your
+own swatches and shows the first one. An SVG drawing can't be dropped, but
+**Import gradients…** takes the gradients out of it.
 
 Use **Ctrl+Shift+N** to add a layer above the current layer: for example, separate
 sketch, ink and color. Select layers in the Layers panel; double-click a name to
@@ -665,14 +675,17 @@ another panel, tap it with the **Pointer (O)**: its folder opens and the layer
 you last used there is selected. While painting, hold **O**, tap the panel and
 let go to be back on the brush. With a 3D layer selected the Pointer turns the
 model instead, so pick the panel in the layer list.
-To change a page's panels later, use **Cut** and **Merge** in the Pointer's
-panel (or **Layer > Cut a comic panel** and **Merge comic panels**). Cut: drag a
+To change a page's panels later, use **Cut**, **Merge** and **Move** in the
+Pointer's panel (or the same commands in the **Layer** menu). Cut: drag a
 line across a panel, at any angle, to split it in two. Merge: drag from one
-panel into the next to make them one. The outline shows what you'll get before
+panel into the next to make them one. Move: drag a border, or the gap between
+panels, and the panels facing each other there follow; it stops before one gets
+too small. For another **Border** width or color, choose it below those buttons
+and press **Apply**. The outline shows what you'll get before
 you let go, and **Esc** ends it. Panel folders follow: after a cut, art goes to
 the half it shows in, and art that crosses the cut is copied so both halves
 keep it; a merge puts both panels' layers in one folder. Panels that don't line
-up can't merge, and pages made in 0.8.5 or earlier can't be cut. Without
+up can't merge, and pages made in 0.8.5 or earlier can't be changed this way. Without
 folders, select a panel with the Magic Wand on the Panels layer to paint inside
 it. Panels aren't available in animations.
 
@@ -734,7 +747,8 @@ options. **Ctrl+D** deselects and **Ctrl+Shift+I** inverts the selection. If you
 Apply action or cancel with Escape before continuing other editing operations.
 
 **Quick mask** (**Q**, also in the Select menu and the Selection panel) lets you
-paint a selection. The parts that are not selected turn red; any brush selects
+paint a selection. The parts that are not selected turn red (on
+red art, pick another **Tint** in the color panel); any brush selects
 where it paints and the eraser deselects, so soft brushes make soft edges. Fill,
 gradients and the Lasso work on it too, and **Amount** in the panel makes a
 partial selection. Press **Q** again (or **Finish quick mask**) to turn it back
@@ -767,8 +781,8 @@ full strength, ignoring the layers above and below it and its opacity (nothing
 is picked where that layer is see-through). **Average: 3×3** or **5×5** takes
 the average of the pixels around the one you click, so paper grain, dithering
 or noise don't decide the color; on the current layer, see-through pixels
-around it count less. Reference images beside the canvas are still read at one
-point. **Help > Keyboard shortcuts** lists
+around it count less. It works on reference images too, beside the canvas and
+in the References window. **Help > Keyboard shortcuts** lists
 the full bindings.
 
 The colors you painted with most recently sit in a row under the current color
