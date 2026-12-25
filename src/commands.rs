@@ -381,7 +381,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "view.composition",
         "Show composition guide",
         "",
-        "rule of thirds golden ratio spiral diagonals center overlay",
+        "rule of thirds golden ratio spiral diagonals center custom grid overlay",
         Action::CompositionGuide
     ),
     command!(
@@ -923,7 +923,7 @@ impl Dudel {
             Action::CompositionGuide => {
                 self.composition.shown = !self.composition.shown;
                 self.status = if self.composition.shown {
-                    format!("{} guide shown", self.composition.kind.name())
+                    format!("{} guide shown", self.composition.name())
                 } else {
                     "Composition guide hidden".into()
                 };

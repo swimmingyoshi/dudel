@@ -49,6 +49,16 @@ thread_local! {
     };
 }
 
+/// Where a text's joined balloons go: its paragraphs' boxes.
+type Boxes = Vec<[f64; 4]>;
+
+thread_local! {
+    /// The boxes of texts measured lately: the pointer asks for them often.
+    static BOXES: std::cell::RefCell<Vec<(TextLayer, Boxes)>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
+}
+
 /// Formatting some characters have differently from the rest of the text.
 /// None leaves that one as the whole text has it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -102,6 +112,8 @@ const MAX_FONT_NAME: usize = 256;
 /// at once, so this also bounds that buffer.
 const MAX_SIZE: f64 = 8192.0;
 const MAX_POSITION: f64 = 1e7;
+/// The most balloons one text joins; paragraphs past them share the last.
+const MAX_JOINED: usize = 12;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextLayer {
@@ -461,9 +473,9 @@ impl TextLayer {
     ) -> Result<Pixels, String> {
         let (fonts, block) = self.prepared()?;
         let mut pixels = crate::text_render::render(&block, &borrowed(&fonts), canvas, cancelled)?;
-        if let Some(balloon) = &self.balloon {
-            let extent = self.extent()?;
-            let outline = crate::balloon::Outline::new(balloon, extent);
+        if self.balloon.is_some()
+            && let Some(outline) = self.balloon_outline(self.extent()?)
+        {
             crate::balloon::draw_behind(
                 &mut pixels,
                 canvas,
@@ -615,6 +627,70 @@ impl TextLayer {
         let (fonts, block) = self.prepared()?;
         let [length, height] = crate::text_render::extent(&block, &borrowed(&fonts))?;
         Ok([length, height.max(self.box_height.unwrap_or(0.0))])
+    }
+
+    /// The outline of the text's balloon, or of its joined balloons, when it
+    /// has one. `extent` is the text's.
+    pub fn balloon_outline(&self, extent: [f64; 2]) -> Option<crate::balloon::Outline> {
+        use crate::balloon::Outline;
+        let balloon = self.balloon.as_ref()?;
+        if balloon.joined {
+            let boxes = self.paragraph_boxes();
+            if boxes.len() > 1 {
+                return Some(Outline::joined(balloon, &boxes));
+            }
+        }
+        Some(Outline::new(balloon, extent))
+    }
+
+    /// The box around each stretch of text between blank lines, in text
+    /// space, without the spaces at the ends of its lines.
+    fn paragraph_boxes(&self) -> Boxes {
+        let lines = || self.string.split('\n');
+        // Most text has no blank line, and needs no measuring.
+        if !lines().any(|line| line.trim().is_empty()) {
+            return Vec::new();
+        }
+        if let Some(boxes) = BOXES.with_borrow(|known| {
+            let known = known.iter().find(|(text, _)| text == self);
+            known.map(|(_, boxes)| boxes.clone())
+        }) {
+            return boxes;
+        }
+        let carets = self.carets().unwrap_or_default();
+        let mut boxes = Boxes::new();
+        let (mut at, mut open) = (0, false);
+        for line in lines() {
+            let count = line.chars().count();
+            let leading = count - line.trim_start().chars().count();
+            let shown = leading + line.trim().chars().count();
+            if shown == leading {
+                open = false;
+            } else {
+                if !open && boxes.len() < MAX_JOINED {
+                    boxes.push([f64::MAX, f64::MAX, f64::MIN, f64::MIN]);
+                }
+                open = true;
+                let on = carets.iter().take(at + shown + 1).skip(at + leading);
+                if let Some([l, t, r, b]) = boxes.last_mut() {
+                    for caret in on {
+                        *l = l.min(caret.along);
+                        *r = r.max(caret.along);
+                        *t = t.min(caret.top);
+                        *b = b.max(caret.top + caret.height);
+                    }
+                }
+            }
+            at += count + 1;
+        }
+        boxes.retain(|[l, t, r, b]| l <= r && t <= b);
+        BOXES.with_borrow_mut(|known| {
+            if known.len() >= FITTED_KEPT {
+                known.remove(0);
+            }
+            known.push((self.clone(), boxes.clone()));
+        });
+        boxes
     }
 
     /// Where the caret stands before each character, and at the end.
@@ -1644,6 +1720,70 @@ mod tests {
             ..Default::default()
         });
         assert!(said.validate().is_err());
+    }
+
+    #[test]
+    fn a_blank_line_starts_another_joined_balloon() {
+        let mut said = text("Hemlo\nHe\n\n    Hemlo Hemlo\n \n\nHe");
+        said.start = [100.0, 100.0];
+        said.balloon = Some(Default::default());
+        let extent = said.extent().unwrap();
+        // Off, the text has one balloon, and its record is as it was.
+        let saved = serde_json::to_string(&said).unwrap();
+        assert!(!saved.contains("joined"));
+        let whole = said.balloon_outline(extent).unwrap();
+        said.balloon.as_mut().unwrap().joined = true;
+        said.validate().unwrap();
+        let saved = serde_json::to_string(&said).unwrap();
+        assert_eq!(serde_json::from_str::<TextLayer>(&saved).unwrap(), said);
+        let boxes = said.paragraph_boxes();
+        assert_eq!(boxes.len(), 3);
+        let carets = said.carets().unwrap();
+        // The first holds two lines; the second leaves out the spaces that
+        // push it aside.
+        assert_eq!(boxes[0][3], carets[6].top + carets[6].height);
+        assert_eq!(boxes[1][0], carets[14].along);
+        assert!(boxes[1][0] > 0.0);
+        assert!(boxes[0][3] < boxes[1][1] && boxes[1][3] < boxes[2][1]);
+        // The last balloon has the tail, so the tip moves with it.
+        let outline = said.balloon_outline(extent).unwrap();
+        assert_ne!(outline.tip(), whole.tip());
+        // Drawn, the blank line between them is filled; beside it is not.
+        let drawn = said.render([600, 600], &|| false).unwrap();
+        let at = |p: [f64; 2]| {
+            let [x, y] = said.canvas_point(p[0], p[1]);
+            drawn.rgba_at(600, x as usize, y as usize)
+        };
+        let middle = |b: [f64; 4]| [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+        let [a, b] = [middle(boxes[0]), middle(boxes[1])];
+        let gap = (boxes[0][3] + boxes[1][1]) / 2.0;
+        let t = (gap - a[1]) / (b[1] - a[1]);
+        assert_eq!(at([a[0] + (b[0] - a[0]) * t, gap]), [255; 4]);
+        assert_eq!(at([extent[0], 0.0])[3], 0);
+        // It turns and scales with the text, all as one record.
+        let turned = said
+            .mapped(Matrix([0.0, 2.0, -2.0, 0.0, 600.0, 0.0]))
+            .unwrap();
+        assert!(turned.balloon.unwrap().joined);
+        assert_eq!(turned.paragraph_boxes().len(), 3);
+        // Without a blank line there is one balloon, as ever.
+        said.string = "Hemlo\nHe".into();
+        let extent = said.extent().unwrap();
+        let mut plain = said.clone();
+        plain.balloon.as_mut().unwrap().joined = false;
+        assert_eq!(
+            said.balloon_outline(extent).unwrap().bounds(),
+            plain.balloon_outline(extent).unwrap().bounds()
+        );
+        // Only blank lines, or nothing: still one, and no failure.
+        for string in ["", "\n\n", "  "] {
+            said.string = string.into();
+            let extent = said.extent().unwrap();
+            assert!(said.balloon_outline(extent).is_some());
+        }
+        // Far more paragraphs than balloons share the last one.
+        said.string = "He\n\n".repeat(40);
+        assert_eq!(said.paragraph_boxes().len(), MAX_JOINED);
     }
 
     #[test]

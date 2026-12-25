@@ -43,6 +43,31 @@ pub struct Guide {
     /// Which corner the spiral winds into: 0 to 3, a quarter turn each.
     pub turn: u8,
     pub opacity: f32,
+    /// Show the custom grid instead of `kind`. Kept apart from it so that
+    /// older versions can still read the preferences.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub grid: bool,
+    /// The custom grid's columns and rows.
+    #[serde(skip_serializing_if = "is_usual_grid")]
+    pub grid_size: [u8; 2],
+}
+
+/// Most columns or rows of the custom grid.
+const MAX_GRID: u8 = 12;
+const USUAL_GRID: [u8; 2] = [4, 4];
+
+fn is_usual_grid(size: &[u8; 2]) -> bool {
+    *size == USUAL_GRID
+}
+
+impl Guide {
+    pub(crate) fn name(&self) -> &'static str {
+        if self.grid {
+            "Custom grid"
+        } else {
+            self.kind.name()
+        }
+    }
 }
 impl Default for Guide {
     fn default() -> Self {
@@ -51,6 +76,8 @@ impl Default for Guide {
             kind: Kind::Thirds,
             turn: 0,
             opacity: 0.7,
+            grid: false,
+            grid_size: USUAL_GRID,
         }
     }
 }
@@ -62,6 +89,14 @@ pub(crate) fn lines(guide: &Guide, [width, height]: [f32; 2]) -> Vec<Vec<[f32; 2
     let (w, h) = (width, height);
     let across = |f: f32| vec![[w * f, 0.0], [w * f, h]];
     let down = |f: f32| vec![[0.0, h * f], [w, h * f]];
+    if guide.grid {
+        let [columns, rows] = guide.grid_size.map(|n| n.clamp(1, MAX_GRID));
+        let share = |n: u8, of: u8| f32::from(n) / f32::from(of);
+        return (1..columns)
+            .map(|n| across(share(n, columns)))
+            .chain((1..rows).map(|n| down(share(n, rows))))
+            .collect();
+    }
     match guide.kind {
         Kind::Thirds => vec![
             across(1.0 / 3.0),
@@ -202,14 +237,28 @@ impl Dudel {
             ui.separator();
             for kind in Kind::ALL {
                 if ui
-                    .radio(self.composition.kind == kind, kind.name())
+                    .radio(
+                        !self.composition.grid && self.composition.kind == kind,
+                        kind.name(),
+                    )
                     .clicked()
                 {
                     self.composition.kind = kind;
+                    self.composition.grid = false;
                     self.composition.shown = true;
                 }
             }
-            if self.composition.kind == Kind::GoldenSpiral
+            if ui.radio(self.composition.grid, "Custom grid").clicked() {
+                self.composition.grid = true;
+                self.composition.shown = true;
+            }
+            if self.composition.grid {
+                let [columns, rows] = &mut self.composition.grid_size;
+                ui.add(egui::Slider::new(columns, 1..=MAX_GRID).text("Columns"));
+                ui.add(egui::Slider::new(rows, 1..=MAX_GRID).text("Rows"));
+            }
+            if !self.composition.grid
+                && self.composition.kind == Kind::GoldenSpiral
                 && ui
                     .button("Turn the spiral")
                     .on_hover_text("Wind the spiral into the next corner")
@@ -262,6 +311,47 @@ mod tests {
         let along = [size[0], size[1]];
         let to = [foot[0] - diagonals[2][0][0], foot[1] - diagonals[2][0][1]];
         assert!((to[0] * along[0] + to[1] * along[1]).abs() < 1e-2);
+    }
+
+    #[test]
+    fn a_custom_grid_has_its_columns_and_rows_and_older_versions_can_read_it() {
+        let custom = Guide {
+            grid: true,
+            grid_size: [4, 2],
+            ..guide(Kind::Center, 0)
+        };
+        let found = lines(&custom, [400.0, 200.0]);
+        assert_eq!(
+            found,
+            [
+                [[100.0, 0.0], [100.0, 200.0]],
+                [[200.0, 0.0], [200.0, 200.0]],
+                [[300.0, 0.0], [300.0, 200.0]],
+                [[0.0, 100.0], [400.0, 100.0]],
+            ]
+        );
+        let sized = |grid_size| {
+            lines(
+                &Guide {
+                    grid_size,
+                    ..custom
+                },
+                [400.0, 200.0],
+            )
+            .len()
+        };
+        assert_eq!((sized([1, 1]), sized([12, 12])), (0, 22));
+        // Sizes no slider gives are brought into range.
+        assert_eq!(sized([0, 255]), 11);
+        // The saved kind stays one that 0.8.5 knows, and guides without a
+        // grid are saved as before.
+        let saved = serde_json::to_value(custom).unwrap();
+        assert_eq!(saved["kind"], "Center");
+        assert_eq!(serde_json::from_value::<Guide>(saved).unwrap(), custom);
+        let plain = serde_json::to_string(&guide(Kind::Center, 1)).unwrap();
+        assert!(!plain.contains("grid"), "{plain}");
+        let old: Guide = serde_json::from_str(&plain).unwrap();
+        assert_eq!(old, guide(Kind::Center, 1));
     }
 
     #[test]

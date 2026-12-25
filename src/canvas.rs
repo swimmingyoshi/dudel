@@ -582,6 +582,8 @@ impl Dudel {
                 self.keep_editing_text();
             } else if self.text_edit.is_some() || self.text_drag.is_some() {
                 self.cancel_text_edit();
+            } else if self.flat_drag.take().is_some() {
+                self.status = "Fill canceled".into();
             } else if self.affine_preview.is_some() {
                 self.cancel_affine_preview();
             } else if self.move_drag.is_some() || self.pending_move.is_some() {
@@ -902,6 +904,7 @@ impl Dudel {
                 input::Packet::End(s) => (*s, false, true),
                 input::Packet::Cancel => {
                     self.text_drag = None;
+                    self.flat_drag = None;
                     self.text_moving = false;
                     self.text_press = None;
                     // Losing the pointer is no reason to stop typing: Win+V or
@@ -1023,6 +1026,10 @@ impl Dudel {
             if start {
                 self.text_moving = false;
                 self.text_press = None;
+                self.flat_drag = None;
+            } else if self.flat_drag.is_some() {
+                self.flat_drag_packet([at.x, at.y], end, inside);
+                continue;
             }
             if self.tool == Tool::Text && start && on_canvas && navigation_allowed && !picking {
                 self.text_tool_press([at.x, at.y]);
@@ -1192,6 +1199,9 @@ impl Dudel {
                 continue;
             }
             if start && on_canvas && allowed && self.tool == Tool::Fill {
+                if self.start_flat_drag([at.x, at.y]) {
+                    continue;
+                }
                 self.fill_canvas(local_x, local_y);
                 self.finish_painted_stroke();
                 continue;
@@ -1879,6 +1889,7 @@ impl Dudel {
         self.paint_affine_handles(&painter, *view);
         self.paint_reference_handles(&painter, *view);
         self.paint_vector_pick(&painter, *view);
+        self.paint_flat_drag(&painter, *view);
         self.paint_quick_resize(&painter);
         if let Some(
             crate::selection_ui::Drag::Lasso { points, .. }

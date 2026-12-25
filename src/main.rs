@@ -98,6 +98,8 @@ mod quick_menu;
 #[cfg(target_os = "linux")]
 use wayland_pen as native_pen;
 mod clone_source;
+#[cfg(test)]
+mod comic_tests;
 mod command_search;
 mod commands;
 mod composition;
@@ -338,6 +340,8 @@ struct Dudel {
     effects_edit: Option<effects_panel::Edit>,
     text_edit: Option<text_tool::Editing>,
     text_drag: Option<text_tool::Drag>,
+    /// A press with the Fill tool on a flats layer, until it lifts.
+    flat_drag: Option<fill::FlatDrag>,
     text_style: text_options::Style,
     /// The pen quick menu, while open, and the commands it offers.
     quick_menu: Option<quick_menu::QuickMenu>,
@@ -745,6 +749,7 @@ impl Default for Dudel {
             effects_edit: None,
             text_edit: None,
             text_drag: None,
+            flat_drag: None,
             text_style: Default::default(),
             export_settings: Default::default(),
             quick_menu: None,

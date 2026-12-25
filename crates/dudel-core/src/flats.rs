@@ -242,6 +242,45 @@ pub fn color(n: u32) -> [u8; 3] {
     [r, g, b].map(|v| ((v + m) * 255.0).round() as u8)
 }
 
+/// Whether a layer holds flats: they are known by the name they are made
+/// with, numbered or not.
+pub fn is_flats(layer: &Layer) -> bool {
+    !layer.folder && layer.name.starts_with("Flats")
+}
+
+/// Give the flat at `to` the color of the flat at `from`, on the selected
+/// layer, so that the two read as one.
+pub fn merge(
+    doc: &mut Document,
+    from: [usize; 2],
+    to: [usize; 2],
+    cancel: Option<&AtomicBool>,
+) -> Result<bool, String> {
+    let inside = |p: [usize; 2]| p[0] < doc.width && p[1] < doc.height;
+    if !inside(from) || !inside(to) {
+        return Ok(false);
+    }
+    let at = |p: [usize; 2]| doc.layers[doc.active].pixels.rgba(p[1] * doc.width + p[0]);
+    let [r, g, b, a] = at(from);
+    if a == 0 {
+        return Err("Start the drag on a flat, not on an empty area".into());
+    }
+    if at(to) == [r, g, b, a] {
+        return Ok(false);
+    }
+    doc.fill_request(
+        crate::fill::Request {
+            point: to,
+            color: [r, g, b],
+            opacity: 1.0,
+            tolerance: 0,
+            source: crate::fill::Source::Active,
+            options: Default::default(),
+        },
+        cancel,
+    )
+}
+
 /// Put a "Flats" layer with identity `id` just under the line-art layer
 /// `lines`, and select it. Returns the number of flat colours. Made from
 /// visible layers, the flats go under the lowest layer with visible lines
@@ -405,6 +444,39 @@ mod tests {
         // Painted areas win ties on the 1-pixel frame; the margin stays empty.
         assert_eq!(at(3, 5), at(5, 5));
         assert_eq!(at(1, 5), background);
+    }
+
+    #[test]
+    fn one_flat_takes_anothers_color_and_they_become_one_area() {
+        let mut doc = Document::new(W, W);
+        doc.layers[0].pixels = boxes()
+            .iter()
+            .flat_map(|&a| [0, 0, 0, a])
+            .collect::<Vec<u8>>()
+            .into();
+        let (lines, id) = (doc.layers[0].id, LayerId::new());
+        make(&mut doc, lines, id, 0, Lines::Layer, None).unwrap();
+        assert!(is_flats(&doc.layers[doc.active]) && !is_flats(&doc.layers[1]));
+        let at = |doc: &Document, x: usize, y: usize| doc.layers[doc.active].pixels.rgba(y * W + x);
+        let before = doc.clone();
+        let first = at(&doc, 5, 5);
+        assert_ne!(at(&doc, 10, 5), first);
+        assert_eq!(merge(&mut doc, [5, 5], [10, 5], None), Ok(true));
+        for y in 0..W {
+            for x in 0..W {
+                let old = at(&before, x, y);
+                let expected = if old == at(&before, 10, 5) {
+                    first
+                } else {
+                    old
+                };
+                assert_eq!(at(&doc, x, y), expected, "{x} {y}");
+            }
+        }
+        // Again there is nothing to do, and an empty area has no color to give.
+        assert_eq!(merge(&mut doc, [5, 5], [10, 5], None), Ok(false));
+        assert_eq!(merge(&mut doc, [5, 5], [99, 5], None), Ok(false));
+        assert!(merge(&mut doc, [0, 0], [5, 5], None).is_err());
     }
 
     #[test]

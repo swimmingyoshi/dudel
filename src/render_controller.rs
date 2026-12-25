@@ -653,6 +653,7 @@ impl Dudel {
                 | crate::document_edits::Edit::AffineTarget { .. }
                 | crate::document_edits::Edit::AffineSettingsTarget { .. }
                 | crate::document_edits::Edit::FillTarget { .. }
+                | crate::document_edits::Edit::MergeFlats { .. }
                 | crate::document_edits::Edit::Clear { .. }
                 | crate::document_edits::Edit::ClearTarget { .. }
         ) && !self.require_artwork_target()

@@ -360,8 +360,7 @@ impl Editing {
     }
     /// The balloon's outline around the draft, when it has one.
     fn balloon_outline(&self) -> Option<crate::balloon::Outline> {
-        let balloon = self.draft.balloon.as_ref()?;
-        Some(crate::balloon::Outline::new(balloon, self.extent?))
+        self.draft.balloon_outline(self.extent?)
     }
     /// Where the balloon's tail tip is on the canvas.
     pub(crate) fn tail_tip(&self) -> Option<[f64; 2]> {
@@ -496,10 +495,9 @@ fn on_border(text: &TextLayer, extent: [f64; 2], at: [f64; 2], reach: f64) -> bo
 /// Whether a canvas point is on the text or on its balloon.
 fn on_text(text: &TextLayer, extent: [f64; 2], at: [f64; 2], margin: f64) -> bool {
     within(text, extent, at, margin)
-        || text.balloon.as_ref().is_some_and(|balloon| {
-            let outline = crate::balloon::Outline::new(balloon, extent);
-            outline.distance(text.text_point(at)) <= margin
-        })
+        || text
+            .balloon_outline(extent)
+            .is_some_and(|outline| outline.distance(text.text_point(at)) <= margin)
 }
 
 fn within(text: &TextLayer, extent: [f64; 2], at: [f64; 2], margin: f64) -> bool {
@@ -533,8 +531,8 @@ fn corners(text: &TextLayer, extent: [f64; 2]) -> [[f64; 2]; 4] {
 fn reach(text: &TextLayer, extent: [f64; 2], canvas: [usize; 2]) -> [usize; 4] {
     let mut points = corners(text, extent).to_vec();
     // A balloon reaches past the text, its tail most of all.
-    if let Some(balloon) = &text.balloon {
-        let [left, top, right, bottom] = crate::balloon::Outline::new(balloon, extent).bounds();
+    if let Some(outline) = text.balloon_outline(extent) {
+        let [left, top, right, bottom] = outline.bounds();
         for [along, down] in [[left, top], [right, top], [right, bottom], [left, bottom]] {
             points.push(text.canvas_point(along, down));
         }
@@ -2071,6 +2069,67 @@ mod tests {
         assert_ne!(pixels.rgba(y * 300 + x)[3], 0);
         app.undo();
         assert_eq!(bent_at(&app), 0.0);
+    }
+
+    #[test]
+    fn joined_balloons_follow_typing_moves_undo_and_saving() {
+        let mut app = app();
+        app.zoom = 1.0;
+        app.begin_new_text([60.0, 30.0], None, None);
+        app.text_edit.as_mut().unwrap().draft.balloon = Some(crate::balloon::Balloon {
+            padding: 6.0,
+            line: 2.0,
+            joined: true,
+            ..Default::default()
+        });
+        typed(&mut app, "Hello there");
+        app.finish_text_edit();
+        let index = app.doc.active;
+        let one = app.doc.layers[index].pixels.clone();
+        // A blank line and more words start the second balloon.
+        app.begin_text_edit(index);
+        typed(&mut app, "Hello there\n\nYou");
+        let edit = app.text_edit.as_ref().unwrap();
+        let tip = edit.tail_tip().unwrap();
+        assert_eq!(edit.grab_at(tip, HANDLE_REACH), Some(Grab::Tail));
+        // Between the two boxes a press is still on the balloon.
+        let carets = &edit.carets;
+        let second = carets[13].top + carets[13].height / 2.0;
+        let on = edit
+            .draft
+            .canvas_point(carets[13].along + 4.0, second - 6.0);
+        assert!(edit.contains(on, 0.0));
+        app.finish_text_edit();
+        let two = app.doc.layers[index].pixels.clone();
+        assert_ne!(one, two);
+        assert_eq!(app.text_at(on), Some(index));
+        // Saved and opened, the words and the pixels are the same.
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("joined.dudel");
+        crate::storage::save_project(&path, &app.doc).unwrap();
+        let opened = crate::storage::load_project(&path).unwrap();
+        assert_eq!(opened.layers[index].text, app.doc.layers[index].text);
+        assert!(opened.layers[index].pixels == two);
+        // Moved by whole pixels, everything moves alike.
+        let text = app.doc.layers[index].text.clone().unwrap();
+        let matrix = crate::affine::Matrix([1.0, 0.0, 0.0, 1.0, 5.0, 3.0]);
+        let drawn = text
+            .mapped(matrix)
+            .unwrap()
+            .render([300, 200], &|| false)
+            .unwrap();
+        for y in 0..190 {
+            for x in 0..290 {
+                assert_eq!(
+                    drawn.rgba((y + 3) * 300 + x + 5),
+                    two.rgba(y * 300 + x),
+                    "{x} {y}"
+                );
+            }
+        }
+        // One undo takes the second balloon away again.
+        app.undo();
+        assert!(app.doc.layers[index].pixels == one);
     }
 
     #[test]

@@ -102,6 +102,12 @@ pub enum Edit {
         #[serde(default)]
         from: crate::flats::Lines,
     },
+    /// Give the flat at `to` the color of the one at `from`.
+    MergeFlats {
+        target: crate::document::LayerId,
+        from: [usize; 2],
+        to: [usize; 2],
+    },
     /// A "Panels" layer with identity `layer` at the top: comic panel borders.
     Panels {
         layer: crate::document::LayerId,
@@ -478,7 +484,9 @@ impl Edit {
             } else {
                 "Lasso fill"
             }),
-            Self::FillTarget { .. } | Self::ShapePaint { .. } => Some("Fill"),
+            Self::FillTarget { .. } | Self::MergeFlats { .. } | Self::ShapePaint { .. } => {
+                Some("Fill")
+            }
             Self::Gradient(_) => Some("Gradient"),
             Self::MoveTarget { .. } => Some("Move"),
             Self::AffineTarget { .. } | Self::AffineSettingsTarget { .. } => Some("Transform"),
@@ -716,6 +724,12 @@ impl Edit {
                 from,
             } => {
                 crate::flats::make(&mut doc, *lines, *layer, *close_gap, *from, cancel)?;
+            }
+            Self::MergeFlats { target, from, to } => {
+                if Self::resolve(&Target::Identity(*target), &doc)? != doc.active {
+                    return Err("The flats layer is no longer selected".into());
+                }
+                outcome.changed = crate::flats::merge(&mut doc, *from, *to, cancel)?;
             }
             Self::Panels { layer, layout } => {
                 crate::panels::add(&mut doc, layout, *layer, cancel)?;

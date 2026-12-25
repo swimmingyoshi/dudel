@@ -197,6 +197,11 @@ fn balloon_ui(ui: &mut egui::Ui, style: &mut Style, stacked: bool) {
             });
             ui.end_row();
         });
+    ui.checkbox(&mut balloon.joined, "Join at blank lines")
+        .on_hover_text(
+            "Leave a line empty to start another balloon, joined to the one above. \
+             Spaces before a paragraph move its balloon sideways",
+        );
     ui.separator();
     let mut tailed = balloon.tail.is_some();
     if ui

@@ -333,6 +333,8 @@ mod tests {
                 kind: crate::composition::Kind::GoldenSpiral,
                 turn: 3,
                 opacity: 0.5,
+                grid: true,
+                grid_size: [5, 3],
             },
             tools: ToolPrefs {
                 brush_group: crate::brush::BrushGroup::Airbrush,

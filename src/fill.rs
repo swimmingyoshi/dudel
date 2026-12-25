@@ -4,7 +4,105 @@
 use crate::{Dudel, egui};
 pub(crate) use dudel_core::fill::*;
 
+/// A press with the Fill tool on a flats layer, in canvas pixels. Lifted in
+/// place it fills as usual; dragged to another flat it gives that one the
+/// color of the flat it began on.
+#[derive(Clone, Copy)]
+pub(crate) struct FlatDrag {
+    from: [f32; 2],
+    to: [f32; 2],
+}
+
+/// How far a press travels, in screen points, before it is a drag.
+const FLAT_DRAG: f32 = 10.0;
+
+fn pixel(at: [f32; 2]) -> [usize; 2] {
+    at.map(|v| v.floor().max(0.0) as usize)
+}
+
 impl Dudel {
+    /// The selected flats layer, when the Fill tool would paint on it.
+    fn flats_layer(&self) -> Option<&crate::document::Layer> {
+        if !self.input_stroke_target().is_raster() {
+            return None;
+        }
+        let layer = self.doc.layers.get(self.input_layer()?)?;
+        dudel_core::flats::is_flats(layer).then_some(layer)
+    }
+    /// Hold a press on a flats layer until it lifts; false on other layers,
+    /// which fill at once.
+    pub(crate) fn start_flat_drag(&mut self, at: [f32; 2]) -> bool {
+        if self.flats_layer().is_none() {
+            return false;
+        }
+        self.flat_drag = Some(FlatDrag { from: at, to: at });
+        true
+    }
+    /// The colors where a drag began and where it is now, once it has gone
+    /// far enough to join two different areas.
+    fn flat_drag_colors(&self) -> Option<[[u8; 4]; 2]> {
+        let FlatDrag { from, to } = self.flat_drag?;
+        if (to[0] - from[0]).hypot(to[1] - from[1]) * self.zoom < FLAT_DRAG {
+            return None;
+        }
+        let layer = self.flats_layer()?;
+        let [width, height] = [self.doc.width, self.doc.height];
+        let colors = [from, to].map(|at| {
+            let [x, y] = pixel(at);
+            layer
+                .pixels
+                .rgba(y.min(height - 1) * width + x.min(width - 1))
+        });
+        (colors[0] != colors[1]).then_some(colors)
+    }
+    pub(crate) fn flat_drag_packet(&mut self, at: [f32; 2], end: bool, inside: bool) {
+        let Some(drag) = &mut self.flat_drag else {
+            return;
+        };
+        drag.to = at;
+        if !end {
+            return;
+        }
+        let FlatDrag { from, to } = *drag;
+        let colors = self.flat_drag_colors();
+        self.flat_drag = None;
+        if !inside {
+            self.status = "Lift over a flat to merge it".into();
+        } else if colors.is_none() {
+            let [x, y] = pixel(from);
+            self.fill_canvas(x, y);
+        } else if let Some(target) = self.input_target() {
+            self.dispatch_document_edit(
+                crate::document_edits::Edit::MergeFlats {
+                    target,
+                    from: pixel(from),
+                    to: pixel(to),
+                },
+                "Merged the flats",
+                "No flats merged",
+            );
+        }
+        self.finish_painted_stroke();
+    }
+    /// The drag from one flat to another, with the color it carries.
+    pub(crate) fn paint_flat_drag(&self, painter: &egui::Painter, view: crate::view::View) {
+        let (Some(drag), Some([[r, g, b, a], _])) = (self.flat_drag, self.flat_drag_colors())
+        else {
+            return;
+        };
+        if a == 0 {
+            return;
+        }
+        let [from, to] = [drag.from, drag.to].map(|[x, y]| view.to_screen(egui::pos2(x, y)));
+        for (width, color) in [
+            (4.0_f32, egui::Color32::from_black_alpha(160)),
+            (2.0_f32, egui::Color32::WHITE),
+        ] {
+            painter.line_segment([from, to], egui::Stroke::new(width, color));
+            painter.circle_stroke(to, 11.0, egui::Stroke::new(width, color));
+        }
+        painter.circle_filled(to, 10.0, egui::Color32::from_rgb(r, g, b));
+    }
     pub(crate) fn fill_edge_options_ui(&mut self, ui: &mut egui::Ui) {
         ui.add_enabled_ui(self.input_stroke_target().is_raster(), |ui| {
             ui.checkbox(&mut self.fill_options.fill_edges, "Fill to edges")
@@ -120,12 +218,12 @@ impl Dudel {
                 self.doc.selection.is_some() || self.doc.selection_mask.is_some(),
                 from,
             ) {
-                (true, _) => "Made flats inside the selection: bucket-fill a flat to recolor it",
+                (true, _) => "Made flats inside the selection: fill one to recolor it, or drag between two to merge them",
                 (false, dudel_core::flats::Lines::Visible) => {
-                    "Made flats from the visible lines, under the lowest layer with lines: bucket-fill a flat to recolor it"
+                    "Made flats from the visible lines, under the lowest layer with lines: fill one to recolor it, or drag between two to merge them"
                 }
                 (false, dudel_core::flats::Lines::Layer) => {
-                    "Made flats under the line art: bucket-fill a flat to recolor it"
+                    "Made flats under the line art: fill one to recolor it, or drag between two to merge them"
                 }
             },
             "No flats made",
@@ -187,6 +285,55 @@ mod tests {
         }
         doc.active = 0;
         doc
+    }
+
+    #[test]
+    fn dragging_between_flats_merges_them_and_a_press_still_fills() {
+        let mut app = Dudel {
+            doc: Document::new(40, 20),
+            zoom: 1.0,
+            ..Default::default()
+        };
+        let halves: Vec<u8> = (0..800)
+            .flat_map(|i| match i % 40 {
+                0..18 => [200, 40, 40, 255],
+                18..36 => [40, 40, 200, 255],
+                _ => [0; 4],
+            })
+            .collect();
+        app.doc.layers[0].pixels = halves.clone().into();
+        app.select_tool(crate::tools::Tool::Fill);
+        // An ordinary layer fills at once.
+        assert!(!app.start_flat_drag([5.5, 5.5]));
+        app.doc.layers[0].name = "Flats 2".into();
+        let at = |app: &Dudel, x: usize| app.doc.layers[0].pixels.rgba(5 * 40 + x);
+        let drag = |app: &mut Dudel, from: f32, to: f32, inside| {
+            assert!(app.start_flat_drag([from, 5.5]));
+            app.flat_drag_packet([to, 5.5], false, inside);
+            app.flat_drag_packet([to, 5.5], true, inside);
+            assert!(app.flat_drag.is_none());
+            crate::workflow_tests::finish_jobs(app);
+            app.flush_render_queue();
+        };
+        drag(&mut app, 5.5, 25.5, true);
+        assert_eq!(at(&app, 30), [200, 40, 40, 255]);
+        assert_eq!(at(&app, 38), [0; 4]);
+        // One undo step.
+        app.undo();
+        assert!(app.doc.layers[0].pixels == halves);
+        assert!(!app.history.can_undo());
+        // Lifting off the canvas, or starting on nothing, changes nothing.
+        drag(&mut app, 5.5, 60.0, false);
+        drag(&mut app, 38.5, 5.5, true);
+        assert!(app.doc.layers[0].pixels == halves);
+        // A press that hardly moves over an edge is a press: it fills with
+        // the brush color where it began.
+        app.color = [9, 99, 9];
+        app.brush.opacity = 1.0;
+        app.fill_tolerance = 0;
+        drag(&mut app, 16.5, 20.5, true);
+        assert_eq!(at(&app, 5), [9, 99, 9, 255]);
+        assert_eq!(at(&app, 30), [40, 40, 200, 255]);
     }
 
     #[test]

@@ -85,6 +85,11 @@ pub struct Balloon {
     /// Written even when there is none: a missing tail reads as the default
     /// balloon's, which has one.
     pub tail: Option<Tail>,
+    /// A blank line in the text starts another balloon, joined to the one
+    /// before it in one outline. The last one has the tail, or the first
+    /// when it points up.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub joined: bool,
 }
 
 impl Default for Balloon {
@@ -100,6 +105,7 @@ impl Default for Balloon {
                 length: 40.0,
                 ..Default::default()
             }),
+            joined: false,
         }
     }
 }
@@ -161,7 +167,21 @@ pub struct Outline {
     /// The tail's middle line: where it starts, the curve's control point
     /// and the tip.
     spine: Option<[[f64; 2]; 3]>,
+    /// The balloons joined to this one, and the necks between them, which
+    /// keep them in one piece where they don't overlap.
+    others: Vec<Outline>,
+    necks: Vec<[[f64; 2]; 4]>,
+    /// Whether this is the first of the joined balloons rather than the last.
+    first: bool,
 }
+
+/// Whether a tail at `angle` leaves the first of several joined balloons.
+fn points_up(angle: f64) -> bool {
+    angle.to_radians().sin() < -1e-6
+}
+
+/// What a patch of points needs of each joined balloon's body.
+type Hints = Vec<(Near, Vec<usize>)>;
 
 /// What a patch of points needs of a balloon's body: see `Outline::near`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -199,9 +219,56 @@ fn surely_beyond(squared: f64, minus: f64, need: f64) -> bool {
 
 impl Outline {
     pub fn new(balloon: &Balloon, extent: [f64; 2]) -> Self {
+        Self::around(balloon, [0.0, 0.0, extent[0], extent[1]])
+    }
+
+    /// One outline around several boxes of text, `[left, top, right,
+    /// bottom]` in text space: a balloon for each, joined to the next. The
+    /// last has the tail, or the first when it points up.
+    pub fn joined(balloon: &Balloon, boxes: &[[f64; 4]]) -> Self {
+        let first = balloon.tail.is_some_and(|tail| points_up(tail.angle));
+        let split = if first {
+            boxes.split_first()
+        } else {
+            boxes.split_last()
+        };
+        let Some((own, rest)) = split else {
+            return Self::new(balloon, [0.0; 2]);
+        };
+        let mut outline = Self::around(balloon, *own);
+        outline.first = first;
+        let plain = Balloon {
+            tail: None,
+            ..*balloon
+        };
+        outline.others = rest.iter().map(|b| Self::around(&plain, *b)).collect();
+        let small = |o: &Self| o.radii[0].min(o.radii[1]);
+        let mut all: Vec<&Self> = outline.others.iter().collect();
+        all.insert(if first { 0 } else { all.len() }, &outline);
+        let neck = |pair: &[&Self]| {
+            let [a, b] = [pair[0].center, pair[1].center];
+            let run = [b[0] - a[0], b[1] - a[1]];
+            let long = run[0].hypot(run[1]);
+            let half = (small(pair[0]).min(small(pair[1])) * 0.28).max(2.0);
+            let side = [-run[1] / long * half, run[0] / long * half];
+            (long > 1e-9).then(|| {
+                [
+                    [a[0] - side[0], a[1] - side[1]],
+                    [b[0] - side[0], b[1] - side[1]],
+                    [b[0] + side[0], b[1] + side[1]],
+                    [a[0] + side[0], a[1] + side[1]],
+                ]
+            })
+        };
+        let necks = all.windows(2).filter_map(neck).collect();
+        outline.necks = necks;
+        outline
+    }
+
+    fn around(balloon: &Balloon, [left, top, right, bottom]: [f64; 4]) -> Self {
         let pad = balloon.padding;
-        let half = [extent[0] / 2.0 + pad, extent[1] / 2.0 + pad];
-        let center = [extent[0] / 2.0, extent[1] / 2.0];
+        let half = [(right - left) / 2.0 + pad, (bottom - top) / 2.0 + pad];
+        let center = [(left + right) / 2.0, (top + bottom) / 2.0];
         // An ellipse through the padded box's corners, with its proportions.
         let radii = half.map(|h| h * std::f64::consts::SQRT_2);
         let mut outline = Self {
@@ -216,6 +283,9 @@ impl Outline {
             tail_box: [0.0; 4],
             spike_box: [0.0; 4],
             spine: None,
+            others: Vec::new(),
+            necks: Vec::new(),
+            first: false,
         };
         let small = radii[0].min(radii[1]).max(1.0);
         match balloon.shape {
@@ -376,7 +446,35 @@ impl Outline {
 
     /// The tail whose tip lands on text-space point `at`: it points from the
     /// middle toward it and ends there, or at the edge for a point inside.
+    /// Of joined balloons the first takes points above it and the last those
+    /// below it; for points between, the tail lies level.
     pub fn tail_to(&self, at: [f64; 2]) -> Tail {
+        let (Some(a), Some(b)) = (self.others.first(), self.others.last()) else {
+            return self.tail_toward(at);
+        };
+        let [first, last] = if self.first { [self, b] } else { [a, self] };
+        let [up, down] = [first, last].map(|body| body.tail_toward(at));
+        let mut tail = if !points_up(down.angle) {
+            down
+        } else if points_up(up.angle) {
+            up
+        } else {
+            let [above, below] = [first, last].map(|body| (at[1] - body.center[1]).abs());
+            let right = at[0] >= last.center[0];
+            let (body, angle) = match (below <= above, right) {
+                (true, true) => (last, 0.0),
+                (true, false) => (last, 180.0),
+                (false, true) => (first, 359.9),
+                (false, false) => (first, 180.1),
+            };
+            let level = body.tail_toward([at[0], body.center[1]]);
+            Tail { angle, ..level }
+        };
+        tail.bend = self.balloon.tail.map_or(0.0, |t| t.bend);
+        tail
+    }
+
+    fn tail_toward(&self, at: [f64; 2]) -> Tail {
         let offset = [at[0] - self.center[0], at[1] - self.center[1]];
         let far = offset[0].hypot(offset[1]);
         if far < 1e-9 {
@@ -455,6 +553,12 @@ impl Outline {
         for (c, r) in &self.trail {
             d = d.min(distance(p, *c) - r);
         }
+        for other in &self.others {
+            d = d.min(other.distance(p));
+        }
+        for neck in &self.necks {
+            d = d.min(polygon(p, neck));
+        }
         d
     }
 
@@ -484,12 +588,20 @@ impl Outline {
             ];
         }
         let room = self.balloon.line + 2.0;
-        [
+        let own = [
             rect[0] - room,
             rect[1] - room,
             rect[2] + room,
             rect[3] + room,
-        ]
+        ];
+        self.others.iter().map(Self::bounds).fold(own, |a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        })
     }
 
     /// What every point within `radius` of `center` needs of the body:
@@ -622,18 +734,44 @@ impl Outline {
         Some(d)
     }
 
+    /// This balloon and those joined to it.
+    fn bodies(&self) -> impl Iterator<Item = &Self> {
+        std::iter::once(self).chain(&self.others)
+    }
+
+    /// `near` for this balloon and each one joined to it.
+    fn hints(&self, center: [f64; 2], radius: f64) -> Hints {
+        self.bodies()
+            .map(|body| {
+                let mut parts = Vec::new();
+                (body.near(center, radius, &mut parts), parts)
+            })
+            .collect()
+    }
+
     /// The balloon's straight color at a point: fill inside, its line along
     /// the edge, nothing outside.
     pub fn shade(&self, p: [f64; 2]) -> [f64; 4] {
-        self.shade_near(p, Near::Exact, &self.all_parts())
+        let hints: Hints = self
+            .bodies()
+            .map(|body| (Near::Exact, body.all_parts()))
+            .collect();
+        self.shade_near(p, &hints)
     }
 
-    /// `shade`, given what `near` found for a circle around `p`.
-    pub(crate) fn shade_near(&self, p: [f64; 2], near: Near, parts: &[usize]) -> [f64; 4] {
-        let Some(d) = self.shade_distance(p, near, parts) else {
-            let f = self.balloon.fill;
-            return [f64::from(f[0]), f64::from(f[1]), f64::from(f[2]), 1.0];
-        };
+    /// `shade`, given what `hints` found for a circle around `p`.
+    fn shade_near(&self, p: [f64; 2], hints: &Hints) -> [f64; 4] {
+        let mut d = f64::INFINITY;
+        for (body, (near, parts)) in self.bodies().zip(hints) {
+            let Some(own) = body.shade_distance(p, *near, parts) else {
+                let f = self.balloon.fill;
+                return [f64::from(f[0]), f64::from(f[1]), f64::from(f[2]), 1.0];
+            };
+            d = d.min(own);
+        }
+        for neck in &self.necks {
+            d = d.min(polygon(p, neck));
+        }
         let cover = (0.5 - d).clamp(0.0, 1.0);
         if cover == 0.0 {
             return [0.0; 4];
@@ -699,7 +837,6 @@ pub fn draw_behind(
         let mut out = vec![0u8; (last - first) * bytes];
         // Tiles TILE pixels wide and the band tall share what their middle
         // finds about the body.
-        let mut parts = Vec::new();
         let mut hints = Vec::with_capacity(span.div_ceil(TILE));
         let [y0, y1] = [(top + first) as f64 + 0.5, (top + last) as f64 - 0.5];
         for tile in 0..span.div_ceil(TILE) {
@@ -710,8 +847,7 @@ pub fn draw_behind(
                 .into_iter()
                 .map(|corner| distance(to_text(corner), middle))
                 .fold(0.0, f64::max);
-            let near = outline.near(middle, radius, &mut parts);
-            hints.push((near, parts.clone()));
+            hints.push(outline.hints(middle, radius));
         }
         for (row, done) in (first..last).zip(out.chunks_exact_mut(bytes)) {
             let line = &text[row * bytes..(row + 1) * bytes];
@@ -722,8 +858,7 @@ pub fn draw_behind(
                 .enumerate()
             {
                 let x = (left + column) as f64 + 0.5;
-                let (near, parts) = &hints[column / TILE];
-                let [r, g, b, a] = outline.shade_near(to_text([x, y]), *near, parts);
+                let [r, g, b, a] = outline.shade_near(to_text([x, y]), &hints[column / TILE]);
                 // The text goes over the balloon.
                 let top_alpha = f64::from(over[3]) / 255.0;
                 let alpha = top_alpha + a * (1.0 - top_alpha);
@@ -998,14 +1133,26 @@ mod tests {
                         bend,
                     })
                 };
-                for tail in [None, bent(0.0), bent(0.6), bent(-0.9)] {
+                for (tail, joined) in [
+                    (None, false),
+                    (bent(0.0), false),
+                    (bent(0.6), false),
+                    (bent(-0.9), false),
+                    (bent(0.3), true),
+                ] {
                     let balloon = Balloon {
                         shape,
                         tail,
                         line,
                         ..Balloon::default()
                     };
-                    let outline = Outline::new(&balloon, extent);
+                    let outline = if joined {
+                        let [wide, tall] = extent;
+                        let next = [wide * 0.4, tall * 1.4, wide * 1.3, tall * 2.6];
+                        Outline::joined(&balloon, &[[0.0, 0.0, wide, tall], next])
+                    } else {
+                        Outline::new(&balloon, extent)
+                    };
                     let [a0, d0, a1, d1] = outline.bounds();
                     let full = |p: [f64; 2]| {
                         let d = outline.distance(p);
@@ -1032,14 +1179,13 @@ mod tests {
                             ];
                             assert_eq!(outline.shade(p), full(p), "{shape:?} at {p:?}");
                             // Hints for a circle around a nearby middle.
-                            let mut parts = Vec::new();
                             let radius = 3.0 + f64::from((i * 7 + j * 3) % 9);
                             let middle = [p[0] + radius * 0.6, p[1] - radius * 0.7];
-                            let near = outline.near(middle, radius, &mut parts);
+                            let hints = outline.hints(middle, radius);
                             assert_eq!(
-                                outline.shade_near(p, near, &parts),
+                                outline.shade_near(p, &hints),
                                 full(p),
-                                "{shape:?} at {p:?} near {near:?}"
+                                "{shape:?} at {p:?} near {hints:?}"
                             );
                             checked += 1;
                         }
@@ -1048,6 +1194,78 @@ mod tests {
             }
         }
         assert!(checked > 1000);
+    }
+
+    #[test]
+    fn joined_balloons_have_one_outline_with_no_line_between_them() {
+        use super::*;
+        for shape in Shape::ALL {
+            let balloon = Balloon {
+                shape,
+                joined: true,
+                ..Balloon::default()
+            };
+            // The first pair overlaps, the second stands apart.
+            for drop in [90.0, 260.0] {
+                let boxes = [[0.0, 0.0, 200.0, 60.0], [90.0, drop, 250.0, drop + 60.0]];
+                let outline = Outline::joined(&balloon, &boxes);
+                let [a, b] = [[100.0, 30.0], [170.0, drop + 30.0]];
+                for i in 0..=200 {
+                    let t = f64::from(i) / 200.0;
+                    let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                    assert_eq!(
+                        outline.shade(p),
+                        [255.0, 255.0, 255.0, 1.0],
+                        "{shape:?} {drop} at {p:?}"
+                    );
+                }
+                // The tail is the last balloon's, or the first's pointing up.
+                let alone = Outline::around(&balloon, boxes[1]);
+                assert_eq!(outline.tip(), alone.tip());
+                let raised = Balloon {
+                    tail: Some(Tail {
+                        angle: 250.0,
+                        length: 40.0,
+                        bend: 0.2,
+                    }),
+                    ..balloon
+                };
+                let up = Outline::joined(&raised, &boxes);
+                assert_eq!(up.tip(), Outline::around(&raised, boxes[0]).tip());
+                // Dragged above or below, from either, the tip lands there;
+                // level with the space between, it reaches as far across.
+                for (target, level) in [
+                    ([-60.0, -90.0], false),
+                    ([330.0, drop + 200.0], false),
+                    ([420.0, drop + 20.0], true),
+                    ([-90.0, 40.0], true),
+                ] {
+                    for (from, was) in [(&outline, balloon), (&up, raised)] {
+                        let tail = from.tail_to(target);
+                        assert_eq!(tail.bend, was.tail.unwrap().bend);
+                        let moved = Balloon {
+                            tail: Some(tail),
+                            ..was
+                        };
+                        let tip = Outline::joined(&moved, &boxes).tip().unwrap();
+                        let miss = [tip[0] - target[0], tip[1] - target[1]];
+                        assert!(
+                            miss[0].abs() < 2.0 && (level || miss[1].abs() < 2.0),
+                            "{shape:?} {target:?} -> {tip:?}"
+                        );
+                    }
+                }
+                let [left, top, right, bottom] = outline.bounds();
+                assert!(left < 0.0 && top < 0.0 && right > 250.0 && bottom > drop + 60.0);
+            }
+            // A single box is a plain balloon.
+            let one = Outline::joined(&balloon, &[[0.0, 0.0, 200.0, 60.0]]);
+            let plain = Outline::new(&balloon, [200.0, 60.0]);
+            for i in 0..60 {
+                let p = [f64::from(i) * 7.0 - 80.0, f64::from(i) * 4.0 - 60.0];
+                assert_eq!(one.distance(p), plain.distance(p));
+            }
+        }
     }
 
     #[test]

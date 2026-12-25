@@ -33,15 +33,20 @@ pub(crate) const MODES: &[&str] = &[
     "--capture-color-brush",
     "--capture-color-picker",
     "--capture-composition",
+    "--capture-composition-grid",
     "--capture-command-search",
     "--capture-eraser",
     "--capture-flats",
     "--capture-balloons",
     "--capture-balloon-tail",
+    "--capture-balloons-joined",
     "--capture-panels",
     "--capture-picker-options",
     "--capture-panels-page",
     "--capture-panels-flats",
+    "--capture-panels-slanted",
+    "--capture-panels-slanted-page",
+    "--capture-flats-merge",
     "--capture-lag-report",
     "--capture-export",
     "--capture-extensions",
@@ -951,7 +956,7 @@ pub(crate) fn prepare(
     if mode == "--capture-lag-report" {
         app.lag_report.capture_fixture();
     }
-    if mode == "--capture-flats" {
+    if matches!(mode, "--capture-flats" | "--capture-flats-merge") {
         // Line art: a face in a frame, then flats under it.
         let [w, h] = [app.doc.width, app.doc.height];
         app.doc.add_layer();
@@ -1005,8 +1010,18 @@ pub(crate) fn prepare(
         app.flush_render_queue();
         app.make_flats(dudel_core::flats::Lines::Layer);
         app.flush_render_queue();
+        if mode == "--capture-flats-merge" {
+            // A drag from the face to an eye, still held.
+            app.select_tool(crate::tools::Tool::Fill);
+            let [x, y] = [w as f32 / 2.0, h as f32 / 2.0];
+            app.start_flat_drag([x, y + 40.0 * s]);
+            app.flat_drag_packet([x + 120.0 * s, y - 70.0 * s], false, true);
+        }
     }
-    if matches!(mode, "--capture-balloons" | "--capture-balloon-tail") {
+    if matches!(
+        mode,
+        "--capture-balloons" | "--capture-balloon-tail" | "--capture-balloons-joined"
+    ) {
         // One balloon of each shape, with their tails pointing outward.
         let _ = crate::text_render::find_font("Arial");
         let font = crate::text_render::default_font().unwrap_or_default();
@@ -1047,6 +1062,14 @@ pub(crate) fn prepare(
         for (shape, words, at, angle) in shapes {
             let mut balloon = crate::balloon::Balloon::for_size(size);
             balloon.shape = shape;
+            balloon.joined = mode == "--capture-balloons-joined";
+            let words = match words {
+                _ if !balloon.joined => words.to_string(),
+                "Meanwhile..." => "Meanwhile...\n\nfar away".into(),
+                "Over here!" => "Over here!\n\nQuick!".into(),
+                "LOOK OUT!" => "LOOK\nOUT!\n\n     BEHIND YOU!".into(),
+                _ => format!("{words}\n\n        And again\njust now?"),
+            };
             balloon.tail =
                 (shape != crate::balloon::Shape::Caption).then_some(crate::balloon::Tail {
                     angle,
@@ -1062,7 +1085,7 @@ pub(crate) fn prepare(
                 balloon.fill = [255, 236, 160];
             }
             let text = crate::text_layer::TextLayer {
-                string: words.into(),
+                string: words,
                 font: font.clone(),
                 size,
                 color: [20, 20, 24],
@@ -1089,13 +1112,13 @@ pub(crate) fn prepare(
                 app.doc = doc;
             }
         }
-        if mode == "--capture-balloon-tail" {
+        if mode != "--capture-balloons" {
             // One opened with the Text tool, showing its tail's handle.
-            let open = app
-                .doc
-                .layers
-                .iter()
-                .position(|l| l.text.as_ref().is_some_and(|t| t.string == "Over here!"));
+            let open = app.doc.layers.iter().position(|l| {
+                l.text
+                    .as_ref()
+                    .is_some_and(|t| t.string.starts_with("Over here!"))
+            });
             if let Some(index) = open {
                 app.select_tool(crate::tools::Tool::Text);
                 app.doc.active = index;
@@ -1106,14 +1129,23 @@ pub(crate) fn prepare(
     }
     if matches!(
         mode,
-        "--capture-panels" | "--capture-panels-page" | "--capture-panels-flats"
+        "--capture-panels"
+            | "--capture-panels-page"
+            | "--capture-panels-flats"
+            | "--capture-panels-slanted"
+            | "--capture-panels-slanted-page"
     ) {
         app.open_panels_dialog();
         if let Some(layout) = app.panels_dialog.layout.as_mut() {
             layout.heights = vec![1.0, 1.4, 1.0];
             layout.widths = vec![vec![1.6, 1.0], vec![], vec![1.0, 1.6]];
+            if mode.starts_with("--capture-panels-slanted") {
+                layout.row_slants = vec![-5.0, 7.0];
+                layout.panel_slants = vec![vec![14.0], vec![], vec![-18.0]];
+                app.panels_dialog.chosen = Some(dudel_core::panels::Gutter::Rows(1));
+            }
         }
-        if mode != "--capture-panels" {
+        if !matches!(mode, "--capture-panels" | "--capture-panels-slanted") {
             app.add_panels();
             app.flush_render_queue();
         }
@@ -1125,6 +1157,14 @@ pub(crate) fn prepare(
     if mode == "--capture-picker-options" {
         app.select_tool(crate::tools::Tool::Picker);
         app.picker_average = crate::preferences::PickerAverage::ThreeByThree;
+    }
+    if mode == "--capture-composition-grid" {
+        app.composition = crate::composition::Guide {
+            shown: true,
+            grid: true,
+            grid_size: [6, 4],
+            ..Default::default()
+        };
     }
     if mode == "--capture-composition" {
         app.composition = crate::composition::Guide {

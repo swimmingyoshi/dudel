@@ -386,6 +386,7 @@ impl Dudel {
         self.stroking
             || self.text_edit.is_some()
             || self.text_drag.is_some()
+            || self.flat_drag.is_some()
             || self.affine_preview.is_some()
             || self.move_drag.is_some()
             || self.selection_drag.is_some()
