@@ -1,0 +1,70 @@
+{
+  "cases": {
+    "drying/plain layer/plan a step": {
+      "median_ms": 36.474,
+      "spread_ms": 4.134
+    },
+    "drying/plain layer/write a step": {
+      "median_ms": 5.554,
+      "spread_ms": 0.366
+    },
+    "drying/watercolor layer/plan a step": {
+      "median_ms": 94.556,
+      "spread_ms": 11.336
+    },
+    "drying/watercolor layer/write a step": {
+      "median_ms": 6.416,
+      "spread_ms": 0.602
+    },
+    "painting/dry media layer/one dab": {
+      "median_ms": 0.984,
+      "spread_ms": 0.044
+    },
+    "painting/paper/one dab": {
+      "median_ms": 1.111,
+      "spread_ms": 0.12
+    },
+    "painting/plain layer, smudge/one dab": {
+      "median_ms": 1.408,
+      "spread_ms": 0.051
+    },
+    "painting/plain layer/one dab": {
+      "median_ms": 0.929,
+      "spread_ms": 0.106
+    },
+    "painting/thick paint layer/expand for display": {
+      "median_ms": 12.324,
+      "spread_ms": 0.428
+    },
+    "painting/thick paint layer/one dab": {
+      "median_ms": 1.605,
+      "spread_ms": 0.077
+    },
+    "painting/thick paint, smudge/one dab": {
+      "median_ms": 4.391,
+      "spread_ms": 0.11
+    },
+    "painting/watercolor layer, wet brush/drying step": {
+      "median_ms": 62.2,
+      "spread_ms": 3.245
+    },
+    "painting/watercolor layer, wet brush/one dab": {
+      "median_ms": 2.005,
+      "spread_ms": 0.1
+    },
+    "painting/wet brush/drying step": {
+      "median_ms": 16.104,
+      "spread_ms": 1.289
+    },
+    "painting/wet brush/one dab": {
+      "median_ms": 2.13,
+      "spread_ms": 0.243
+    }
+  },
+  "commit": "3d469393739fa3f7023369948af9ae7045b169a5",
+  "cpu": "AMD Ryzen 5 3600X 6-Core Processor",
+  "dudel_version": "0.8.5",
+  "repeats": 7,
+  "source_changed_since_commit": false,
+  "threads": 12
+}

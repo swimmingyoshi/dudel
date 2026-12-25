@@ -32,7 +32,8 @@ Ready to build:
 - [x] Comic panels: move a border or gap on a finished page, and change the
       border's width and color.
 - [x] A small prepared wet-paint sheet on the Welcome window.
-- [ ] A recorded speed baseline, so a slowdown shows in a diff.
+- [x] A recorded speed baseline, so a slowdown shows in a diff
+      (`scripts/speed_baseline.py`, see [testing](TESTING.md)).
 
 Since 0.8.5, for the next release: 3D model import, Photoshop brush
 dynamics, color lookup layers and PSB export, older gradients, Aseprite

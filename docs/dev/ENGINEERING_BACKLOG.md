@@ -484,9 +484,10 @@ Measured with a 200 px brush on a 3000 x 2000 canvas, release build
 - [ ] **`blend_brush::capture`** now copies in row bands across cores but
       still asks for each pixel; read rows from the layer's tiles instead.
 - [ ] **Affine relief follow** still scans the whole canvas.
-- [ ] **A recorded baseline.** Turn `painting_cost` and `drying_cost` into a
-      script that writes a JSON file under `benchmarks/`, so a regression
-      shows up as a changed number in a diff.
+- [x] **A recorded baseline** (2026-12-25). `scripts/speed_baseline.py record`
+      repeats `painting_cost` and `drying_cost` in a release build and writes
+      `benchmarks/speed-baseline.json`; `compare` lists what moved beyond the
+      noise. See [testing](TESTING.md).
 
 ## 3. Code structure
 
