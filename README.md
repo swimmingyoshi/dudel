@@ -27,12 +27,21 @@ crash recovery, built for illustrating on a pen display or tablet.
 - Pen pressure for size and opacity, editable pressure curves and brush dynamics.
 - Stabilizer with two follow modes: **Smooth** eases toward the pen, **Rope**
   trails it on a string for steady curves and straight runs.
+- **Clean shapes:** hold the pen still at the end of a stroke and it snaps to a
+  line, circle, rectangle or triangle, or drag lines, rectangles, ellipses and
+  polylines with your brush.
 - Custom image tips, paper grain, scatter and tapers; an editable brush library
-  and **Brush Studio** with a test pad. Brushes are shared as `.dudelbrush` files.
+  and **Brush Studio** with a test pad. Brushes are shared as `.dudelbrush` files,
+  and Photoshop `.abr` brushes can be imported.
 - **Brush graphs:** wire pen pressure, speed, tilt and randomness through curves
   and math nodes into a brush's size, flow, color, rotation, scatter, water and
   thickness, with templates, groups and formulas.
-- Fill with gap-friendly *Fill to edges*, **gradients**, Lasso fill/erase, color
+- **Texture graphs:** build repeating brush tips, grains and papers from noise,
+  cells, stripes, weave and other nodes.
+- **Clone** and **Healing** brushes for retouching, on the layer itself or on an
+  empty layer of their own.
+- Fill with gap-friendly *Fill to edges*, **gradients** (built in, your own, or
+  imported from Photoshop and GIMP), Lasso fill/erase, color
   picker, symmetry (mirror and radial), rulers and guides with stroke snapping.
 
 **Painting**
@@ -66,11 +75,20 @@ crash recovery, built for illustrating on a pen display or tablet.
   layout can be shown and arranged on the canvas. Each part of a model can
   paint from its own layer folder: pick it in the list or click it on the model.
 
+**Comics and line art**
+- **Speech balloons** that grow with their text: speech, thought, shout and
+  caption, with a tail you drag and curve on the canvas.
+- **Comic panels** laid out in a small preview of the page, with margins, gutters
+  and borders.
+- **Flats in one click:** every area the line art closes off gets its own color on
+  a layer under the lines.
+
 **Pixel art and animation**
 - A **pixel pencil** with pixel-perfect lines, a pixel grid, small-canvas presets,
   wrap-around painting for seamless tiles, palette limits and sharp scaled export.
 - **Frame-by-frame animation** with layers as frames: timeline, holds, onion skin,
   playback, and GIF, PNG, sprite sheet or MP4 export.
+- **Aseprite** sprites open with their layers and frames, and export back.
 
 **Layers and editing**
 - Raster layers, **vector layers**, folders, clipping, blend modes and nondestructive **layer masks**.
@@ -78,7 +96,8 @@ crash recovery, built for illustrating on a pen display or tablet.
   or recolor them. Fill can run under line art to the line centres.
 - Editable **layer effects** (shadows, glows, strokes, overlays, bevel) and
   **adjustment layers** (levels, curves, hue/saturation and more, from PSD).
-- Selections (rectangle, lasso, polygon, magic wand) and free transform with
+- Selections (rectangle, lasso, polygon, magic wand, or painted with any brush
+  in **quick mask**) and free transform with
   scale/rotate, distort, perspective and mesh, plus *mirror pair* edits for
   symmetric features such as eyes.
 - Adjustments and filters (Gaussian blur, sharpen, noise, curves and the rest)
@@ -127,6 +146,10 @@ crash recovery, built for illustrating on a pen display or tablet.
 | **3D models**: draw from a model and see the canvas on it as you paint | **Liquify**: push, twirl, pinch and swell with a brush |
 | ![A checkered ball on a 3D layer, with the Pointer's 3D layer panel: view, shading, colors, light and field of view](docs/images/3d-layer.png) | ![New canvas with templates, size presets, your presets, recent sizes and a paper row with a stroke preview](docs/images/new-canvas.png) |
 | **3D layers**: the model stays in the project; turn and relight it with the Pointer | **New canvas**: templates, sizes and paper in one place |
+| ![Speech, thought, shout, caption and rounded balloons behind their text](docs/images/speech-balloons.png) | ![A page divided into five comic panels of different sizes over a drawing](docs/images/comic-panels.png) |
+| **Speech balloons**: part of the text, with a tail you can point and curve | **Comic panels**: borders and gutters on a layer over your art |
+| ![A line drawing of a face with a separate color in every closed area](docs/images/flats.png) | ![Quick mask, with everything outside the selection tinted red](docs/images/quick-mask.png) |
+| **Flats**: a color for every closed area, under the lines | **Quick mask**: paint what is selected; red is not |
 
 ## Download and install
 
