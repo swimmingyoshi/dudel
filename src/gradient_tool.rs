@@ -211,21 +211,24 @@ impl crate::Dudel {
         );
         if ui
             .button("Import gradients…")
-            .on_hover_text("Photoshop (.grd) or GIMP (.ggr) gradients join these swatches")
+            .on_hover_text(
+                "Photoshop (.grd), GIMP (.ggr) or Krita (.svg) gradients join these swatches",
+            )
             .clicked()
         {
             self.gradient_import_file();
         }
     }
 
-    /// Choose a Photoshop or GIMP gradient file to import.
+    /// Choose a Photoshop, GIMP or Krita gradient file to import.
     pub(crate) fn gradient_import_file(&mut self) {
         let dialog = self.dialog_in(
             crate::locations::Kind::Brushes,
             rfd::AsyncFileDialog::new()
-                .add_filter("Gradients", &["grd", "ggr"])
+                .add_filter("Gradients", &["grd", "ggr", "svg"])
                 .add_filter("Photoshop gradients", &["grd"])
-                .add_filter("GIMP gradients", &["ggr"]),
+                .add_filter("GIMP gradients", &["ggr"])
+                .add_filter("Krita gradients", &["svg"]),
         );
         self.ask_open_file(dialog, Self::import_gradients);
     }
@@ -271,17 +274,25 @@ impl crate::Dudel {
             self.gradient.custom = first.ramp.clone();
             self.gradient.colors = Colors::Custom;
         }
+        let photoshop = crate::image_paste::extension(&path).as_deref() == Some("grd");
         let mut notes = Vec::new();
         if imported.skipped > 0 {
-            notes.push(format!(
-                "{} couldn't be read (noise gradients aren't supported)",
-                imported.skipped
-            ));
+            let why = if photoshop {
+                " (noise gradients aren't supported)"
+            } else {
+                ""
+            };
+            notes.push(format!("{} couldn't be read{why}", imported.skipped));
         }
         if imported.approximated > 0 {
             notes.push(format!(
-                "{} used the editor's colors, now black and white",
-                imported.approximated
+                "{} used the editor's colors, now {}",
+                imported.approximated,
+                if photoshop {
+                    "black and white"
+                } else {
+                    "those in the file"
+                }
             ));
         }
         if let Some(error) = full {

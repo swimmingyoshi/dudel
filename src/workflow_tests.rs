@@ -7841,6 +7841,61 @@ fn dropped_gimp_and_photoshop_gradients_join_the_swatches() {
 }
 
 #[test]
+fn a_dropped_krita_gradient_joins_the_swatches_and_a_drawing_does_not() {
+    let mut w = Workspace::sized([1600.0, 1000.0]);
+    w.app.select_tool(crate::tools::Tool::Fill);
+    w.app.gradient.active = true;
+    w.settle();
+    let dir = tempfile::tempdir().unwrap();
+    let gradient = "<linearGradient id=\"Night sky\" gradientUnits=\"objectBoundingBox\">\
+         <stop stop-color=\"#102040\" offset=\"0\" stop-opacity=\"1\"/>\
+         <stop stop-color=\"#80c0ff\" offset=\"1\" stop-opacity=\"0.5\"/></linearGradient>";
+    let drop = |w: &mut Workspace, name: &str, inside: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(
+            &path,
+            format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{inside}</svg>"),
+        )
+        .unwrap();
+        w.app.status.clear();
+        let input = egui::RawInput {
+            dropped_files: vec![egui::DroppedFile {
+                path: Some(path),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let _ = ctx.run(input, |ctx| w.app.handle_dropped_files(ctx));
+        w.app.status.clone()
+    };
+    assert_eq!(drop(&mut w, "Night.svg", gradient), "Imported 1 gradient");
+    assert_eq!(w.app.presets.gradients[0].name, "Night sky");
+    assert_eq!(w.app.gradient.colors, crate::gradient_tool::Colors::Custom);
+    assert_eq!(w.app.gradient.custom.sample(0.0), [16, 32, 64, 255]);
+    assert_eq!(w.app.gradient.custom.sample(1.0), [128, 192, 255, 128]);
+    w.settle();
+    // A drawing is refused as before, with or without gradients in it.
+    for inside in [
+        "<rect width=\"4\" height=\"4\"/>".to_string(),
+        format!("<defs>{gradient}</defs><rect width=\"4\" height=\"4\"/>"),
+    ] {
+        let status = drop(&mut w, "Drawing.svg", &inside);
+        assert!(status.starts_with("Cannot open Drawing.svg"), "{status}");
+    }
+    assert_eq!(w.app.presets.gradients.len(), 1);
+    // Chosen with Import gradients…, one without gradients says so.
+    let empty = dir.path().join("Empty.svg");
+    std::fs::write(&empty, "<svg><rect/></svg>").unwrap();
+    w.app.import_gradients(empty);
+    assert_eq!(
+        w.app.status,
+        "Gradient file: This SVG file holds no gradients"
+    );
+    assert_eq!(w.app.presets.gradients.len(), 1);
+}
+
+#[test]
 fn clone_and_heal_sampling_all_layers_paint_onto_an_empty_layer() {
     let mut w = shape_workspace();
     w.app.brush.blend = crate::brush::Blend::Clone;

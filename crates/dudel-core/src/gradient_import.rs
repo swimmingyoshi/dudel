@@ -1,5 +1,5 @@
-//! Gradients from other apps: Photoshop `.grd` and GIMP `.ggr`, read into
-//! the gradient library's presets.
+//! Gradients from other apps: Photoshop `.grd`, GIMP `.ggr` and Krita `.svg`
+//! (`gradient_svg`), read into the gradient library's presets.
 //!
 //! Photoshop's noise gradients are skipped: the file keeps a random seed and
 //! color ranges, and the colors come from Photoshop's own generator, which is
@@ -17,7 +17,8 @@ pub struct Imported {
     /// Gradients that couldn't be read, such as Photoshop's noise gradients.
     pub skipped: usize,
     /// Gradients whose stops took the editor's foreground or background
-    /// color, which become black and white.
+    /// color. Photoshop's become black and white; the others keep the colors
+    /// in the file.
     pub approximated: usize,
 }
 
@@ -28,8 +29,10 @@ pub fn read(bytes: &[u8], fallback: &str) -> Result<Imported, String> {
     } else if bytes.starts_with(b"GIMP Gradient") {
         let text = std::str::from_utf8(bytes).map_err(|_| "This GIMP gradient isn't text")?;
         ggr(text, fallback)?
+    } else if crate::gradient_svg::looks_like_xml(bytes) {
+        crate::gradient_svg::read(bytes)?
     } else {
-        return Err("Not a Photoshop (.grd) or GIMP (.ggr) gradient file".into());
+        return Err("Not a Photoshop (.grd), GIMP (.ggr) or Krita (.svg) gradient file".into());
     };
     if imported.gradients.is_empty() {
         return Err("No gradients in this file could be read".into());

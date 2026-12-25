@@ -23,6 +23,7 @@ flate2.workspace = true
 image.workspace = true
 moxcms.workspace = true
 png.workspace = true
+quick-xml.workspace = true
 rhai.workspace = true
 rusqlite.workspace = true
 rustybuzz.workspace = true

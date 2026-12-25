@@ -123,6 +123,20 @@ pub(crate) fn classify(path: PathBuf) -> Dropped {
     }
 }
 
+/// An SVG file that is there for its gradients, as Krita saves them, and not
+/// a drawing.
+fn holds_gradients(path: &Path) -> bool {
+    use std::io::Read;
+    let most = dudel_core::gradient_svg::MAX_SVG as u64;
+    let mut bytes = Vec::new();
+    extension(path).as_deref() == Some("svg")
+        && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= most)
+        && std::fs::File::open(path)
+            .and_then(|file| file.take(most).read_to_end(&mut bytes))
+            .is_ok()
+        && dudel_core::gradient_svg::only_gradients(&bytes)
+}
+
 impl Dudel {
     /// Add each image file as a new layer, stacked in order. `at` centers
     /// them on a canvas point, such as where they were dropped.
@@ -227,6 +241,7 @@ impl Dudel {
                 Dropped::Palette(path) => self.import_palette(path),
                 Dropped::Theme(path) => self.import_theme_file(path),
                 Dropped::Model(path) => self.open_model(path),
+                Dropped::Unsupported(path) if holds_gradients(&path) => self.import_gradients(path),
                 Dropped::Unsupported(path) => unsupported.push(file_name(&path)),
             }
         }

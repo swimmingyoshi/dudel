@@ -23,6 +23,8 @@ flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg", "webp", "bmp"] }
 moxcms = "=0.8.1"
 png = "=0.18.1"
+# Already in the lock file, where it builds the Linux app; reads SVG gradients.
+quick-xml = { version = "=0.41.0", default-features = false }
 rhai = "1"
 rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled", "hooks", "limits"] }
 rustybuzz = "=0.20.1"
