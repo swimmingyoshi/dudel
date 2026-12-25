@@ -200,10 +200,19 @@ pub(crate) fn unit(a: [f32; 3]) -> [f32; 3] {
     [0.0, 1.0, 0.0]
 }
 
+/// Which way is up in a model file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Up {
+    Y,
+    Z,
+}
+
 /// A model from a file, and what of it could not be read.
 #[derive(Debug)]
 pub struct Loaded {
     pub mesh: Mesh,
+    /// Which way up it was read, when its format doesn't say.
+    pub up: Option<Up>,
     pub notes: Vec<String>,
 }
 
@@ -218,7 +227,8 @@ impl Mesh {
         }
         let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
         let mut files = crate::mesh_import::Files::new(path.parent());
-        match crate::image_paste::extension(path).as_deref() {
+        let extension = crate::image_paste::extension(path);
+        match extension.as_deref() {
             Some("glb") => crate::mesh_import::glb(&bytes, &mut files),
             Some("gltf") => crate::mesh_import::gltf(&bytes, &mut files),
             Some("obj") => crate::mesh_import::obj(&bytes, &mut files),
@@ -230,9 +240,28 @@ impl Mesh {
         .and_then(Mesh::checked)
         .map(|mesh| Loaded {
             mesh,
+            // Printing and sculpting tools have Z up, and so has Blender.
+            up: matches!(extension.as_deref(), Some("stl" | "ply")).then_some(Up::Z),
             notes: files.notes,
         })
         .map_err(|e| format!("{name}: {e}"))
+    }
+
+    /// Turn a model that was read with `from` up to have `to` up instead, as
+    /// if its file had been read that way. Nothing is lost: turning it back
+    /// gives the same points.
+    pub fn turn_up(&mut self, from: Up, to: Up) {
+        if from == to {
+            return;
+        }
+        for vertex in &mut self.vertices {
+            for [_, y, z] in [&mut vertex.at, &mut vertex.normal] {
+                (*y, *z) = match to {
+                    Up::Y => (-*z, *y),
+                    Up::Z => (*z, -*y),
+                };
+            }
+        }
     }
 
     pub(crate) fn checked(mut self) -> Result<Self, String> {
@@ -452,6 +481,39 @@ mod tests {
     }
 
     #[test]
+    fn turning_a_model_up_is_the_file_read_that_way_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        // One triangle leaning on all three axes; an OBJ has Y up.
+        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.5], [0.0, 3.0, 1.0]];
+        let mut stl = "solid a\nouter loop\n".to_string();
+        let mut obj = String::new();
+        for [x, y, z] in points {
+            stl += &format!("vertex {x} {y} {z}\n");
+            obj += &format!("v {x} {y} {z}\n");
+        }
+        let load = |name: &str, text: String| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            Mesh::load(&path).unwrap()
+        };
+        let stl = load("a.stl", stl + "endloop\n");
+        let obj = load("a.obj", obj + "f 1 2 3\n");
+        assert_eq!((stl.up, obj.up), (Some(Up::Z), None));
+        let mut turned = stl.mesh.clone();
+        turned.turn_up(Up::Z, Up::Y);
+        for (a, b) in turned.vertices.iter().zip(&obj.mesh.vertices) {
+            for c in 0..3 {
+                assert!((a.at[c] - b.at[c]).abs() < 1e-6, "{a:?} {b:?}");
+                assert!((a.normal[c] - b.normal[c]).abs() < 1e-6, "{a:?} {b:?}");
+            }
+        }
+        turned.turn_up(Up::Y, Up::Y);
+        assert_ne!(turned, stl.mesh);
+        turned.turn_up(Up::Y, Up::Z);
+        assert_eq!(turned, stl.mesh);
+    }
+
+    #[test]
     fn every_format_opens_by_its_name_and_others_say_what_does() {
         let dir = tempfile::tempdir().unwrap();
         let stl = "solid a\nfacet\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n";
@@ -467,6 +529,7 @@ mod tests {
             let loaded = Mesh::load(&path).unwrap();
             assert_eq!(loaded.mesh.triangles.len(), 1);
             assert_eq!(loaded.notes.len(), usize::from(name == "a.OBJ"));
+            assert_eq!(loaded.up, (name == "a.stl").then_some(Up::Z));
         }
         for (name, says) in [
             ("a.glb", "glTF"),

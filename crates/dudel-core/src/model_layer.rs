@@ -170,6 +170,9 @@ pub struct WindowModel {
     /// Where the texture layout lies on the canvas.
     #[serde(default)]
     pub placement: Placement,
+    /// Which way up the model was read, when its file didn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<crate::mesh::Up>,
 }
 
 impl WindowModel {
@@ -795,6 +798,7 @@ mod tests {
             view: View::default(),
             paint: true,
             placement: Placement::default(),
+            up: Some(crate::mesh::Up::Y),
         });
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("model.dudel");

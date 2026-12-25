@@ -8,7 +8,7 @@ use crate::{
     clipboard::Raster,
     document::Document,
     egui,
-    mesh::{self, Mesh, Texture},
+    mesh::{self, Mesh, Texture, Up},
     mesh_render::{self, Camera, Look, Paint, Shading},
     model_layer::{self, StoredModel},
     model_layer_ui::{degrees_slider, room, setting_row},
@@ -184,6 +184,9 @@ struct Model {
     mesh: Arc<Mesh>,
     /// The model as kept in a project, once made.
     stored: Option<Arc<StoredModel>>,
+    /// Which way is up in its file, when the format doesn't say: the artist
+    /// can choose.
+    up: Option<Up>,
 }
 
 #[derive(Default)]
@@ -237,6 +240,8 @@ pub(crate) struct ModelView {
     no_highlight: bool,
     load: Option<(String, Handle<Result<mesh::Loaded, String>>)>,
     draw: Option<Handle<Result<Drawn, String>>>,
+    /// The model being turned to have another axis up.
+    turning: Option<(Up, Handle<Mesh>)>,
     layout: Option<Layout>,
     layout_job: Option<Handle<Layout>>,
     place: Option<Handle<Result<Placed, String>>>,
@@ -573,9 +578,64 @@ impl ModelView {
             // A stroke under way still ends as strokes do.
             model_stroke: self.model_stroke,
             pen_frame: self.pen_frame,
-            model: Some(Model { name, mesh, stored }),
+            model: Some(Model {
+                name,
+                mesh,
+                stored,
+                up: None,
+            }),
             ..Self::default()
         };
+    }
+    /// The model with `up` upward, drawn afresh; everything else in the
+    /// window stays, and its texture layout is the same.
+    fn turned(&mut self, up: Up, mesh: Mesh) {
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        model.mesh = Arc::new(mesh);
+        model.up = Some(up);
+        model.stored = None;
+        // Pictures of it as it was are out of date.
+        // The shown one stays until the next is drawn.
+        self.draw = None;
+        if let Some((key, _)) = &mut self.picture {
+            key.samples = 0;
+        }
+        self.hits = None;
+        self.keep_model();
+    }
+    /// Make the model ready to keep in the project, and to place as a layer.
+    fn keep_model(&mut self) {
+        if let Some(model) = &self.model {
+            let (name, mesh) = (model.name.clone(), model.mesh.clone());
+            self.storing = Some((
+                Storing::Keep,
+                background::spawn(move || StoredModel::new(&name, mesh).map(Arc::new)),
+            ));
+        }
+    }
+    /// Turn the model so that `up` of its file is up.
+    fn turn_up(&mut self, up: Up) {
+        let Some(model) = &self.model else {
+            return;
+        };
+        let Some(from) = model.up.filter(|from| *from != up) else {
+            return;
+        };
+        let mesh = model.mesh.clone();
+        self.turning = Some((
+            up,
+            background::spawn(move || {
+                let mut mesh = Mesh::clone(&mesh);
+                mesh.turn_up(from, up);
+                mesh
+            }),
+        ));
+    }
+    /// A 3D layer is waiting for the model to be ready.
+    fn placing_layer(&self) -> bool {
+        matches!(self.storing, Some((Storing::Layer, _)))
     }
     /// Dragging on the picture paints the model.
     pub(crate) fn painting(&self) -> bool {
@@ -1203,6 +1263,7 @@ fn controls_ui(
     let changed = view.shown_mode.is_some_and(|m| m != view.mode);
     view.shown_mode = Some(view.mode);
     let when = |open: bool| changed.then_some(open);
+    up_ui(view, ui);
     section(ui, "Texture", painting, when(painting), |ui| {
         texture_ui(view, ui, mesh, canvas, asked);
     });
@@ -1214,6 +1275,32 @@ fn controls_ui(
     section(ui, "Use in drawing", !painting, when(!painting), |ui| {
         drawing_ui(view, ui, asked);
     });
+}
+
+/// Which way is up, for a model from a format that doesn't say.
+fn up_ui(view: &mut ModelView, ui: &mut egui::Ui) {
+    let Some(up) = view.model.as_ref().and_then(|m| m.up) else {
+        return;
+    };
+    // The one being turned to shows at once.
+    let mut chosen = view.turning.as_ref().map_or(up, |(up, _)| *up);
+    let free = view.turning.is_none() && !view.placing_layer() && !view.model_stroke;
+    let changed = setting_row(ui, "Way up", |ui| {
+        ui.add_enabled_ui(free, |ui| {
+            crate::ui::widgets::segmented(ui, &mut chosen, &[(Up::Z, "Z up"), (Up::Y, "Y up")])
+        })
+        .inner
+    });
+    changed.response.on_hover_text(
+        "STL and PLY files don't say which way is up. If the model lies on its back or \
+         its face, choose the other.",
+    );
+    if changed.inner {
+        view.turn_up(chosen);
+    }
+    if view.turning.is_some() {
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+    }
 }
 
 fn texture_ui(
@@ -1356,13 +1443,9 @@ fn drawing_ui(view: &mut ModelView, ui: &mut egui::Ui, asked: &mut Asked) {
     // The main ways in first, full width, so each reads as a choice.
     let wide = |ui: &egui::Ui| [room(ui), ui.spacing().interact_size.y + 4.0];
     asked.place = ui
-        .add_enabled_ui(
-            !view
-                .storing
-                .as_ref()
-                .is_some_and(|(s, _)| *s == Storing::Layer),
-            |ui| ui.add_sized(wide(ui), egui::Button::new("Place as 3D layer")),
-        )
+        .add_enabled_ui(!view.placing_layer() && view.turning.is_none(), |ui| {
+            ui.add_sized(wide(ui), egui::Button::new("Place as 3D layer"))
+        })
         .inner
         .on_hover_text(
             "A 3D layer framed as here: the model is kept in the project, and its \
@@ -1782,17 +1865,25 @@ impl Dudel {
         {
             match joined(job.join()) {
                 Ok(loaded) => {
-                    view.show(name.clone(), loaded.mesh);
+                    view.show(name, loaded.mesh);
                     view.notes = loaded.notes;
-                    // Ready to keep in the project, and to place as a layer.
-                    if let Some(mesh) = view.model.as_ref().map(|m| m.mesh.clone()) {
-                        view.storing = Some((
-                            Storing::Keep,
-                            background::spawn(move || StoredModel::new(&name, mesh).map(Arc::new)),
-                        ));
+                    if let Some(model) = &mut view.model {
+                        model.up = loaded.up;
                     }
+                    view.keep_model();
                 }
                 Err(error) => view.error = Some(error),
+            }
+        }
+        if view
+            .turning
+            .as_ref()
+            .is_some_and(|(_, j)| wait || j.is_finished())
+            && let Some((up, job)) = view.turning.take()
+        {
+            match job.join() {
+                Ok(mesh) => view.turned(up, mesh),
+                Err(_) => view.error = Some("The model could not be turned".into()),
             }
         }
         if view.draw.as_ref().is_some_and(|j| wait || j.is_finished())
@@ -2215,6 +2306,7 @@ impl Dudel {
             view: self.layer_view([document.width, document.height]),
             paint: view.paint,
             placement: view.placement,
+            up: view.model.as_ref().and_then(|m| m.up),
         });
         if let Some(stored) = kept {
             document.models.entry(stored.key.clone()).or_insert(stored);
@@ -2232,6 +2324,9 @@ impl Dudel {
         let view = &mut self.model_view;
         let has_uv = stored.mesh.has_uv;
         view.show_shared(stored.name.clone(), stored.mesh.clone(), Some(stored));
+        if let Some(model) = &mut view.model {
+            model.up = window.up;
+        }
         view.open = true;
         view.chooser = false;
         view.camera = window.view.camera;
@@ -2699,6 +2794,21 @@ impl Dudel {
         self.model_view.set_mode(Mode::Paint);
         self.model_view.capture_hover = Some([0.36, 0.42]);
         self.brush.size = 48.0;
+    }
+
+    /// A tower from an STL file, which doesn't say which way is up.
+    pub(crate) fn model_up_capture_fixture(&mut self) {
+        self.model_view.wait = true;
+        let mut tower = mesh::sphere(24);
+        tower.has_uv = false;
+        for vertex in &mut tower.vertices {
+            vertex.at[0] *= 0.5;
+            vertex.at[2] *= 0.5;
+        }
+        self.model_view.show("statue.stl".into(), tower);
+        if let Some(model) = &mut self.model_view.model {
+            model.up = Some(Up::Z);
+        }
     }
 
     /// A model whose files were not all found.
@@ -4311,6 +4421,78 @@ mod tests {
             let dropped = crate::image_paste::classify(name.into());
             assert_eq!(dropped, crate::image_paste::Dropped::Model(name.into()));
         }
+    }
+
+    #[test]
+    fn a_model_whose_format_does_not_say_can_be_turned_the_other_way_up() {
+        let dir = tempfile::tempdir().unwrap();
+        // A tall, thin sail standing on Y, so read with Z up it lies down.
+        let path = dir.path().join("sail.ply");
+        let text = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\n\
+             property float z\nproperty float s\nproperty float t\nelement face 1\n\
+             property list uchar int vertex_indices\nend_header\n\
+             0 0 0 0 0\n1 0 0 1 0\n0 4 0 0 1\n3 0 1 2\n";
+        std::fs::write(&path, text).unwrap();
+        let tall = |mesh: &Mesh| {
+            let reach = |c: usize| {
+                let of = mesh.vertices.iter().map(|v| v.at[c]);
+                of.clone().fold(f32::MIN, f32::max) - of.fold(f32::MAX, f32::min)
+            };
+            reach(1) > reach(2)
+        };
+        let mut app = Dudel {
+            doc: Document::new(96, 96),
+            ..Dudel::default()
+        };
+        app.model_view.wait = true;
+        app.open_model(path);
+        let ctx = egui::Context::default();
+        frame(&mut app, &ctx);
+        frame(&mut app, &ctx);
+        let model = |app: &Dudel| app.model_view.model.as_ref().unwrap().mesh.clone();
+        assert!(!tall(&model(&app)), "Z up until chosen");
+        app.place_model_layer();
+        app.flush_render_queue();
+        let lying = app.doc.layers[app.doc.active].model.clone().unwrap();
+
+        // Everything set in the window stays as it is.
+        app.model_view.camera.yaw = 0.3;
+        app.model_view.set_mode(Mode::Paint);
+        let layout = model(&app).uv_edges(None);
+        app.model_view.turn_up(Up::Y);
+        frame(&mut app, &ctx);
+        frame(&mut app, &ctx);
+        assert!(tall(&model(&app)));
+        assert_eq!(app.model_view.camera.yaw, 0.3);
+        assert!(app.model_view.painting(), "it can still be painted");
+        assert_eq!(model(&app).uv_edges(None), layout);
+        assert!(app.model_view.hits.is_some() && app.model_view.picture.is_some());
+        app.place_model_layer();
+        app.flush_render_queue();
+        let standing = app.doc.layers[app.doc.active].model.clone().unwrap();
+        assert_ne!(standing.model, lying.model);
+
+        // Both layers and the window come back the way they were.
+        let mut kept = app.doc.clone();
+        app.model_window_record(&mut kept);
+        let project = dir.path().join("sail.dudel");
+        crate::storage::save_project(&project, &kept).unwrap();
+        let mut opened = Dudel {
+            doc: crate::storage::load_project(&project).unwrap(),
+            ..Default::default()
+        };
+        assert!(tall(&opened.doc.models[&standing.model].mesh));
+        assert!(!tall(&opened.doc.models[&lying.model].mesh));
+        opened.model_view.wait = true;
+        opened.restore_model_window();
+        assert_eq!(opened.model_view.model.as_ref().unwrap().up, Some(Up::Y));
+        opened.model_view.turn_up(Up::Z);
+        frame(&mut opened, &ctx);
+        assert!(!tall(&model(&opened)));
+        // A format that says has nothing to choose.
+        app.model_view.show("ball.glb".into(), mesh::sphere(8));
+        app.model_view.turn_up(Up::Y);
+        assert!(app.model_view.turning.is_none());
     }
 
     #[test]

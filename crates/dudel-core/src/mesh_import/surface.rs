@@ -21,6 +21,7 @@ pub(super) fn push_flat(out: &mut Mesh, corners: [Vertex; 3]) {
 }
 
 /// Z-up, as printers and most sculpting tools have it, turned to Y-up.
+/// The artist can turn a model that was Y-up back (`Mesh::turn_up`).
 pub(super) fn stand_up(p: [f32; 3]) -> [f32; 3] {
     [p[0], p[2], -p[1]]
 }
