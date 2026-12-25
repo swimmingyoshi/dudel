@@ -227,6 +227,26 @@ first build much slower), and a lightly optimized debug build (one edit took
 4.5 minutes to rebuild). `scripts/Clean.ps1` lists what can be deleted from
 the build folders and removes it with `-Apply`.
 
+## Speed baseline
+
+`python scripts/speed_baseline.py record` measures what a dab costs on each
+kind of layer, and what drying costs, in a release build, and writes
+`benchmarks/speed-baseline.json`: the median and spread of seven repeats, with the
+version, commit and processor. That is the only file in `benchmarks/` that git
+keeps, so a slowdown shows as changed numbers in a diff. Record it with nothing
+else running, and always on the same computer.
+
+To check a change without replacing the baseline:
+
+```
+python scripts/speed_baseline.py record artifacts/speed-new.json
+python scripts/speed_baseline.py compare benchmarks/speed-baseline.json artifacts/speed-new.json
+```
+
+A case counts as slower or faster when its median moved by more than both
+spreads added together and by at least 5%. The comparison warns when the
+processors differ. CI does not run this: its machines are shared.
+
 ## Trying an update locally
 
 `cargo build --profile fast`, then `python scripts/local_release.py`, and start
