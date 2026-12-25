@@ -240,7 +240,7 @@ mod tests {
         assert!(beside(None, "paint.mtl", 100).is_none());
         // A path from another computer finds the file of that name.
         let mut files = Files::new(Some(&inner));
-        assert_eq!(files.find("C:\\Users\\me\\in it.mtl", 100).unwrap(), b"yy");
+        assert_eq!(files.find("D:\\models\\in it.mtl", 100).unwrap(), b"yy");
         assert!(files.find("../paint.mtl", 100).is_none());
     }
 

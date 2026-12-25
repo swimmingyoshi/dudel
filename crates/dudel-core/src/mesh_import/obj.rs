@@ -522,7 +522,7 @@ mod tests {
             dir.path().join("my paint.mtl"),
             "# made by hand\r\nnewmtl Skin Tone\r\n\tKd 0.8 0.8 0.8\r\n\
              \tmap_Kd -s 1 1 1 -o 0.5 0 -bm 0.2 my maps\\red skin.png\r\n\
-             newmtl Cloth\r\nmap_Kd C:\\Users\\someone\\Desktop\\cloth.png\r\nKd 0 0 0\r\n\
+             newmtl Cloth\r\nmap_Kd D:\\old project\\cloth.png\r\nKd 0 0 0\r\n\
              newmtl Gray\r\nKd 0.5\r\nnewmtl Gray\r\nKd 1 0 0\r\n\
              newmtl Lost\r\nKd 0 1 0\r\nmap_Kd gone.png\r\n",
         )
