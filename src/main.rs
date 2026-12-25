@@ -1255,11 +1255,13 @@ impl Dudel {
             .as_deref()
             .and_then(|p| p.file_stem())
             .map_or("Painting".into(), |s| s.to_string_lossy().into_owned());
+        let mut dialog = rfd::AsyncFileDialog::new().add_filter("Photoshop document", &["psd"]);
+        if effects == psd_export::Effects::Editable {
+            dialog = dialog.add_filter("Photoshop large document", &["psb"]);
+        }
         let dialog = self.dialog_in(
             locations::Kind::Exports,
-            rfd::AsyncFileDialog::new()
-                .add_filter("Photoshop document", &["psd"])
-                .set_file_name(format!("{name}.psd")),
+            dialog.set_file_name(format!("{name}.psd")),
         );
         self.ask_save_file(dialog, move |app, path| app.export_psd_to(path, effects));
     }

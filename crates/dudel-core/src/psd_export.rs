@@ -3,6 +3,7 @@
 //! Adjustment layers are written as Photoshop's own; layer effects as
 //! Photoshop layer styles or, by choice or where Photoshop cannot show them,
 //! as the layers they draw (Photoshop's Create Layers).
+//! PSB, the large document format, is the same file with wider lengths.
 use crate::{
     blend::BlendMode,
     document::{Document, Layer},
@@ -54,6 +55,49 @@ pub enum Effects {
     /// Drawn as layers, like Photoshop's Create Layers: the same look in
     /// apps that ignore layer styles, such as Live2D Cubism.
     AsLayers,
+}
+
+/// Which of Photoshop's two layered formats to write.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Format {
+    Psd,
+    /// Photoshop's large document format: the same layout with row counts of
+    /// 4 bytes and some lengths of 8.
+    Psb,
+}
+impl Format {
+    /// PSB for a .psb filename, PSD for any other.
+    pub fn of(path: &std::path::Path) -> Self {
+        if path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("psb"))
+        {
+            Self::Psb
+        } else {
+            Self::Psd
+        }
+    }
+    /// A length PSB widens to 8 bytes.
+    fn length(self, n: usize) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Psb => Ok((n as u64).to_be_bytes().to_vec()),
+            Self::Psd => match u32::try_from(n) {
+                Ok(n) => Ok(n.to_be_bytes().to_vec()),
+                Err(_) => {
+                    Err("This document is too large for a PSD file; export it as .psb".into())
+                }
+            },
+        }
+    }
+    /// The packed size of each row.
+    fn row_counts(self, counts: &[u16], out: &mut Vec<u8>) {
+        for c in counts {
+            match self {
+                Self::Psd => out.extend(c.to_be_bytes()),
+                Self::Psb => out.extend(u32::from(*c).to_be_bytes()),
+            }
+        }
+    }
 }
 
 /// Layer styles (`lfx2` blocks) by the layer that carries them.
@@ -213,10 +257,10 @@ fn planes(
     Ok(out)
 }
 /// A layer channel: RLE compression, row byte counts, then the rows.
-fn channel_data((counts, data): Plane) -> Vec<u8> {
-    let mut out = Vec::with_capacity(2 + counts.len() * 2 + data.len());
+fn channel_data((counts, data): Plane, format: Format) -> Vec<u8> {
+    let mut out = Vec::with_capacity(2 + counts.len() * 4 + data.len());
     out.extend(1u16.to_be_bytes());
-    counts.iter().for_each(|c| out.extend(c.to_be_bytes()));
+    format.row_counts(&counts, &mut out);
     out.extend(data);
     out
 }
@@ -273,6 +317,7 @@ impl Record<'_> {
         &self,
         [w, h]: [usize; 2],
         styles: &Styles,
+        format: Format,
         cancel: &AtomicBool,
     ) -> Result<(Vec<u8>, Vec<u8>), String> {
         let (layer, section) = (&*self.layer, self.section);
@@ -294,7 +339,7 @@ impl Record<'_> {
                 |y| layer.pixels.region(w, [left, top + y, right, top + y + 1]),
                 cancel,
             )?;
-            let mut rgba = rgba.into_iter().map(channel_data);
+            let mut rgba = rgba.into_iter().map(|plane| channel_data(plane, format));
             let [r, g, b, a] = std::array::from_fn(|_| rgba.next().unwrap());
             vec![(-1, a), (0, r), (1, g), (2, b)]
         };
@@ -315,7 +360,7 @@ impl Record<'_> {
                 },
                 cancel,
             )?;
-            channels.push((-2, channel_data(plane.into_iter().next().unwrap())));
+            channels.push((-2, channel_data(plane.into_iter().next().unwrap(), format)));
             mask_record.extend(rect(area));
             mask_record.push(coverage.default_value());
             // Bit 1: disabled. Bit 0 would place the mask relative to the layer.
@@ -326,7 +371,7 @@ impl Record<'_> {
         records.extend((channels.len() as u16).to_be_bytes());
         for (id, data) in &channels {
             records.extend(id.to_be_bytes());
-            records.extend((data.len() as u32).to_be_bytes());
+            records.extend(format.length(data.len())?);
         }
         records.extend(b"8BIM");
         records.extend(blend_key(layer.blend));
@@ -434,9 +479,19 @@ fn planes_parallel(
     Ok(out)
 }
 
+/// The complete PSD file; see `encode_as`.
+pub fn encode(doc: &Document, effects: Effects, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+    encode_as(doc, effects, Format::Psd, cancel)
+}
+
 /// The complete file. Every layer is written bottom first, each folder's
 /// end divider below its contents, as Photoshop does.
-pub fn encode(doc: &Document, effects: Effects, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+pub fn encode_as(
+    doc: &Document,
+    effects: Effects,
+    format: Format,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
     doc.validate()?;
     let (width, height) = (doc.width, doc.height);
     let stopped = || cancel.load(Ordering::Relaxed);
@@ -480,7 +535,7 @@ pub fn encode(doc: &Document, effects: Effects, cancel: &AtomicBool) -> Result<V
     let count = i16::try_from(list.len()).map_err(|_| "Too many layers for a PSD")?;
     // Layers are encoded in parallel, largest share of the time.
     let encoded = crate::parallel::run(list.len(), |i| {
-        list[i].encode([width, height], &styles, cancel)
+        list[i].encode([width, height], &styles, format, cancel)
     });
     let mut records = Vec::new();
     let mut channels = Vec::new();
@@ -495,8 +550,7 @@ pub fn encode(doc: &Document, effects: Effects, cancel: &AtomicBool) -> Result<V
     info.extend(records);
     info.extend(channels);
     info.extend(std::iter::repeat_n(0, (4 - info.len() % 4) % 4));
-    let too_large = || "This document is too large for a PSD file".to_string();
-    let info_len = u32::try_from(info.len()).map_err(|_| too_large())?;
+    let info_len = format.length(info.len())?;
     // The patterns layer styles paint with, which they name by id.
     let mut global = Vec::new();
     let patterns = crate::layer_effects::patterns_in(&doc.layers);
@@ -505,19 +559,21 @@ pub fn encode(doc: &Document, effects: Effects, cancel: &AtomicBool) -> Result<V
         global.extend(b"8BIMPatt");
         global.extend(
             u32::try_from(block.len())
-                .map_err(|_| too_large())?
+                .map_err(|_| "This document's patterns are too large for a Photoshop file")?
                 .to_be_bytes(),
         );
         global.extend(block);
     }
-    let layers_len = u32::try_from(global.len())
-        .ok()
-        .and_then(|g| info_len.checked_add(8)?.checked_add(g))
-        .ok_or_else(too_large)?;
+    // The layer list with its own length, the empty global mask, the rest.
+    let layers_len = format.length(info_len.len() + info.len() + 4 + global.len())?;
 
     let mut out = Vec::with_capacity(info.len() + composite.len() / 2);
     out.extend(b"8BPS");
-    out.extend(1u16.to_be_bytes());
+    out.extend(if format == Format::Psb {
+        [0, 2]
+    } else {
+        [0, 1]
+    });
     out.extend([0; 6]);
     out.extend(4u16.to_be_bytes());
     out.extend((height as u32).to_be_bytes());
@@ -538,8 +594,8 @@ pub fn encode(doc: &Document, effects: Effects, cancel: &AtomicBool) -> Result<V
     out.extend([0, 0]); // empty name, padded
     out.extend((resolution.len() as u32).to_be_bytes());
     out.extend(resolution);
-    out.extend(layers_len.to_be_bytes());
-    out.extend(info_len.to_be_bytes());
+    out.extend(layers_len);
+    out.extend(info_len);
     out.extend(info);
     out.extend(0u32.to_be_bytes()); // no global layer mask
     out.extend(global);
@@ -553,7 +609,7 @@ pub fn encode(doc: &Document, effects: Effects, cancel: &AtomicBool) -> Result<V
     )?;
     out.extend(1u16.to_be_bytes());
     for (counts, _) in &merged {
-        counts.iter().for_each(|c| out.extend(c.to_be_bytes()));
+        format.row_counts(counts, &mut out);
     }
     for (_, data) in merged {
         out.extend(data);
@@ -561,13 +617,14 @@ pub fn encode(doc: &Document, effects: Effects, cancel: &AtomicBool) -> Result<V
     Ok(out)
 }
 
+/// Write a PSD, or a PSB for a .psb filename.
 pub fn write(
     doc: &Document,
     effects: Effects,
     path: &std::path::Path,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    let bytes = encode(doc, effects, cancel)?;
+    let bytes = encode_as(doc, effects, Format::of(path), cancel)?;
     crate::storage::atomic_stream(path, |file| {
         crate::fill::check_cancel(Some(cancel))?;
         std::io::Write::write_all(file, &bytes).map_err(|e| e.to_string())
@@ -1028,5 +1085,188 @@ mod tests {
             back.layers[2].adjustment.as_ref().unwrap().settings(),
             Settings::HueSaturation { .. }
         ));
+    }
+
+    #[test]
+    fn psb_files_read_back_like_psd_ones() {
+        use crate::adjustment::{Adjustment, Settings};
+        use crate::layer_effects::{Effect, LayerEffect};
+        let (w, h) = (300, 40);
+        let mut doc = Document::new(w, h);
+        paint(&mut doc.layers[0], w, [0, 0, w, h], [250, 245, 230, 255]);
+        let mut ink = Layer::raster("Ink".into(), w, h);
+        for x in 0..200 {
+            let color = [x as u8, 200, (x * 7) as u8, 200];
+            paint(&mut ink, w, [40 + x, 5, 41 + x, 35], color);
+        }
+        ink.depth = 1;
+        ink.effects = ["Drop Shadow", "Pattern Overlay"]
+            .iter()
+            .filter_map(|p| Effect::preset(p))
+            .map(LayerEffect::new)
+            .collect();
+        let mut coverage = Mask::new(w, h, 255).unwrap();
+        for x in 0..w {
+            coverage.writer().set(x, 20, x as u8);
+        }
+        ink.mask = Some(LayerMask {
+            id: crate::document::LayerId::new(),
+            enabled: true,
+            linked: true,
+            coverage,
+        });
+        let folder = Layer::new_folder("Group".into());
+        let mut invert = Layer::raster("Invert".into(), w, h);
+        invert.adjustment = Some(Adjustment::new(Settings::Invert));
+        invert.opacity = 0.4;
+        doc.layers.extend([ink, folder, invert]);
+        doc.version = 2;
+        let cancel = AtomicBool::new(false);
+        let dir = tempfile::tempdir().unwrap();
+        let (psd, psb) = (dir.path().join("a.psd"), dir.path().join("a.PSB"));
+        write(&doc, Effects::Editable, &psd, &cancel).unwrap();
+        write(&doc, Effects::Editable, &psb, &cancel).unwrap();
+        let bytes = std::fs::read(&psb).unwrap();
+        assert_eq!(&bytes[..6], b"8BPS\0\x02");
+        let read = |path| crate::psd_import::import(path, &|| false).unwrap();
+        let (a, b) = (read(&psd), read(&psb));
+        assert_eq!((&a.notes, &a.details), (&b.notes, &b.details));
+        assert_eq!(b.document.layers.len(), 4);
+        for (a, b) in a.document.layers.iter().zip(&b.document.layers) {
+            assert_eq!(a.name, b.name);
+            assert_eq!(a.effects, b.effects);
+            assert_eq!(a.adjustment, b.adjustment);
+            assert_eq!(a.pixels.as_slice(), b.pixels.as_slice());
+            assert_eq!(a.mask.is_some(), b.mask.is_some());
+        }
+        assert_eq!(
+            a.document.composite_transparent(),
+            b.document.composite_transparent()
+        );
+        // The flattened image is Dudel's own rendering.
+        let saved = crate::psd_import::saved_composite(&psb).unwrap().document;
+        assert_eq!(saved.composite_transparent(), doc.composite_transparent());
+        // A file cut short is refused, unless only its flattened image,
+        // which layered import does not need, is missing.
+        for end in (0..bytes.len()).step_by(97) {
+            std::fs::write(&psb, &bytes[..end]).unwrap();
+            if let Ok(cut) = crate::psd_import::import(&psb, &|| false) {
+                let cut = cut.document;
+                assert_eq!(cut.layers.len(), 4, "{end}");
+                assert_eq!(
+                    cut.layers[1].pixels.as_slice(),
+                    b.document.layers[1].pixels.as_slice()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn color_lookups_survive_a_round_trip() {
+        use crate::adjustment::{Adjustment, Settings};
+        let side = 9usize;
+        let grid = (0..side.pow(3))
+            .map(|i| {
+                let at = [i / (side * side), i / side % side, i % side];
+                [at[1], at[2], at[0]].map(|v| (v * v * 1000) as u16)
+            })
+            .collect();
+        let lookup = crate::color_lookup::ColorLookup::new("Swap.cube", side, grid).unwrap();
+        let mut doc = Document::new(4, 4);
+        paint(&mut doc.layers[0], 4, [0, 0, 4, 4], [200, 100, 50, 255]);
+        let mut layer = Layer::raster("Look".into(), 4, 4);
+        layer.adjustment = Some(Adjustment::new(Settings::ColorLookup(lookup)));
+        layer.opacity = 0.6;
+        doc.layers.push(layer);
+        assert_ne!(
+            doc.composite()[..3],
+            [200, 100, 50],
+            "the table must do something"
+        );
+        for format in [Format::Psd, Format::Psb] {
+            let cancel = AtomicBool::new(false);
+            let bytes = encode_as(&doc, Effects::Editable, format, &cancel).unwrap();
+            let back = import(&bytes);
+            assert!(back.notes.is_empty(), "{:?}", back.notes);
+            let back = back.document;
+            assert_eq!(back.layers[1].adjustment, doc.layers[1].adjustment);
+            assert_eq!(back.composite(), doc.composite());
+            // Damage inside the layer block falls back or fails; no panic.
+            let at = bytes.windows(4).position(|w| w == b"clrL").unwrap();
+            for offset in (0..400).step_by(3) {
+                let mut damaged = bytes.clone();
+                damaged[at + offset] ^= 0xff;
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("damaged.psd");
+                std::fs::write(&path, damaged).unwrap();
+                let _ = crate::psd_import::import(&path, &|| false);
+            }
+        }
+    }
+
+    /// The PSD writer shares its code with PSB; a PSD must stay as it was
+    /// before PSB existed, byte for byte.
+    // Windows only: elsewhere the math library may round a level differently.
+    #[cfg(windows)]
+    #[test]
+    fn psd_bytes_and_their_import_are_unchanged() {
+        use crate::adjustment::{Adjustment, Settings};
+        use crate::layer_effects::{Effect, LayerEffect};
+        let (w, h) = (90, 70);
+        let mut doc = Document::new(w, h);
+        paint(&mut doc.layers[0], w, [0, 0, w, h], [250, 245, 230, 255]);
+        let mut ink = Layer::raster("Ink ✒".into(), w, h);
+        for i in 0..40 {
+            let color = [
+                (i * 6) as u8,
+                200 - i as u8,
+                (i * i) as u8,
+                90 + i as u8 * 4,
+            ];
+            paint(&mut ink, w, [20 + i, 10, 21 + i, 60], color);
+        }
+        ink.depth = 1;
+        ink.fill = 0.5;
+        ink.effects = ["Drop Shadow", "Stroke", "Pattern Overlay"]
+            .iter()
+            .filter_map(|p| Effect::preset(p))
+            .map(LayerEffect::new)
+            .collect();
+        let mut coverage = Mask::new(w, h, 255).unwrap();
+        for x in 0..w {
+            coverage.writer().set(x, 30, x as u8);
+        }
+        ink.mask = Some(LayerMask {
+            id: crate::document::LayerId::new(),
+            enabled: true,
+            linked: false,
+            coverage,
+        });
+        let mut folder = Layer::new_folder("Group".into());
+        folder.blend = BlendMode::PassThrough;
+        let mut hue = Layer::raster("Hue".into(), w, h);
+        hue.adjustment = Some(Adjustment::new(Settings::HueSaturation {
+            colorize: None,
+            master: [20.0, -30.0, 10.0],
+            ranges: vec![([15.0, 45.0, 75.0, 105.0], [10.0, 20.0, -5.0])],
+        }));
+        doc.layers.extend([ink, folder, hue]);
+        doc.version = 2;
+        doc.validate().unwrap();
+        let hash = |bytes: &[u8]| {
+            bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3)
+            })
+        };
+        let bytes = encode(&doc, Effects::Editable, &AtomicBool::new(false)).unwrap();
+        let back = import(&bytes).document;
+        assert_eq!(
+            [
+                bytes.len() as u64,
+                hash(&bytes),
+                hash(&back.composite_transparent())
+            ],
+            [22955, 7730829899198661565, 17964225529753350442]
+        );
     }
 }

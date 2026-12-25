@@ -29,6 +29,7 @@ pub(crate) enum ExportKind {
     },
     Psd {
         effects: crate::psd_export::Effects,
+        format: crate::psd_export::Format,
     },
     /// An .aseprite file (`aseprite_export`).
     Aseprite,
@@ -47,7 +48,10 @@ impl ExportKind {
                 image::ImageFormat::Bmp => "BMP",
                 _ => "GIF",
             },
-            Self::Psd { .. } => "PSD",
+            Self::Psd { format, .. } => match format {
+                crate::psd_export::Format::Psd => "PSD",
+                crate::psd_export::Format::Psb => "PSB",
+            },
             Self::Aseprite => "Aseprite sprite",
             Self::Package => "Project package",
             Self::Animation(_) => "Animation",
@@ -84,7 +88,10 @@ pub(crate) fn destination(path: &Path) -> Result<(), String> {
     destination_of(path, "png", b"\x89PNG\r\n\x1a\n", "PNG")
 }
 fn psd_destination(path: &Path) -> Result<(), String> {
-    destination_of(path, "psd", b"8BPS", "PSD")
+    match crate::psd_export::Format::of(path) {
+        crate::psd_export::Format::Psd => destination_of(path, "psd", b"8BPS", "PSD"),
+        crate::psd_export::Format::Psb => destination_of(path, "psb", b"8BPS", "PSB"),
+    }
 }
 /// An .aseprite or .ase name, and a file there that is empty or an Aseprite
 /// file (its magic number follows the file size).
@@ -377,7 +384,8 @@ impl Dudel {
             self.status = format!("Export failed: {error}");
             return;
         }
-        self.export_snapshot_or_queue(path, ExportKind::Psd { effects });
+        let format = crate::psd_export::Format::of(&path);
+        self.export_snapshot_or_queue(path, ExportKind::Psd { effects, format });
     }
     pub(crate) fn export_aseprite_to(&mut self, path: PathBuf) {
         if let Err(error) = aseprite_destination(&path) {
@@ -462,7 +470,7 @@ impl Dudel {
                     crate::animation_export::write(document, path, settings, cancel)
                 },
             ),
-            ExportKind::Psd { effects } => {
+            ExportKind::Psd { effects, .. } => {
                 let note = crate::psd_export::notes(&document, effects).join(" ");
                 self.start_export_worker(
                     path,
@@ -886,6 +894,17 @@ mod tests {
         finish_export(&mut app);
         assert!(app.status.starts_with("PSD exported"), "{}", app.status);
         let back = crate::psd_import::import(&psd, &|| false).unwrap().document;
+        assert_eq!(back.composite(), expected.composite());
+
+        // A .psb filename makes it Photoshop's large document format.
+        let large = dir.path().join("painting.psb");
+        app.export_psd_to(large.clone(), crate::psd_export::Effects::Editable);
+        finish_export(&mut app);
+        assert!(app.status.starts_with("PSB exported"), "{}", app.status);
+        assert_eq!(&std::fs::read(&large).unwrap()[..6], b"8BPS\0\x02");
+        let back = crate::psd_import::import(&large, &|| false)
+            .unwrap()
+            .document;
         assert_eq!(back.composite(), expected.composite());
 
         // So does Aseprite export.

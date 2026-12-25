@@ -745,6 +745,8 @@ fn layers(
     let gray = matches!(mode, ColorMode::Gray);
     // Per-layer notes of one kind become one line naming the layers.
     let mut grouped = Grouped::default();
+    // Room the project format has for color tables, in bytes.
+    let mut table_budget = crate::color_lookup::MAX_SAVED;
     for _ in 0..count {
         check(cancel)?;
         let rect = info.rect()?;
@@ -867,6 +869,7 @@ fn layers(
         // Effects in the newest form present: lmfx, then lfx2, then lfxs.
         let mut effects: [Option<crate::layer_effects::Effects>; 3] = Default::default();
         let mut legacy_effects = false;
+        let mut knockout = false;
         while extra.0.len() >= 12 {
             if extra.take(4)? != b"8BIM" {
                 return Err("Unsupported PSD additional-info signature".into());
@@ -965,7 +968,8 @@ fn layers(
                 // The pre-CS effects block, which Photoshop still writes next
                 // to the descriptor form.
                 b"lrFX" => legacy_effects = true,
-                b"infx" | b"knko" if value.u8()? == 0 => {}
+                b"infx" if value.u8()? == 0 => {}
+                b"knko" => knockout = value.u8()? != 0,
                 b"lyid" | b"lclr" | b"lnsr" | b"shmd" | b"fxrp" | b"lyvr" => {}
                 // Artboards become folders clipped to their area.
                 b"artb" | b"artd" | b"abdd" => {
@@ -1013,7 +1017,16 @@ fn layers(
             return Err("PSD shape stroke without a shape needs the saved composite".into());
         }
         // Shape layers are drawn from their path and fill, not their pixels.
-        let adjustment = adjustment.or(legacy_brightness);
+        let mut adjustment = adjustment.or(legacy_brightness);
+        if let Some(crate::adjustment::Settings::ColorLookup(lookup)) = &adjustment {
+            match table_budget.checked_sub(lookup.saved_len()) {
+                Some(left) => table_budget = left,
+                None => {
+                    adjustment = None;
+                    unsupported = Some("too many color lookup tables".into());
+                }
+            }
+        }
         // CMYK adjustments name CMYK channels (curves channel 1 is cyan) and
         // usually define the picture; Dudel's adjustments act on RGB.
         if matches!(colors.mode, ColorMode::Cmyk) && (adjustment.is_some() || unsupported.is_some())
@@ -1037,6 +1050,22 @@ fn layers(
             && !dropped
         {
             return Err("PSD layer pixels are marked irrelevant to its appearance".into());
+        }
+        if knockout {
+            // Knockout shows through reduced fill, blend modes and effects.
+            // An ordinary layer without them covers what it would knock out.
+            if group != 0
+                || layer.adjustment.is_some()
+                || layer.blend != crate::blend::BlendMode::Normal
+                || fill != 255
+                || !effects.list.is_empty()
+            {
+                return Err("PSD layer feature knko needs the saved composite".into());
+            }
+            grouped.add(
+                "Knockout left out (it changes nothing on these layers as they are)".into(),
+                &layer.name,
+            );
         }
         if fill != 255 {
             if fill_differs(layer.blend) {
@@ -3223,5 +3252,42 @@ mod tests {
             )
             .is_err()
         );
+    }
+    #[test]
+    fn knockout_is_accepted_only_where_it_changes_nothing() {
+        let file = |keys: &'static [_], blend: &[u8; 4]| {
+            let mut ink = raster("Ink", 0, [10, 20, 30, 120], false);
+            ink.keys = keys;
+            ink.blend = *blend;
+            let paper = raster("Paper", 0, [250, 250, 250, 255], false);
+            let mut file = layer_file(&[paper, ink]);
+            file.extend([0, 0, 1, 2, 3, 4, 5, 6]);
+            parse(&file, &|| false).unwrap()
+        };
+        let plain = file(&[], b"norm");
+        type Keys = &'static [(&'static [u8; 4], &'static [u8])];
+        let (shallow, deep): (Keys, Keys) =
+            (&[(b"knko", &[1, 0, 0, 0])], &[(b"knko", &[2, 0, 0, 0])]);
+        for keys in [shallow, deep] {
+            let layered = file(keys, b"norm");
+            assert_eq!(layered.document.layers.len(), 2);
+            assert_eq!(layered.document.composite(), plain.document.composite());
+            assert!(
+                layered
+                    .notes
+                    .iter()
+                    .any(|n| n.contains("Knockout left out"))
+            );
+            // With a blend mode or reduced fill it would show: flattened.
+            let blended = file(keys, b"mul ");
+            assert_eq!(blended.document.layers.len(), 1);
+            assert!(blended.notes.iter().any(|n| n.contains("knko")));
+        }
+        let faded = file(
+            &[(b"knko", &[1, 0, 0, 0]), (b"iOpa", &[128, 0, 0, 0])],
+            b"norm",
+        );
+        assert_eq!(faded.document.layers.len(), 1);
+        assert!(!plain.notes.iter().any(|n| n.contains("Knockout")));
     }
 }

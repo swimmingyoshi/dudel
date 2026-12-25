@@ -5,7 +5,9 @@ use std::io::{Read, Write};
 
 pub const MAGIC: &[u8] = b"DUDL\x03\r\n";
 /// Room for every entry's metadata with its longest (4096-byte) name.
-const METADATA_LIMIT: usize = 16 * 1024 * 1024;
+/// Room for many color lookup tables of 1 to 2 MiB each. Builds up to 0.8.5
+/// read 16 MiB; they refuse projects with such tables anyway.
+const METADATA_LIMIT: usize = 64 * 1024 * 1024;
 #[derive(Serialize)]
 struct Metadata<'a> {
     version: u32,
@@ -136,7 +138,7 @@ pub fn metadata(doc: &Document) -> Result<Vec<u8>, String> {
     };
     let data = serde_json::to_vec(&metadata).map_err(|e| e.to_string())?;
     if data.len() > METADATA_LIMIT {
-        return Err("Project metadata exceeds 16 MiB".into());
+        return Err("Project metadata exceeds 64 MiB".into());
     }
     Ok(data)
 }
