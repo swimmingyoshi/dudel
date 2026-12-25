@@ -99,7 +99,10 @@ text-only paste. On Linux `take_paste` is hard-wired to `false`.
 
 - [x] `.desktop` file (`StartupWMClass=dudel`) and per-user `install.sh`.
 - [x] Dudel icon, installed for the launcher by `install.sh`.
-- [ ] `.dudel` file association; Dudel has no command-line option to open a project yet.
+- [x] `.dudel` file association: `install.sh` adds the `application/x-dudel` type
+      (`scripts/linux/dudel-mime.xml`) and makes Dudel its program; `dudel PROJECT...`
+      opens the projects it is given.
+- [ ] Try that association in real file managers (Nautilus, Dolphin, Thunar).
 - [x] Linux release archive: `scripts/package_linux.py` makes the tarball (AppImage or Flatpak later).
 - [x] `scripts/verify.sh` equivalent of `Verify.ps1`; hosted baseline passes on `aca86c0`.
 - [x] Ubuntu 24.04 workflow (fmt, test, clippy, build and X11 startup); hosted baseline passes.

@@ -9,6 +9,8 @@
 __pycache__/
 
 # Local measurement output. Evidence worth keeping goes to the project's
-# archive, not this repository.
-/benchmarks/
+# archive, not this repository. The one exception is the speed recording that
+# scripts/speed_baseline.py compares against.
+/benchmarks/*
+!/benchmarks/speed-baseline.json
 /shell/thumbnails/target

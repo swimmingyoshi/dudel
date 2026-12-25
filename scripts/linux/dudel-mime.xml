@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-dudel">
+    <comment>Dudel project</comment>
+    <icon name="dudel"/>
+    <!-- "DUDL", a version byte, then CR LF. The oldest projects are plain JSON
+         without this header; the file name identifies those. -->
+    <magic priority="50">
+      <match type="string" offset="0" value="DUDL">
+        <match type="string" offset="5" value="\r\n"/>
+      </match>
+    </magic>
+    <glob pattern="*.dudel"/>
+  </mime-type>
+</mime-info>

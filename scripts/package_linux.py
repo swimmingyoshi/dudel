@@ -24,6 +24,13 @@ TARGET = "x86_64-unknown-linux-gnu"
 DOCUMENTS = ("RELEASE_NOTES.md", "docs/QUICK_START.md", "docs/FORMAT_SUPPORT.md", "docs/EXPORT_OPTIONS.md",
              "docs/CREATOR_FEATURES.md", "docs/PLUGIN_DEVELOPMENT.md", "docs/DISTRIBUTION.md", "docs/dev/LINUX_PORT.md")
 
+# The README and what install.sh needs beside the executable, as (path here, name in the package).
+INSTALL_FILES = (("scripts/linux/RELEASE_README.md", "README.md"),
+                 ("scripts/linux/dudel.desktop", "dudel.desktop"),
+                 ("scripts/linux/dudel-mime.xml", "dudel-mime.xml"),
+                 ("scripts/linux/install.sh", "install.sh"),
+                 ("src/app_icon/dudel.png", "dudel.png"))
+
 
 def run(*command):
     # rstrip: the first `git status --porcelain` line can begin with a meaningful space.
@@ -108,11 +115,8 @@ def package(glibc):
     python = sys.executable
     subprocess.run([python, "scripts/check_public_tree.py", "--binary", str(executable)], cwd=REPOSITORY, check=True)
 
-    linux = REPOSITORY / "scripts" / "linux"
-    shutil.copy2(linux / "RELEASE_README.md", stage / "README.md")
-    shutil.copy2(linux / "dudel.desktop", stage)
-    shutil.copy2(linux / "install.sh", stage)
-    shutil.copy2(REPOSITORY / "src" / "app_icon" / "dudel.png", stage)
+    for source, installed in INSTALL_FILES:
+        shutil.copy2(REPOSITORY / source, stage / installed)
     for document in DOCUMENTS:
         # Keep repository paths so links between documents still work.
         (stage / document).parent.mkdir(parents=True, exist_ok=True)

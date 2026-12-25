@@ -6,7 +6,7 @@ decision. `BUILD.json` identifies this package, and [the Linux port](docs/dev/LI
 lists what has and has not been checked.
 
 Extract the archive, then run `./dudel` from the folder, or run `./install.sh` to
-add it to your launcher. `./install.sh --uninstall` removes it again and keeps your
+add it to your launcher and open `.dudel` files with a double-click. `./install.sh --uninstall` removes it again and keeps your
 projects and preferences. Start with the [quick start](docs/QUICK_START.md) for drawing,
 layers, saving and PNG export.
 
@@ -23,8 +23,10 @@ pen acts as a mouse with fixed pressure. See View > Tablet input for diagnostics
 ## Known gaps
 
 - Physical tablet use, multi-monitor setups and most distributions remain untested.
-- There is no Dudel icon yet, so the launcher shows a generic graphics icon.
-- `.dudel` files are not associated with Dudel; open them from inside the app.
+- Opening `.dudel` files from a file manager needs `./install.sh`, and still has to be
+  tried on real desktops. If a double-click does nothing, install `shared-mime-info`
+  and `desktop-file-utils`, then run `./install.sh` again. `./dudel PROJECT.dudel` in a
+  terminal works without them.
 - File manager previews of `.dudel` files are Windows-only.
 
 Save editable artwork as `.dudel` and export PNG for sharing. Read

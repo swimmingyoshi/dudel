@@ -959,6 +959,12 @@ pub fn moved_relief(
 mod look {
     use super::*;
 
+    /// One timing for `scripts/speed_baseline.py`, which reads these lines
+    /// and nothing else that the measurements print.
+    fn speed(case: &str, ms: f64) {
+        eprintln!("speed\t{case}\t{ms:.4}");
+    }
+
     #[test]
     #[ignore = "prints drying timings for review"]
     fn drying_cost() {
@@ -1000,6 +1006,9 @@ mod look {
                 writing += start.elapsed().as_secs_f64() * 100.0;
             }
             eprintln!("{kind:?}: {planning:.1} ms to plan a step, {writing:.1} ms to write it");
+            let surface = kind.map_or("plain layer", |_| "watercolor layer");
+            speed(&format!("drying/{surface}/plan a step"), planning);
+            speed(&format!("drying/{surface}/write a step"), writing);
         }
     }
     /// What one dab of a large brush costs on each kind of surface.
@@ -1124,7 +1133,7 @@ mod look {
             let expand = start.elapsed().as_secs_f64() * 1000.0;
             let start = std::time::Instant::now();
             let mut steps = 0;
-            while !doc.wet.is_empty() && steps < 400 {
+            while !doc.wet.is_empty() && steps < 30 {
                 crate::wet::dry_step(&mut doc);
                 steps += 1;
             }
@@ -1139,6 +1148,23 @@ mod look {
                 },
                 dry / f64::from(steps.max(1)),
             );
+            speed(
+                &format!("painting/{name}/one dab"),
+                paint / f64::from(count.max(1)),
+            );
+            // Only painted relief gives this work to do; the other cases take
+            // microseconds, which is noise.
+            let relief = doc.layers[0].material.as_ref();
+            let relief = relief.and_then(|material| material.relief.as_ref());
+            if relief.is_some_and(|relief| relief.painted_bounds().is_some()) {
+                speed(&format!("painting/{name}/expand for display"), expand);
+            }
+            if steps > 0 {
+                speed(
+                    &format!("painting/{name}/drying step"),
+                    dry / f64::from(steps),
+                );
+            }
         }
     }
 }
