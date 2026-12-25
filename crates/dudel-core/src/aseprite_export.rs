@@ -357,18 +357,15 @@ impl Track {
 }
 
 /// Add frame `frame`'s `nodes` to `tracks`, matching each to a layer of the
-/// same name and kind at or above the last one matched, else adding one.
+/// same name and kind above the last one matched, else adding one: a frame
+/// with its own layer order gets extra layers rather than the wrong order.
 fn merge(tracks: &mut Vec<Track>, nodes: Vec<Node>, frame: usize) {
     let mut cursor = 0;
     for node in nodes {
         let fits = |t: &Track| {
             t.name == node.layer.name && t.group == node.layer.folder && t.seen != Some(frame)
         };
-        let found = tracks[cursor..]
-            .iter()
-            .position(fits)
-            .map(|p| p + cursor)
-            .or_else(|| tracks[..cursor].iter().position(fits));
+        let found = tracks[cursor..].iter().position(fits).map(|p| p + cursor);
         let index = found.unwrap_or_else(|| {
             tracks.insert(cursor, Track::new(&node.layer));
             cursor
