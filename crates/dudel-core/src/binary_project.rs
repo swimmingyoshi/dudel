@@ -72,6 +72,8 @@ struct LayerMetadata<'a> {
     /// Material settings; a thick paint relief follows in the trailer.
     #[serde(skip_serializing_if = "Option::is_none")]
     material: Option<&'a crate::material::Settings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    panels: Option<&'a crate::panel_page::Page>,
     #[serde(skip_serializing_if = "is_one")]
     hold: u16,
     pixels: [u8; 0],
@@ -125,6 +127,7 @@ pub fn metadata(doc: &Document) -> Result<Vec<u8>, String> {
                 text: layer.text.as_ref(),
                 model: layer.model.as_ref(),
                 material: layer.material.as_ref().map(|m| &m.settings),
+                panels: layer.panels.as_deref(),
                 hold: layer.hold,
                 pixels: [],
             })

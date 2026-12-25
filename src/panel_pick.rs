@@ -1,7 +1,9 @@
 //! The Pointer picks a comic panel: a tap inside one selects a layer in its
-//! folder, so moving between panels needs no trip to the layer list.
+//! folder, so moving between panels needs no trip to the layer list. Its Cut
+//! and Merge modes change the panels of a finished page.
 use crate::document::LayerId;
 use crate::{Dudel, egui, tools::Tool};
+use dudel_core::panel_page::{self, Change};
 use std::collections::HashMap;
 
 /// Screen points a press may wander and still be a tap; more is a pan.
@@ -16,6 +18,10 @@ pub(crate) struct PanelPick {
     /// The folder a tap opened. The next tap closes it, or a page of panels
     /// would fill the layer list.
     opened: Option<LayerId>,
+    /// What a Pointer drag does to the panels, until turned off.
+    mode: Option<Change>,
+    /// That drag, in canvas pixels.
+    drag: Option<[egui::Pos2; 2]>,
 }
 
 impl Dudel {
@@ -45,6 +51,172 @@ impl Dudel {
     }
     pub(crate) fn cancel_panel_tap(&mut self) {
         self.panel_pick.press = None;
+        self.panel_pick.drag = None;
+    }
+    /// The panel change Pointer drags make now, if any.
+    pub(crate) fn panel_mode(&self) -> Option<Change> {
+        self.panel_pick
+            .mode
+            .filter(|_| self.tool == Tool::Pointer && self.affine_preview.is_none())
+    }
+    /// Turn a panel change on, with the Pointer, or off again.
+    pub(crate) fn toggle_panel_mode(&mut self, change: Change) {
+        if self.panel_mode() == Some(change) {
+            self.end_panel_mode();
+            return;
+        }
+        if let Some(blocker) = panel_page::blocker(&self.doc) {
+            self.status = blocker.into();
+            return;
+        }
+        self.select_tool(Tool::Pointer);
+        self.panel_pick.mode = Some(change);
+        self.status = match change {
+            Change::Cut => "Drag a line across a panel to cut it in two; Esc when done",
+            Change::Merge => "Drag from one panel into the next to merge them; Esc when done",
+        }
+        .into();
+    }
+    pub(crate) fn end_panel_mode(&mut self) {
+        self.panel_pick.mode = None;
+        self.panel_pick.drag = None;
+    }
+    /// Esc: let go of the drag, or else leave the mode. False if neither.
+    pub(crate) fn escape_panel_mode(&mut self) -> bool {
+        if self.panel_pick.drag.take().is_some() {
+            self.status = "Panels unchanged".into();
+            return true;
+        }
+        let on = self.panel_mode().is_some();
+        if on {
+            self.end_panel_mode();
+            self.status = "Done changing panels".into();
+        }
+        on
+    }
+    /// Follow a drag that cuts or merges panels; true when it took the input.
+    pub(crate) fn panel_edit_packet(
+        &mut self,
+        at: egui::Pos2,
+        start: bool,
+        end: bool,
+        allowed: bool,
+    ) -> bool {
+        let Some(change) = self.panel_mode() else {
+            self.panel_pick.drag = None;
+            return false;
+        };
+        if start {
+            self.panel_pick.drag = allowed.then_some([at, at]);
+        }
+        let Some(drag) = &mut self.panel_pick.drag else {
+            return allowed;
+        };
+        drag[1] = at;
+        if !end {
+            return true;
+        }
+        let [from, to] = drag.map(|p| [f64::from(p.x), f64::from(p.y)]);
+        self.panel_pick.drag = None;
+        self.finish_layer_rename(true);
+        self.close_input_gestures();
+        self.dispatch_document_edit(
+            crate::document_edits::Edit::EditPanels { change, from, to },
+            match change {
+                Change::Cut => "Cut the panel in two",
+                Change::Merge => "Merged the panels",
+            },
+            "Panels unchanged",
+        );
+        true
+    }
+    /// The line being dragged, and the panels it would leave.
+    pub(crate) fn paint_panel_edit(&self, painter: &egui::Painter, view: crate::view::View) {
+        let (Some(change), Some([from, to])) = (self.panel_mode(), self.panel_pick.drag) else {
+            return;
+        };
+        let Some(page) = panel_page::current(&self.doc) else {
+            return;
+        };
+        let [a, b] = [from, to].map(|p| [f64::from(p.x), f64::from(p.y)]);
+        let result = match change {
+            Change::Cut => page.cut(a, b).ok().map(|(_, halves)| halves.to_vec()),
+            Change::Merge => match (page.panel_at(a), page.panel_at(b)) {
+                (Some(a), Some(b)) if a != b => page.merged(a, b).ok().map(|whole| vec![whole]),
+                _ => None,
+            },
+        };
+        let accent = painter.ctx().style().visuals.selection.bg_fill;
+        for panel in result.iter().flatten() {
+            let points: Vec<_> = panel
+                .iter()
+                .map(|&[x, y]| view.to_screen(egui::pos2(x as f32, y as f32)))
+                .collect();
+            painter.add(egui::Shape::convex_polygon(
+                points,
+                accent.gamma_multiply(0.25),
+                egui::Stroke::new(2.0_f32, accent),
+            ));
+        }
+        // Gray while letting go here would change nothing.
+        let line = if result.is_some() {
+            accent
+        } else {
+            egui::Color32::from_gray(150)
+        };
+        let ends = [from, to].map(|p| view.to_screen(p));
+        for (width, color) in [(5.0_f32, egui::Color32::WHITE), (2.5_f32, line)] {
+            painter.line_segment(ends, egui::Stroke::new(width, color));
+        }
+        for end in ends {
+            painter.circle(
+                end,
+                4.0,
+                line,
+                egui::Stroke::new(1.5_f32, egui::Color32::WHITE),
+            );
+        }
+    }
+    /// The Pointer panel's row for a page with comic panels.
+    pub(crate) fn panel_edit_ui(&mut self, ui: &mut egui::Ui) {
+        if panel_page::page_layer(&self.doc).is_none() {
+            return;
+        }
+        let blocker = panel_page::blocker(&self.doc);
+        let mode = self.panel_mode();
+        ui.horizontal(|ui| {
+            ui.label("Comic panels");
+            for (change, name, what) in [
+                (
+                    Change::Cut,
+                    "Cut",
+                    "Drag a line across a panel to cut it in two",
+                ),
+                (
+                    Change::Merge,
+                    "Merge",
+                    "Drag from one panel into the next to make them one",
+                ),
+            ] {
+                let button = egui::Button::new(name).selected(mode == Some(change));
+                let response = ui
+                    .add_enabled(blocker.is_none(), button)
+                    .on_hover_text(what)
+                    .on_disabled_hover_text(blocker.unwrap_or_default());
+                if response.clicked() {
+                    self.toggle_panel_mode(change);
+                }
+            }
+        });
+        match mode {
+            Some(Change::Cut) => {
+                ui.weak("Drag a line across a panel. Esc when done.");
+            }
+            Some(Change::Merge) => {
+                ui.weak("Drag from one panel into the next. Esc when done.");
+            }
+            None => {}
+        }
     }
     /// Select a layer in the folder of the panel at a canvas point.
     fn pick_panel(&mut self, at: [usize; 2]) {

@@ -655,6 +655,7 @@ impl Dudel {
     /// while drawing.
     fn pointer_panel_ui(&mut self, ui: &mut egui::Ui) {
         self.picked_lines_ui(ui);
+        self.panel_edit_ui(ui);
         let model = self.active_model_layer().is_some();
         if self
             .doc

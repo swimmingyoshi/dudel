@@ -692,6 +692,10 @@ impl Dudel {
             self.command_menu_item(ui, crate::commands::Action::MakeFlats);
             self.command_menu_item(ui, crate::commands::Action::MakeFlatsVisible);
             self.command_menu_item(ui, crate::commands::Action::ComicPanels);
+            if dudel_core::panel_page::page_layer(&self.doc).is_some() {
+                self.command_menu_item(ui, crate::commands::Action::CutPanel);
+                self.command_menu_item(ui, crate::commands::Action::MergePanels);
+            }
             if menu_item(
                 ui,
                 if self.reference_layers.active.is_some() {

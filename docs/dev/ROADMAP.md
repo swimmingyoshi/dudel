@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 2026-12-24, with 0.8.5. This replaces the earlier plan
+Updated 2026-12-25, after 0.8.5. This replaces the earlier plan
 files; their history is kept in the project's archive.
 
 ## Direction
@@ -8,6 +8,36 @@ files; their history is kept in the project's archive.
 Dudel aims to be a dependable everyday drawing app for pen tablets: the tools
 artists use constantly, a clear interface and artwork that is never lost. Breadth
 of format support and features matters less than polish and reliability.
+
+## Next: toward 0.9
+
+A proposal (2026-12-25), to be reordered as testers report.
+
+Needs a decision from the owner:
+
+- [ ] Code signing, with signed update records, so new users don't meet a
+      SmartScreen warning.
+- [ ] A beta channel in Check for updates, and three to five testers on other
+      tablets (open since 0.3), one of them with a touch screen.
+
+Needs a before-and-after comparison, so strokes keep their look
+([backlog](ENGINEERING_BACKLOG.md) §7 and §8):
+
+- [ ] Dab stamps for big wet brushes.
+- [ ] Sleeping tiles while paint dries.
+- [ ] Smaller display updates for pixel strokes.
+
+Ready to build:
+
+- [ ] Comic panels: move a border or gap on a finished page, and change the
+      border's width and color.
+- [ ] A small prepared wet-paint sheet on the Welcome window.
+- [ ] A recorded speed baseline, so a slowdown shows in a diff.
+
+Since 0.8.5, for the next release: 3D model import, Photoshop brush
+dynamics, color lookup layers and PSB export, older gradients, Aseprite
+tilemaps, slanted, foldered, cut and merged comic panels, joined balloons,
+merging flats, and a grid guide. Each has its section below.
 
 ## 0.3: ready for outside testers
 
@@ -626,8 +656,16 @@ are in [UI_BRANCH.md](UI_BRANCH.md).
       panel under it (or its topmost paintable one) and opens the folder,
       closing the one the previous tap opened. No undo step. Any folder with
       an unlinked mask counts as a panel.
-- [ ] Not yet: splitting or merging a panel after it is
-      made, and editable (vector) borders.
+- [x] **Cut and merge panels on a finished page** (2026-12-25,
+      `panel_page.rs`): the borders layer keeps its panels' outlines
+      (`Layer::panels`, ignored by older versions), any convex shape. A
+      Pointer drag cuts a panel at any angle or merges two whose joined
+      outline covers no other panel. Only pixels the change touches are
+      repainted, so drawing on the borders survives. A panel's folder is
+      found by its mask; art crossing a cut is copied to both halves.
+- [ ] Not yet: changing panels after the canvas was resized or the borders
+      were moved, pages made before the record existed, moving a border or
+      gap on the page, and changing border width or color afterwards.
 
 ## 3D model import (2026-12-25)
 
@@ -649,8 +687,7 @@ These wait for tester feedback or for a reason to do them:
 - Code signing.
 - Color management for print work.
 - Plugin manager: version ordering and updates; a stable panel widget list.
-- Texture node graphs, image papers, asset packs and document access for
-  plugins: proposal in [EXTENSIBILITY_PLAN.md](EXTENSIBILITY_PLAN.md).
+- Asset packs and document access for plugins: proposal in [EXTENSIBILITY_PLAN.md](EXTENSIBILITY_PLAN.md).
   Its first part, paper and material presets, canvas templates and preset
   files, is built (2026-12-03); texture graphs for tips, grains and papers
   followed (2026-12-18, [TEXTURE_GRAPH_PLAN.md](TEXTURE_GRAPH_PLAN.md)).

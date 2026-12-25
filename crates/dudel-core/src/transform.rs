@@ -430,6 +430,7 @@ impl Document {
         self.layers[lower].vector = None;
         self.layers[lower].text = None;
         self.layers[lower].model = None;
+        self.layers[lower].panels = None;
         self.layers.remove(upper);
         self.active = lower;
         Ok(())
