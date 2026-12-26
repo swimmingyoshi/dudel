@@ -487,8 +487,10 @@ Measured with a 200 px brush on a 3000 x 2000 canvas, release build
       reads and writes a tile at a time (section 1, big brushes).
 - [ ] **Pigment mixing** is the remaining cost on watercolor and thick paint
       layers (`pigment::mix`: 16 bands per mix, behind a 4096-slot cache).
-- [ ] **`blend_brush::capture`** now copies in row bands across cores but
-      still asks for each pixel; read rows from the layer's tiles instead.
+      Since 2026-12-25 the sRGB encoding and each color's own spectrum are
+      looked up, to the same bytes; a wet dab there still goes pixel by pixel.
+- [x] **`blend_brush::capture`** copies in row bands across cores and reads
+      whole runs from the layer's tiles (2026-12-25).
 - [ ] **Affine relief follow** still scans the whole canvas.
 - [x] **A recorded baseline** (2026-12-25). `scripts/speed_baseline.py record`
       repeats `painting_cost` and `drying_cost` in a release build and writes
@@ -686,6 +688,14 @@ Per dab, 300 px (pump, µs; last commit → now): Watercolor wash 3081 →
       that would have moved a tiny amount later may stay; on watercolor
       layers rims form late, so those tiles may need to stay awake while
       their water is uneven.
+- [x] **Same pixels, less work** (2026-12-25). Wet dabs mix up to 32 pixels
+      at once (`wet_row.rs`), rounding no longer calls the library, the blur
+      is read back by table and only where the paint is wet, and a tip's
+      solid middle works out its delivery once. Old and new engine
+      alternating on the same dabs, 300 px, median of 60: wash 4.5 to 3.1 ms,
+      flat wet tip 2.9 to 1.8 ms, wash on watercolor 9.9 to 7.7 ms, on thick
+      paint 13.1 to 10.5 ms. All 18 cases came out the same to the bit, water
+      included.
 - [ ] **Dab stamps.** Coverage (the tip's shape at every pixel) is still
       300–650 µs of a 300 px dab and is the same shape dab after dab when
       size and angle do not change. Keep the last stamp per (size, angle,

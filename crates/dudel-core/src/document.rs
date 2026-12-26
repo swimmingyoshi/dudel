@@ -15,6 +15,17 @@ pub fn water_lift(strength: f32, load: f32) -> f32 {
     strength.clamp(0.0, 1.0) * clear * WATER_LIFT
 }
 
+/// `v.round().clamp(0.0, 255.0) as u8`, to the bit, without the library
+/// call `round` is on the processors we build for: painting rounds several
+/// values for every pixel of every dab.
+#[inline(always)]
+pub fn round_byte(v: f32) -> u8 {
+    let v = v.clamp(0.0, 255.0);
+    let whole = v as i32;
+    // The fraction is exact, so halves go up just as `round` sends them.
+    (whole + i32::from(v - whole as f32 >= 0.5)) as u8
+}
+
 /// Lay paint over paint that is still wet, mixing the two as pigments.
 pub fn paint_pigment(pixel: &mut [u8], a: f32, color: [u8; 3], alpha_locked: bool) {
     if a <= 0.0 {
@@ -29,7 +40,7 @@ pub fn paint_pigment(pixel: &mut [u8], a: f32, color: [u8; 3], alpha_locked: boo
     let share = if alpha_locked { a } else { a / new_a };
     let mixed = crate::pigment::mix([pixel[0], pixel[1], pixel[2]], color, share);
     pixel[..3].copy_from_slice(&mixed);
-    pixel[3] = (new_a * 255.0).round() as u8;
+    pixel[3] = round_byte(new_a * 255.0);
 }
 
 /// A transparent wash of `color`, `a` strong, over dry paint: where paint
@@ -53,9 +64,9 @@ pub fn paint_glaze(pixel: &mut [u8], a: f32, color: [u8; 3], alpha_locked: bool)
     for c in 0..3 {
         let value =
             (old_a * f32::from(filtered[c]) + a * (1.0 - old_a) * f32::from(color[c])) / new_a;
-        pixel[c] = value.round().clamp(0.0, 255.0) as u8;
+        pixel[c] = round_byte(value);
     }
-    pixel[3] = (new_a * 255.0).round() as u8;
+    pixel[3] = round_byte(new_a * 255.0);
 }
 
 pub fn paint_pixel(pixels: &mut [u8], a: f32, color: [u8; 3], erase: bool, alpha_locked: bool) {
@@ -67,19 +78,19 @@ pub fn paint_pixel(pixels: &mut [u8], a: f32, color: [u8; 3], erase: bool, alpha
             return;
         }
         for (c, value) in color.iter().enumerate() {
-            pixels[c] = (*value as f32 * a + pixels[c] as f32 * (1.0 - a)).round() as u8;
+            pixels[c] = round_byte(*value as f32 * a + pixels[c] as f32 * (1.0 - a));
         }
     } else if erase {
-        pixels[3] = (pixels[3] as f32 * (1.0 - a)).round() as u8;
+        pixels[3] = round_byte(pixels[3] as f32 * (1.0 - a));
     } else {
         let old_a = pixels[3] as f32 / 255.0;
         let new_a = a + old_a * (1.0 - a);
         if new_a > 0.0 {
             for (c, value) in color.iter().enumerate() {
-                pixels[c] = ((*value as f32 * a + pixels[c] as f32 * old_a * (1.0 - a)) / new_a)
-                    .round() as u8;
+                pixels[c] =
+                    round_byte((*value as f32 * a + pixels[c] as f32 * old_a * (1.0 - a)) / new_a);
             }
-            pixels[3] = (new_a * 255.0).round() as u8;
+            pixels[3] = round_byte(new_a * 255.0);
         }
     }
 }

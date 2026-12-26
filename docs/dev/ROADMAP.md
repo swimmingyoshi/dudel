@@ -23,7 +23,10 @@ Needs a decision from the owner:
 Needs a before-and-after comparison, so strokes keep their look
 ([backlog](ENGINEERING_BACKLOG.md) §7 and §8):
 
-- [ ] Dab stamps for big wet brushes.
+- [x] Big wet brushes: a dab is worked out about 1.5 times as fast (1.3
+      times on watercolor and thick paint), with the same pixels. Dab stamps
+      would go further but change strokes slightly, so they wait until
+      someone reports lag.
 - [x] Faster drying: big washes are worked out 2.5 to 3.5 times as fast,
       with the same pixels, so tiles need not sleep (which would change the
       look).

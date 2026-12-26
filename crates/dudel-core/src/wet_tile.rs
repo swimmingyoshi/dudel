@@ -69,22 +69,27 @@ fn each(value: impl Fn(usize) -> f32) -> Row {
 
 /// `yes` or `no`, chosen by mask: an `if` between two loads becomes a jump.
 #[inline(always)]
-fn pick(first: bool, yes: f32, no: f32) -> f32 {
+pub(crate) fn pick(first: bool, yes: f32, no: f32) -> f32 {
     let mask = u32::from(first).wrapping_neg();
     f32::from_bits(yes.to_bits() & mask | no.to_bits() & !mask)
 }
 
 /// Added to a small number this leaves its nearest whole number in the low
 /// bits.
-const WHOLE: f32 = 8_388_608.0;
+pub(crate) const WHOLE: f32 = 8_388_608.0;
 
 /// Limit to 0 to 255 and round, halves up as `f32::round` does.
 #[inline(always)]
 fn byte(value: f32) -> u32 {
+    (whole(value) + WHOLE).to_bits() & 255
+}
+
+/// `byte`, still as a number.
+#[inline(always)]
+pub(crate) fn whole(value: f32) -> f32 {
     let value = limit(value);
     let near = (value + WHOLE) - WHOLE;
-    let near = near + if value - near >= 0.5 { 1.0 } else { 0.0 };
-    (near + WHOLE).to_bits() & 255
+    near + if value - near >= 0.5 { 1.0 } else { 0.0 }
 }
 
 #[inline(always)]

@@ -4,13 +4,51 @@
 //! thread, mostly blending. Each band owns its rows of the layer's tiles and
 //! of the stroke's coverage blocks, so bands blend without sharing anything;
 //! every pixel still gets exactly the arithmetic of the row-by-row path.
-use crate::{pixels::Pixels, stroke_buffer::StrokeBuffer};
+use crate::{
+    pixels::Pixels,
+    stroke_buffer::{PixelState, StrokeBuffer},
+};
 
 /// Rows per band: one stroke-buffer block high, dividing the tile side.
-const BAND: usize = 32;
+pub(crate) const BAND: usize = 32;
 
 /// A band's alpha and ceiling per pixel, and which blocks it paints.
 type Coverage = (Vec<(f32, f32)>, Vec<bool>);
+
+/// Up to 32 neighboring pixels of a row, all in one coverage block, where a
+/// dab may paint.
+pub(crate) struct Run<'a> {
+    /// The first pixel.
+    pub(crate) x: usize,
+    pub(crate) y: usize,
+    /// The dab's alpha and coverage ceiling at each pixel; it paints where
+    /// the alpha is above zero.
+    pub(crate) values: &'a [(f32, f32)],
+    pub(crate) states: &'a mut [PixelState],
+    pub(crate) pixels: &'a mut [u8],
+    /// One value to hand back per pixel; empty when nothing collects them.
+    pub(crate) returned: &'a mut [f32],
+}
+
+impl Run<'_> {
+    /// Run `change(x, y, alpha, ceiling, stroke state, pixel)` for every
+    /// pixel the dab covers, keeping what it returns.
+    pub(crate) fn each(
+        &mut self,
+        change: impl Fn(usize, usize, f32, f32, &mut PixelState, &mut [u8]) -> f32,
+    ) {
+        for (i, (a, ceiling)) in self.values.iter().copied().enumerate() {
+            if a <= 0.0 {
+                continue;
+            }
+            let pixel = &mut self.pixels[i * 4..i * 4 + 4];
+            let value = change(self.x + i, self.y, a, ceiling, &mut self.states[i], pixel);
+            if let Some(returned) = self.returned.get_mut(i) {
+                *returned = value;
+            }
+        }
+    }
+}
 
 /// Whether a dab area of `width` x `height` pixels is worth splitting.
 pub fn worthwhile(width: usize, height: usize) -> bool {
@@ -83,33 +121,26 @@ pub fn paint(
     erase: bool,
     alpha_locked: bool,
 ) {
-    apply(
-        pixels,
-        buffer,
-        layer,
-        drawn,
-        false,
-        |_, _, a, ceiling, entry, pixel| {
+    apply(pixels, buffer, layer, drawn, false, |run| {
+        run.each(|_, _, a, ceiling, entry, pixel| {
             let a = crate::stroke_buffer::accumulate(entry, pixel, a, ceiling);
             crate::document::paint_pixel(pixel, a, color, erase, alpha_locked);
             0.0
-        },
-    );
+        });
+    });
 }
 
-/// Run `change(x, y, alpha, ceiling, stroke state, pixel)` for every pixel
-/// the dab covers, in bands across cores. With `collect`, what each call
-/// returns comes back band by band from the top, one value per pixel of the
+/// Run `change` over the pixels the dab covers, a `Run` at a time, in bands
+/// across cores. With `collect`, what it hands back comes back band by band from the top, one value per pixel of the
 /// dab's area, row by row (zero where the dab paints nothing); otherwise
 /// the bands come back empty.
-pub fn apply(
+pub(crate) fn apply(
     pixels: &mut Pixels,
     buffer: &mut StrokeBuffer,
     layer: usize,
     drawn: &Drawn,
     collect: bool,
-    change: impl Fn(usize, usize, f32, f32, &mut crate::stroke_buffer::PixelState, &mut [u8]) -> f32
-    + Sync,
+    change: impl Fn(&mut Run) + Sync,
 ) -> Vec<Vec<f32>> {
     let rect = drawn.rect;
     let [left, top, right, bottom] = rect;
@@ -144,22 +175,27 @@ pub fn apply(
         let values = &drawn.bands[i].0;
         let mut returned = vec![0.0; if collect { values.len() } else { 0 }];
         for (row, y) in band_rows(rect, bands.start + i).enumerate() {
-            for x in left..right {
-                let (a, ceiling) = values[row * width + x - left];
-                if a <= 0.0 {
+            for (column, touched) in drawn.bands[i].1.iter().enumerate() {
+                if !touched {
                     continue;
                 }
-                let entry = &mut block_row[x / BAND - blocks.start]
-                    .as_mut()
-                    .expect("coverage block made for painted pixel")[(y % BAND) * BAND + x % BAND];
+                let block = blocks.start + column;
+                let (x, end) = ((block * BAND).max(left), ((block + 1) * BAND).min(right));
+                let at = row * width + x - left..row * width + end - left;
+                let first = (y % BAND) * BAND + x % BAND;
                 let offset = ((y % BAND) * side + x % side) * 4;
-                let pixel = &mut tile_row[x / side - tiles.start]
-                    .as_mut()
-                    .expect("tile made for painted pixel")[offset..offset + 4];
-                let value = change(x, y, a, ceiling, entry, pixel);
-                if collect {
-                    returned[row * width + x - left] = value;
-                }
+                change(&mut Run {
+                    x,
+                    y,
+                    values: &values[at.clone()],
+                    states: &mut block_row[column]
+                        .as_mut()
+                        .expect("coverage block made for painted pixel")[first..first + end - x],
+                    pixels: &mut tile_row[x / side - tiles.start]
+                        .as_mut()
+                        .expect("tile made for painted pixel")[offset..offset + (end - x) * 4],
+                    returned: if collect { &mut returned[at] } else { &mut [] },
+                });
             }
         }
         returned

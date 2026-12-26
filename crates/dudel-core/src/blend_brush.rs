@@ -29,6 +29,10 @@ pub struct Scratch {
     /// `c * cell..`), so they do not shift as the dab moves; the ones on
     /// the border may reach past `rect`.
     grid: [usize; 4],
+    /// For each column and each row of `rect` of a coarse copy: the two
+    /// cells it lies between and how far it is from the first.
+    across: Vec<(usize, usize, f32)>,
+    down: Vec<(usize, usize, f32)>,
     /// One value per cell of `grid`, row by row.
     values: Vec<[f32; 4]>,
     /// The area blurred along its rows, on the way to blurring its columns.
@@ -120,6 +124,24 @@ impl Scratch {
             rect[2].div_ceil(cell),
             rect[3].div_ceil(cell),
         ];
+        self.across.clear();
+        self.down.clear();
+        if cell > 1 {
+            // 2 and 4 have exact reciprocals.
+            let per_pixel = 1.0 / cell as f32;
+            let between = |v: usize, first: usize, end: usize| {
+                let count = end - first;
+                let f = ((v as f32 + 0.5) * per_pixel - 0.5 - first as f32)
+                    .clamp(0.0, (count - 1) as f32);
+                let low = f as usize;
+                (low, (low + 1).min(count - 1), f - low as f32)
+            };
+            let grid = self.grid;
+            self.across
+                .extend((rect[0]..rect[2]).map(|x| between(x, grid[0], grid[2])));
+            self.down
+                .extend((rect[1]..rect[3]).map(|y| between(y, grid[1], grid[3])));
+        }
     }
 }
 
@@ -163,14 +185,13 @@ pub fn blur_radius(radius: f32) -> usize {
     (radius * 0.25).round().clamp(1.0, 24.0) as usize
 }
 
+#[inline(always)]
 fn premultiply(p: [u8; 4]) -> [f32; 4] {
-    let a = f32::from(p[3]) / 255.0;
-    [
-        f32::from(p[0]) / 255.0 * a,
-        f32::from(p[1]) / 255.0 * a,
-        f32::from(p[2]) / 255.0 * a,
-        a,
-    ]
+    // Four alike divisions and products, which run as one of each.
+    let v = p.map(|v| f32::from(v) / 255.0);
+    let a = v[3];
+    let by = [a, a, a, 1.0];
+    [v[0] * by[0], v[1] * by[1], v[2] * by[2], v[3] * by[3]]
 }
 
 /// Rows per band when a large copy is made or blurred across cores.
@@ -181,13 +202,33 @@ fn large(w: usize, h: usize) -> bool {
     w * h >= 1 << 14 && h > BAND
 }
 
-/// Copy the area a dab can read: its bounds, widened by how far it reaches.
-/// Blur then softens the copy. A large area is copied in row bands across
-/// cores. For a wide blur the copy is of cell averages (`coarse`).
+/// `capture_rows` from a function of single pixels.
 #[allow(clippy::too_many_arguments)]
 pub fn capture(
     scratch: &mut Scratch,
     read: impl Fn(usize, usize) -> [u8; 4] + Sync,
+    size: [usize; 2],
+    bounds: [i32; 4],
+    blend: Blend,
+    smear: [f32; 2],
+    radius: f32,
+) {
+    let read_row = |y: usize, left: usize, row: &mut [[u8; 4]]| {
+        for (i, pixel) in row.iter_mut().enumerate() {
+            *pixel = read(left + i, y);
+        }
+    };
+    capture_rows(scratch, read_row, size, bounds, blend, smear, radius);
+}
+
+/// Copy the area a dab can read: its bounds, widened by how far it reaches.
+/// Blur then softens the copy. A large area is copied in row bands across
+/// cores. For a wide blur the copy is of cell averages (`coarse`).
+/// `read_row(y, left, row)` fills `row` with the pixels from (`left`, `y`).
+#[allow(clippy::too_many_arguments)]
+pub fn capture_rows(
+    scratch: &mut Scratch,
+    read_row: impl Fn(usize, usize, &mut [[u8; 4]]) + Sync,
     [width, height]: [usize; 2],
     bounds: [i32; 4],
     blend: Blend,
@@ -227,30 +268,41 @@ pub fn capture(
     scratch.values.resize(w * h, [0.0; 4]);
     // Rows of cells from row `first` on.
     let copy = |rows: &mut [[f32; 4]], first: usize| {
+        let mut pixels = vec![[0u8; 4]; rect[2] - rect[0]];
         for (row, values) in rows.chunks_exact_mut(w).enumerate() {
             let y = (first + row) * cell;
-            for (column, value) in values.iter_mut().enumerate() {
-                let x = (grid[0] + column) * cell;
-                if cell == 1 {
-                    *value = premultiply(read(x, y));
-                    continue;
+            if cell == 1 {
+                read_row(y, rect[0], &mut pixels);
+                for (value, pixel) in values.iter_mut().zip(&pixels) {
+                    *value = premultiply(*pixel);
                 }
-                // The average of the cell's pixels inside the copy.
-                let (xs, ys) = (
-                    x.max(rect[0])..(x + cell).min(rect[2]),
-                    y.max(rect[1])..(y + cell).min(rect[3]),
-                );
-                let count = (xs.len() * ys.len()) as f32;
-                let mut sum = [0.0f32; 4];
-                for y in ys {
-                    for x in xs.clone() {
-                        let pixel = premultiply(read(x, y));
+                continue;
+            }
+            // The average of each cell's pixels inside the copy, summed a
+            // row of pixels at a time: each cell still adds its own pixels
+            // from left to right, top to bottom.
+            let ys = y.max(rect[1])..(y + cell).min(rect[3]);
+            values.fill([0.0; 4]);
+            // The first cell may start left of the copy.
+            let lead = ((grid[0] + 1) * cell).min(rect[2]) - rect[0];
+            for y in ys.clone() {
+                read_row(y, rect[0], &mut pixels);
+                let (start, rest) = pixels.split_at(lead);
+                let cells = std::iter::once(start).chain(rest.chunks(cell));
+                for (sum, pixels) in values.iter_mut().zip(cells) {
+                    for pixel in pixels {
+                        let pixel = premultiply(*pixel);
                         for c in 0..4 {
                             sum[c] += pixel[c];
                         }
                     }
                 }
-                *value = sum.map(|v| v / count);
+            }
+            for (column, value) in values.iter_mut().enumerate() {
+                let x = (grid[0] + column) * cell;
+                let across = (x + cell).min(rect[2]) - x.max(rect[0]);
+                let count = (across * ys.len()) as f32;
+                *value = value.map(|v| v / count);
             }
         }
     };
@@ -438,15 +490,9 @@ impl Scratch {
     /// The value at pixel (`x`, `y`) of a coarse copy, read between the
     /// four cells around it. A cell's value belongs to its center.
     fn between_cells(&self, x: usize, y: usize) -> [f32; 4] {
-        let grid = self.grid;
-        let (w, h) = (grid[2] - grid[0], grid[3] - grid[1]);
-        // 2 and 4 have exact reciprocals.
-        let per_pixel = 1.0 / self.cell as f32;
-        let fx = ((x as f32 + 0.5) * per_pixel - 0.5 - grid[0] as f32).clamp(0.0, (w - 1) as f32);
-        let fy = ((y as f32 + 0.5) * per_pixel - 0.5 - grid[1] as f32).clamp(0.0, (h - 1) as f32);
-        let (x0, y0) = (fx as usize, fy as usize);
-        let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
-        let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+        let w = self.grid[2] - self.grid[0];
+        let (x0, x1, tx) = self.across[x - self.rect[0]];
+        let (y0, y1, ty) = self.down[y - self.rect[1]];
         let value = |x: usize, y: usize| self.values[y * w + x];
         let (a, b, c, d) = (value(x0, y0), value(x1, y0), value(x0, y1), value(x1, y1));
         let mut out = [0.0; 4];
@@ -675,7 +721,7 @@ pub fn mix(pixel: &mut [u8], source: [f32; 4], amount: f32, alpha_locked: bool, 
     if pigment && current[3] > 0.0 && source[3] > 0.0 && out[3] > 0.0 {
         // The share of the result that comes from the source, as paint.
         let share = (source[3] * amount / out[3]).clamp(0.0, 1.0);
-        let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        let byte = |v: f32| crate::document::round_byte(v * 255.0);
         let from = [pixel[0], pixel[1], pixel[2]];
         let to = [0, 1, 2].map(|c| byte(source[c] / source[3]));
         let mixed = crate::pigment::mix(from, to, share);
@@ -688,7 +734,7 @@ pub fn mix(pixel: &mut [u8], source: [f32; 4], amount: f32, alpha_locked: bool, 
     } else {
         out[3]
     };
-    let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+    let byte = |v: f32| crate::document::round_byte(v * 255.0);
     if out[3] * 255.0 < 0.5 {
         // Fully clear: keep the hidden color, as erasing does.
         if !alpha_locked {

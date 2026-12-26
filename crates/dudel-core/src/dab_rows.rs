@@ -15,7 +15,7 @@
 use crate::brush::Brush;
 use crate::dab_bands::Drawn;
 use crate::document::{
-    DabRaster, Document, Layer, paint_glaze, paint_pigment, paint_pixel, water_lift,
+    DabRaster, Document, Layer, paint_glaze, paint_pigment, paint_pixel, round_byte, water_lift,
 };
 use crate::material::Kind;
 use crate::paint_target::Target;
@@ -34,6 +34,21 @@ struct Coverage<'a> {
     )>,
     paper_response: f32,
     selection_mask: Option<&'a crate::selection_mask::Mask>,
+    /// What the tip's full strength becomes for a dab that stands for
+    /// several (`DabRaster::held`): the same for all of a tip's solid
+    /// middle, and costly to work out.
+    steady: Option<(f32, f32)>,
+}
+
+/// `Coverage::steady` for a dab.
+fn steady_delivery(raster: &DabRaster, brush: &Brush) -> Option<(f32, f32)> {
+    let ratio = raster.held?;
+    let mut a = raster.opacity;
+    if raster.interval_ratio.is_some() {
+        a = brush.opacity * raster.flow_lookup.as_ref()?.evaluate(1.0);
+    }
+    let from = a / brush.opacity;
+    Some((from, crate::brush_edge::compensated_delivery(from, ratio)))
 }
 
 impl Coverage<'_> {
@@ -136,7 +151,12 @@ impl Coverage<'_> {
         // After the paper, so each of the dabs this one stands for
         // would have met the same tooth.
         if let Some(ratio) = raster.held {
-            a = brush.opacity * crate::brush_edge::compensated_delivery(a / brush.opacity, ratio);
+            let delivery = a / brush.opacity;
+            a = brush.opacity
+                * match self.steady {
+                    Some((from, to)) if from == delivery => to,
+                    _ => crate::brush_edge::compensated_delivery(delivery, ratio),
+                };
         }
         if a <= 0.0 {
             return None;
@@ -533,6 +553,7 @@ impl Document {
             paper,
             paper_response,
             selection_mask: self.selection_mask.as_ref(),
+            steady: steady_delivery(raster, brush),
         };
         let coverage_at = |px: i32, py: i32| coverage.at(px, py);
         // Over the whole dab, for Heal's color match: the bands below hold
@@ -781,15 +802,30 @@ fn blend_rows(
             Some(sample) => sample.at(px, py),
             None => target.read(layer, width, px, py),
         };
-        crate::blend_brush::capture(
-            &mut scratch,
-            read,
-            pass.size,
-            [raster.left, raster.top, raster.right, raster.bottom],
-            brush.blend,
-            raster.smear,
-            radius,
-        );
+        let bounds = [raster.left, raster.top, raster.right, raster.bottom];
+        if sample.is_none() && target.is_raster() {
+            // The layer's own pixels, whole runs of a tile at a time.
+            let pixels = &layer.pixels;
+            crate::blend_brush::capture_rows(
+                &mut scratch,
+                |y, left, row| pixels.read_row(width, y, left, row),
+                pass.size,
+                bounds,
+                brush.blend,
+                raster.smear,
+                radius,
+            );
+        } else {
+            crate::blend_brush::capture(
+                &mut scratch,
+                read,
+                pass.size,
+                bounds,
+                brush.blend,
+                raster.smear,
+                radius,
+            );
+        }
         if brush.blend == crate::brush::Blend::Heal {
             scratch.measure_heal(
                 raster.smear,
@@ -850,81 +886,98 @@ fn blend_rows(
         }
         let (left, top) = (left as usize, top as usize);
         let load = raster.pigment;
+        // Colors that mix as plain color go a run of pixels at a time.
+        let plain_wet = (wet && !pigment && !glazing).then_some(crate::wet_row::WetDab {
+            color,
+            load,
+            wetness: raster.wetness,
+            alpha_locked,
+        });
         let timed = crate::stage_timer::scope(crate::stage_timer::Stage::Blend);
-        let left_water = crate::dab_bands::apply(
-            &mut layer.pixels,
-            buffer,
-            active,
-            drawn,
-            watering,
-            |px, py, a, ceiling, entry, pixel| {
-                let damp = damp
-                    .get((py - top) * span + (px - left))
-                    .copied()
-                    .unwrap_or(0.0);
-                if entry.1 < 0.0 {
-                    // Dry paint the stroke reaches first glazes.
-                    let glazes = glazing && wet && pixel[3] > 0 && damp <= 0.0;
-                    *entry = (
-                        (&*pixel).try_into().unwrap(),
-                        if glazes { 0.0 } else { NOT_GLAZED },
-                    );
+        let left_water =
+            crate::dab_bands::apply(&mut layer.pixels, buffer, active, drawn, watering, |run| {
+                if let Some(plain) = &plain_wet {
+                    let damp = if damp.is_empty() {
+                        &[][..]
+                    } else {
+                        let from = (run.y - top) * span + (run.x - left);
+                        &damp[from..from + run.values.len()]
+                    };
+                    let y = run.y;
+                    if plain.paint(run, damp, |x| {
+                        scratch.source(brush.blend, raster.smear, x, y)
+                    }) {
+                        return;
+                    }
                 }
-                if liquify {
-                    let source =
-                        scratch.warped(brush.warp, raster.position, raster.smear, a, px, py);
-                    crate::blend_brush::mix(pixel, source, 1.0, alpha_locked, false);
-                    return 0.0;
-                }
-                if cloning {
-                    if scratch.clone_reaches(raster.smear, pass.size, px, py) {
-                        let mut source = scratch.source(brush.blend, raster.smear, px, py);
-                        if healing {
-                            source = scratch.healed(source, px, py);
-                        }
-                        crate::blend_brush::mix(
-                            pixel,
-                            source,
-                            clone_amount(a, ceiling, brush.opacity),
-                            alpha_locked,
-                            false,
+                run.each(|px, py, a, ceiling, entry, pixel| {
+                    let damp = damp
+                        .get((py - top) * span + (px - left))
+                        .copied()
+                        .unwrap_or(0.0);
+                    if entry.1 < 0.0 {
+                        // Dry paint the stroke reaches first glazes.
+                        let glazes = glazing && wet && pixel[3] > 0 && damp <= 0.0;
+                        *entry = (
+                            (&*pixel).try_into().unwrap(),
+                            if glazes { 0.0 } else { NOT_GLAZED },
                         );
                     }
-                    return 0.0;
-                }
-                let source = scratch.source(brush.blend, raster.smear, px, py);
-                if !wet {
-                    crate::blend_brush::mix(pixel, source, a, alpha_locked, pigment);
-                    return 0.0;
-                }
-                let strength = a / ceiling.max(f32::MIN_POSITIVE);
-                if entry.1 <= 1.0 {
-                    glaze_dry_paint(entry, pixel, a * load, color, alpha_locked);
-                    return strength.min(1.0) * raster.wetness;
-                }
-                // Only wet paint mixes, so only there does it matter.
-                let held = if damp > 0.0 { held(px, py) } else { 1.0 };
-                if damp > 0.0 {
-                    crate::blend_brush::mix(
-                        pixel,
-                        source,
-                        (damp * strength).min(1.0) * 0.7 * held,
-                        alpha_locked,
-                        pigment,
-                    );
-                }
-                if load < 1.0 && !alpha_locked {
-                    let lift = water_lift(strength, load);
-                    pixel[3] = (f32::from(pixel[3]) * (1.0 - lift)).round() as u8;
-                }
-                if pigment && damp > 0.0 && pixel[3] > 0 {
-                    paint_pigment(pixel, a * load * held, color, alpha_locked);
-                } else {
-                    paint_pixel(pixel, a * load, color, false, alpha_locked);
-                }
-                strength.min(1.0) * raster.wetness
-            },
-        );
+                    if liquify {
+                        let source =
+                            scratch.warped(brush.warp, raster.position, raster.smear, a, px, py);
+                        crate::blend_brush::mix(pixel, source, 1.0, alpha_locked, false);
+                        return 0.0;
+                    }
+                    if cloning {
+                        if scratch.clone_reaches(raster.smear, pass.size, px, py) {
+                            let mut source = scratch.source(brush.blend, raster.smear, px, py);
+                            if healing {
+                                source = scratch.healed(source, px, py);
+                            }
+                            crate::blend_brush::mix(
+                                pixel,
+                                source,
+                                clone_amount(a, ceiling, brush.opacity),
+                                alpha_locked,
+                                false,
+                            );
+                        }
+                        return 0.0;
+                    }
+                    if !wet {
+                        let source = scratch.source(brush.blend, raster.smear, px, py);
+                        crate::blend_brush::mix(pixel, source, a, alpha_locked, pigment);
+                        return 0.0;
+                    }
+                    let strength = a / ceiling.max(f32::MIN_POSITIVE);
+                    if entry.1 <= 1.0 {
+                        glaze_dry_paint(entry, pixel, a * load, color, alpha_locked);
+                        return strength.min(1.0) * raster.wetness;
+                    }
+                    // Only wet paint mixes, so only there does it matter.
+                    let held = if damp > 0.0 { held(px, py) } else { 1.0 };
+                    if damp > 0.0 {
+                        crate::blend_brush::mix(
+                            pixel,
+                            scratch.source(brush.blend, raster.smear, px, py),
+                            (damp * strength).min(1.0) * 0.7 * held,
+                            alpha_locked,
+                            pigment,
+                        );
+                    }
+                    if load < 1.0 && !alpha_locked {
+                        let lift = water_lift(strength, load);
+                        pixel[3] = round_byte(f32::from(pixel[3]) * (1.0 - lift));
+                    }
+                    if pigment && damp > 0.0 && pixel[3] > 0 {
+                        paint_pigment(pixel, a * load * held, color, alpha_locked);
+                    } else {
+                        paint_pixel(pixel, a * load, color, false, alpha_locked);
+                    }
+                    strength.min(1.0) * raster.wetness
+                });
+            });
         drop(timed);
         let _timed = crate::stage_timer::scope(crate::stage_timer::Stage::WaterWrite);
         let rows = left_water.iter().flat_map(|band| band.chunks_exact(span));
@@ -999,7 +1052,7 @@ fn blend_rows(
                     // Clear water lifts a little of what is there.
                     if load < 1.0 && !alpha_locked {
                         let lift = water_lift(strength, load);
-                        pixel[3] = (f32::from(pixel[3]) * (1.0 - lift)).round() as u8;
+                        pixel[3] = round_byte(f32::from(pixel[3]) * (1.0 - lift));
                     }
                     if pigment && damp > 0.0 && pixel[3] > 0 {
                         paint_pigment(pixel, a * load * held, color, alpha_locked);

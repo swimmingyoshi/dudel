@@ -118,15 +118,53 @@ fn linear(byte: u8) -> f32 {
     })[usize::from(byte)]
 }
 
-/// Linear light to an sRGB byte.
+/// Linear light to an sRGB byte: `encode_exact`, looked up. The formula's
+/// power is most of what a mix costs.
 fn encode(v: f32) -> u8 {
+    const BUCKETS: usize = 4096;
+    /// For each byte the smallest value that gives it, and the byte at the
+    /// start of each of 4096 even steps from 0 to 1.
+    struct Table {
+        from: [f32; 257],
+        start: Vec<u8>,
+    }
+    static TABLE: OnceLock<Table> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut from = [f32::INFINITY; 257];
+        from[0] = 0.0;
+        for (byte, from) in from.iter_mut().enumerate().take(256).skip(1) {
+            let (mut low, mut high) = (0, 1.0f32.to_bits());
+            while low + 1 < high {
+                let middle = low.midpoint(high);
+                if usize::from(encode_exact(f32::from_bits(middle))) >= byte {
+                    high = middle;
+                } else {
+                    low = middle;
+                }
+            }
+            *from = f32::from_bits(high);
+        }
+        let start = (0..=BUCKETS)
+            .map(|i| encode_exact(i as f32 / BUCKETS as f32))
+            .collect();
+        Table { from, start }
+    });
+    let v = v.clamp(0.0, 1.0);
+    let mut byte = usize::from(table.start[(v * BUCKETS as f32) as usize]);
+    while v >= table.from[byte + 1] {
+        byte += 1;
+    }
+    byte as u8
+}
+
+fn encode_exact(v: f32) -> u8 {
     let v = v.clamp(0.0, 1.0);
     let s = if v <= 0.003_130_8 {
         12.92 * v
     } else {
         1.055 * v.powf(1.0 / 2.4) - 0.055
     };
-    (s * 255.0).round() as u8
+    crate::document::round_byte(s * 255.0)
 }
 
 fn spectrum(model: &Model, [r, g, b]: [f32; 3]) -> [f32; BANDS] {
@@ -254,25 +292,66 @@ fn compute_glaze(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     std::array::from_fn(|c| encode(out[c] * pass(c) + (la[c] - pa[c]) * (1.0 - t + t * lb[c])))
 }
 
-fn compute(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+/// What mixing needs to know of one color.
+#[derive(Clone, Copy)]
+struct Paint {
+    light: [f32; 3],
+    /// How strongly it tints, before its share.
+    weight: f32,
+    /// Absorption over scattering per band.
+    ks: [f32; BANDS],
+    /// The model's own idea of the color.
+    seen: [f32; 3],
+}
+
+/// The brush's color and the colors under it come back from pixel to pixel,
+/// so recent ones are kept per thread.
+fn paint(color: [u8; 3]) -> Paint {
+    const SLOTS: usize = 256;
+    const UNSET: u32 = u32::MAX;
+    thread_local! {
+        static RECENT: std::cell::RefCell<Vec<(u32, Paint)>> =
+            std::cell::RefCell::new(vec![(UNSET, compute_paint([0; 3])); SLOTS]);
+    }
+    let key = u32::from_be_bytes([0, color[0], color[1], color[2]]);
+    let slot = (key.wrapping_mul(0x9E37_79B9) >> 24) as usize % SLOTS;
+    RECENT.with(|recent| {
+        let entry = &mut recent.borrow_mut()[slot];
+        if entry.0 != key {
+            *entry = (key, compute_paint(color));
+        }
+        entry.1
+    })
+}
+
+fn compute_paint(color: [u8; 3]) -> Paint {
     let model = model();
-    let la = a.map(linear);
-    let lb = b.map(linear);
+    let light = color.map(linear);
     // No real pigment reflects nothing. A black that did would weigh nothing
     // in the mix and vanish into any color, so the model takes anything
     // darker than byte 10 as byte 10; the residual below keeps the colors
     // themselves exact.
     let darkest = linear(10);
-    let (ma, mb) = (la.map(|v| v.max(darkest)), lb.map(|v| v.max(darkest)));
-    let wa = luminance(ma).powf(TINT) * (1.0 - t);
-    let wb = luminance(mb).powf(TINT) * t;
+    let modeled = light.map(|v| v.max(darkest));
+    let reflects = spectrum(model, modeled);
+    Paint {
+        light,
+        weight: luminance(modeled).powf(TINT),
+        ks: reflects.map(ks),
+        seen: project(model, &reflects),
+    }
+}
+
+fn compute(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let (a, b) = (paint(a), paint(b));
+    let wa = a.weight * (1.0 - t);
+    let wb = b.weight * t;
     let share = if wa + wb > 0.0 { wb / (wa + wb) } else { t };
-    let (ra, rb) = (spectrum(model, ma), spectrum(model, mb));
     let mixed: [f32; BANDS] =
-        std::array::from_fn(|i| reflectance(ks(ra[i]) * (1.0 - share) + ks(rb[i]) * share));
-    let out = project(model, &mixed);
+        std::array::from_fn(|i| reflectance(a.ks[i] * (1.0 - share) + b.ks[i] * share));
+    let out = project(model(), &mixed);
     // What the model gets wrong about each color alone, added back.
-    let (pa, pb) = (project(model, &ra), project(model, &rb));
+    let (la, lb, pa, pb) = (a.light, b.light, a.seen, b.seen);
     std::array::from_fn(|c| encode(out[c] + (1.0 - t) * (la[c] - pa[c]) + t * (lb[c] - pb[c])))
 }
 
@@ -296,6 +375,28 @@ mod tests {
             (r - g) / d + 4.0
         };
         h * 60.0
+    }
+
+    #[test]
+    fn looked_up_bytes_are_the_formulas() {
+        // Around every step from one byte to the next, and evenly between.
+        for byte in 1..=255u32 {
+            let s = (byte as f32 - 0.5) / 255.0;
+            let v = if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            };
+            for bits in v.to_bits() - 300..v.to_bits() + 300 {
+                let v = f32::from_bits(bits);
+                assert_eq!(encode(v), encode_exact(v), "{v}");
+            }
+        }
+        for i in 0..=100_000 {
+            let v = i as f32 / 99_000.0 - 0.005;
+            assert_eq!(encode(v), encode_exact(v), "{v}");
+        }
+        assert_eq!(encode(f32::NAN), encode_exact(f32::NAN));
     }
 
     #[test]

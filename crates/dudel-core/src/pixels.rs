@@ -451,6 +451,20 @@ impl Pixels {
                 })
         }
     }
+    /// Fill `row` with the pixels from (`left`, `y`) on, a tile's run at a
+    /// time.
+    pub fn read_row(&self, width: usize, y: usize, left: usize, row: &mut [[u8; 4]]) {
+        let mut x = left;
+        let mut rest = row;
+        while !rest.is_empty() {
+            let run = (SIDE - x % SIDE).min(rest.len());
+            let (now, after) = rest.split_at_mut(run);
+            now.as_flattened_mut()
+                .copy_from_slice(self.tile_row(width, y, x, run * 4));
+            x += run;
+            rest = after;
+        }
+    }
     pub fn has_geometry(&self, width: usize, height: usize) -> bool {
         self.len() == width * height * 4
             && self
