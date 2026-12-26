@@ -793,13 +793,24 @@ as far apart as keeps the hard edge from dipping more than a third of a
 pixel between dabs (`PixelPath::step`, about 20 px at 300 px). Paint mode
 is unchanged. Never behind by more than a dab, frames p95 10.6 ms, painted
 100 ms after the pen lifts. The edge shows an occasional 1 px notch.
-- [ ] **The display is now most of it** (650 ms of a 1 s stroke). A display
-      update covers about 45 dabs; `Damage` merges their thin bands into one
-      186 × 300 box (`LIMIT` 8, merge at 5/4 area), which is over
-      `SMALL_FOOTPRINT` (16,384 px), so each update recomposites the whole
-      box off the cached path, about 5 ms each. Keep damage as 32 px tiles
-      for the display, or let `update_small` take several mid-sized
-      rectangles.
+- [x] **The display is most of it** (650 ms of a 1 s stroke, frames back to
+      back). Tried on 2026-12-25 and not kept. At the screen's pace the pixel
+      pencil is never behind and no frame passes 17 ms (Watercolor sheet:
+      frames p95 5.8 ms, display 0.9 ms a frame on the interface thread),
+      because whole display tiles are redrawn on a background worker.
+      Updating only the new crescent in place, in the same frame, sends less
+      to the graphics card but draws on the interface thread:
+
+      | 300 px, whole stroke | plain canvas: display, sent | Watercolor sheet: display, sent |
+      |---|---|---|
+      | as it is, in the background | 700 ms, 38 MiB | 180 ms, 100 MiB |
+      | in place, 2 or 3 boxes, several cores | 420 ms, 13 MiB | 540 ms, 61 MiB |
+      | in place, 18 thin strips | 770 ms, 12 MiB | 1,300 ms, 45 MiB |
+
+      Strips cost more than they save: each grows to the 16 px grid and pays
+      for its own texture updates. Worth another look only if compositing
+      itself gets much cheaper (next item), or if the background worker
+      learns to redraw part of a tile.
 - [ ] Display compositing costs about 90 ns a pixel. CSP composites in
       8-bit integers with exact /255 rounding and skips empty coverage 8
       pixels at a time (backlog O8).

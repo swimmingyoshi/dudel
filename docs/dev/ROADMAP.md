@@ -27,7 +27,9 @@ Needs a before-and-after comparison, so strokes keep their look
 - [x] Faster drying: big washes are worked out 2.5 to 3.5 times as fast,
       with the same pixels, so tiles need not sleep (which would change the
       look).
-- [ ] Smaller display updates for pixel strokes.
+- [x] Smaller display updates for pixel strokes: tried and not kept. Large
+      pixel brushes already keep up, and the smaller updates made paper and
+      watercolor canvases slower (backlog §8).
 
 Ready to build:
 
